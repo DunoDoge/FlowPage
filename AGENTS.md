@@ -13,7 +13,7 @@
 | 状态 | `@ObservedV2` + `@Trace` + `@ComponentV2` + `@Local` / `@Param` / `@Event` / `@Monitor` |
 | 数据 | RDB `flowpage.db`（7 表 + 9 索引）、preferences、`filesDir/snapshots/*.txt` |
 | 同步 | WebDAV（Basic Auth），ETag 增量 + LWW；书签/文件夹/墓碑三类实体；无分布式 KV、无账号体系 |
-| 测试 | `@ohos/hypium`，`entry/src/ohosTest` 20 个套件 / 229 个用例，仅设备端 |
+| 测试 | `@ohos/hypium`，`entry/src/ohosTest` 21 个套件 / 249 个用例，仅设备端 |
 
 ## 构建与验证（顺序有讲究）
 
@@ -30,6 +30,8 @@ codelinter -c code-linter.json5   # 当前 0 error / 1 warn（PageHeader 自定�
   `/data/service/hnp/hmos-clt.org/hmos-clt_1.0.0/hvigor/bin/hvigorw`。
 - 首次克隆或依赖变化后先 `ohpm install`；然后每次改完 `.ets` 先跑会话内的 `check_ets_files`
   （快速 ArkTS 严格模式检查），再跑 `hvigorw assembleHap`；不要用 `devecocli build` 作为验证门禁。
+  注意 `check_ets_files` 的跨文件解析可能滞后：刚改过 `AppState` 等共享类后，依赖方文件会报假的
+  2339「Property does not exist」——此类报错以 `hvigorw assembleHap` 为准，构建绿即过。
 - 纯函数测试入口是 `entry/src/test`（`hvigorw test`），与设备端 `entry/src/ohosTest` 分开；本机 SDK
   未安装 previewer 包时 `hvigorw test` 会停在 `previewer/common/bin ENOENT`，此时只能跑设备端套件。
 - UI 自动化注意（2in1 真机实测）：中文输入法面板会拦截 `uitest` 注入的点击（坐标命中但事件不达应用，
@@ -181,7 +183,8 @@ Index (breakpoint 700/1000vp) ─▶ StreamHome / DetailContent / TagsPage / Syn
   `start,end,encodeURIComponent(url)` 链接区间），**不上传同步**；同步只传链接、元数据、标签和状态。
   `FLOWPAGE-ARTICLE-1` 仍可读但无链接；旧文章需“重新抓取”。根书签阅读位置存本机 `flowpage_reader`，不参与同步。
 - 阅读/浏览器统一走 `Index` 根部的 `bindContentCover` + `ReadingShell`，不要往 `main_pages.json` 加路由；
-  临时链接页不写 RDB/快照/`flowpage_reader`，只保留在 `ReadingEntry` 内存栈中。正文链接点击 → 原生抓取
+  临时链接页不写 RDB/快照/`flowpage_reader`，只保留在 `ReadingEntry` 内存栈中（唯一例外：D14 书签 URL 浏览模式
+  「阅读」提取成功经 `FlowRepository.applyWebExtract` 回填该书签快照，详见平台链接收笺条）。正文链接点击 → 原生抓取
   （`ReaderPageLoader`）→ 临时阅读页；非文档链接 → 内置 `Web`。浏览器「阅读」用
   `runJavaScriptExt('document.body.innerHTML')` 提取实时 DOM，同样复用 `ArticleExtractor`。
 - **沉浸式系统栏**：组件安全区方案（`expandSafeArea` 绘制延伸，非 `setWindowLayoutFullScreen`），系统栏区域
@@ -192,6 +195,15 @@ Index (breakpoint 700/1000vp) ─▶ StreamHome / DetailContent / TagsPage / Syn
 - 删除语义：软删除 `deleted=1` 保留 30 天；彻底删除/过期清理会写 `tombstone`，同步先传墓碑再删远端文件。
   墓碑是“不复活”的唯一保障，任何清理路径都不能跳过 `addTombstone`。
 - **浏览器书签流转（导入降阻 + 合并语义 + 批量收笺）**：书签 HTML 文件经系统分享面板或文件管理「打开方式」直达导入预览——`general.html` skill（`viewData`+`sendData` 双动作）注册在 `EntryAbility`：分享面板直接拉起主入口，`handleWant` 对 sendData want 用 `systemShare.getSharedData` 取文件记录、趁 want 授权新鲜读成字符串（官方收文件模式；勿改回「ShareAbility 中转暂存再拉起」——真机实测预览不出现，中转链路任一环断裂即失效）。`ShareAbility` skill 必须用精确类型 `general.hyperlink`+`general.plain-text`，勿声明父类型 `general.text`——UTD 里 `general.html` 是其子类型，会把 HTML 文件吸进收笺扩展造成分享面板双入口（真机反馈）；`EntryAbility` 文件 uri 路由统一 `pane=SETTINGS`，`SettingsPage` 以 `@Monitor('appState.pendingImportHtml'/'appState.libraryReady')` 消费（libraryReady 门控冷启动竞态）。`Index.aboutToAppear` 必须手动同步初始 pane——`@Monitor` 不重放挂载前变更。导入预览可选「按文件同步文件夹归属」（`ImportOptions.mergeFolders`）：仅 `source=IMPORT` 存量跟随文件文件夹（find-or-create 建链），先比较 folderId 再写（`setFolder` 走 dirty+rev 路径），重复导入零写零流量；语义标记应用抽为 `applyTopFolderMark` 供插入/合并两路共用。HTML 导出默认文件名带日期（`flowpage-bookmarks-YYYYMMDD.html`）。批量收笺：`extractAllUrls` 只认显式 http(s) 且在首个非 ASCII 字符处截断（中文行文无空格会把后续文字吞进路径）；收笺面板粘贴多链接出清单预览（域名+URL、点击移除——真机反馈：只报数量不直观）；`FlowRepository.saveUrls` 有显式 scheme 前置门——`normalizeUrl` 会把纯中文文本提升为合法 https 主机名，勿绕过；批量路径不做元数据抓取（N 链接 = N 网络请求）。`StreamHome` 根容器 `onDrop`（HYPERLINK/PLAIN_TEXT）收外部拖入链接（source=BROWSER），  `FolderDragSession` 活跃时必须忽略（内部书签拖拽会话优先）。能力规格见 `openspec/specs/bookmark-transfer/`、`openspec/specs/link-intake/`。
+- **平台链接收笺（B站 / 知乎 / 公众号 / 小红书 / 抖音）**：平台规则集中在 `common/PlatformLink.ets` 纯函数（识别 `detectPlatform`、`canonicalize`、`platformKeyOf`、`platformTokenOf`、`folderNameOf`、`platformKindTag`/`platformOfKindTag`、`appUriOf`），**不要**把 `spm_id_from`/`vd_source` 等塞进 `UrlUtil.isTrackingParam`——那会改变全部历史 `url_key` 语义，只对平台域名生效。识别范围：`bilibili.com`/`b23.tv`、`zhihu.com`（含 `zhuanlan`）、`mp.weixin.qq.com`、`xiaohongshu.com`/`xhslink.com`/`xhslink.cn`、`douyin.com`（含 `v.douyin.com`）/`iesdouyin.com`。落库前 `saveUrl` 先 `canonicalize`（B站保留 `p`/`t`，知乎/抖音丢弃全部分享参数；小红书笔记路径 `explore/<id>`|`discovery/item/<id>` 保留 `xsec_token`+`app_platform` 身份/访问参数、剥其余分享参数——丢 token 笔记退化为登录墙、`app_platform` 决定 og SSR 变体，设备实测缺一不可；公众号长链保留 `__biz/mid/idx/sn` 身份参数、`/s/<token>` 短链形态剥光参数）；`b23.tv`/`xhslink.com`/`xhslink.cn`/`v.douyin.com` 短链由 `PlatformLinkResolver` 用 rcp（RemoteCommunicationKit）HEAD 跟随跳转读 `effectiveUrl` 展开（2s 超时，失败按原链接收下）。**`@ohos.net.http` 的 `maxRedirects: 0` 收到 3xx 会直接抛 2300047 而非返回响应，Location 永远读不到——旧「HEAD + 不跟随读 Location」机制从未真正展开过任何 302 短链，勿改回**（`headNeedsGetFallback` 已随旧机制删除）。归类只复用已存在的平台文件夹（`folder.kind = platform:bilibili|platform:zhihu|platform:wechat-mp|platform:xiaohongshu|platform:douyin`，文件夹名 B站/知乎/公众号/小红书/抖音，随同步透传、HTML 导出天然忽略）；首次创建由设置项「首次分享时自动创建平台文件夹」控制（默认关），同名手工文件夹可承接但**不改写**其 kind。旧库带分享参数的行靠 `BookmarkDao.findByPlatformToken`（domain + 参数化 LIKE）兜底，再比较 `platformKeyOf` 判重——分P 不同视为不同条目，勿合并；小红书 `explore`/`discovery/item` 双路径同 noteId、抖音 `douyin.com`/`iesdouyin.com` 双域名同作品 id 统一键去重；公众号 token 与长链 `sn` 各自同形态查重，短/长链跨形态互不可离线推导、抖音短链未展开提不出作品 id——跨形态按新条目收下（规格已声明限制）。`SharePage` 重复分享必须显示「已在库中 · 位于 X」，不得静默关闭。详情/阅读层外跳统一走 `common/OpenExternal.ets` 的 `openExternal()`（两处共用，勿再内联 scheme 优先逻辑），先试 `appUriOf`（B站 `bilibili://`、知乎 `zhihu://`、小红书 `xhsdiscover://item/{id}`、抖音 `snssdk1128://aweme/detail/{id}`），失败回落 https；公众号无原生 uri 直接 https。B站元数据走匿名 `x/web-interface/view`（`BilibiliMetadata`，正则取字段以避开 JSON 类型断言），命中后 `snapshotStatus=OFF`（无正文可存），失败静默回落 `MetadataService`；抓取 UA 按平台分策（`MetadataService.userAgentFor`）：知乎用 `HttpHeaders.CLIENT_UA` 诚实自称客户端、其余平台用 `BROWSER_UA` 真移动 UA，fetch/checkLink 头集除知乎外均带 `Accept-Language: zh-CN,zh;q=0.9`——知乎 fetch/checkLink 不带（v5 复刻第一轮成功请求形状，虽仍未恢复直抓，保留为历史唯一成功形状）；勿对知乎复用 BROWSER_UA；知乎直抓终局不可达，根因为知乎边缘（腾讯 EdgeOne）对裸 HTTP 客户端下发 JS 质询（403 + 650 字节 `zh-zse-ck` 壳 + `zse-ck/v4` 解题 JS + `_xsrf` cookie，真浏览器执行 JS 后放行）——同设备同时刻对比已证 ArkWeb 完整渲染而 `@ohos.net.http` 只收质询壳：客户端辨别，非 IP 封禁、非请求头，任何头组合都过不了，勿再在抓取层追投；正文主路径为 D14 设备侧回填：浏览模式「阅读」DOM 提取成功且 live URL 与书签 URL 一致时经 `FlowRepository.applyWebExtract` 回填快照（`snapshotStatus=DONE`、标题空/域名回退才覆盖、`ArticleSignature.differs` 清阅读位置、rev/dirty/notify；`snapshotStatus=OFF` 行跳过），`ReadingShell.extractFromWeb` 原位切阅读态不再推临时层；知乎书签的正文补全入口是一键无头提取（D16；裸 HTTP 直抓终局不可达，勿再在抓取层追投）：`DetailContent.refreshMetadata` 顶部知乎分流启动无头提取（`AppState.requestHeadlessExtract`，幂等——同书签运行中重复请求不递增世代；`snapshotStatus=OFF` 行入口直接如实提示「自动快照已关闭，可在设置中开启」不启动），覆盖详情栏空态 CTA 与操作行两入口；`HeadlessExtractor` 条件挂载 `Index` 根 Stack（toast 之下）——全窗 Web + `opacity(0.01)` + 逐层 hit-test gate + `enabled(false)`，禁 `Visibility.None`（可能不建渲染面不执行 JS），完成即卸载释放 ArkWeb 实例（`webMounted` 守卫）；就绪探测两级轮询（1.2s 取 `innerHTML.length`、≥2KB 取整页 HTML、20s 时限），判定纯函数 `common/HeadlessExtractPlanner.ets`（设备端套件离线覆盖；**内容优先于时限**——已就绪内容跨过时限仍提取/写入，时限只停止等待不丢弃内容；世代计数防重入——换书签递增世代、旧回调按世代自弃；**`onPageEnd` 绝不当完成信号**——质询多轮 reload 重复触发，只 hilog 计时供调参）；提取走 `ArticleExtractService.extractAsync` + `isSameUrl` 门控 + `applyWebExtract` 回填（成功不加 toast，正文在当前界面出现即反馈；失败 toast「没翻出正文，可点「打开原文」手动提取」；进行中态复用 ReaderView loading 模式「正在翻出正文…」）；D15 手动回落口保留：「打开原文」（`openInAppBrowser`）与 `ReadingShell.retryCurrent` 书签态分流 `switchToBrowser()`；操作行知乎「提取正文」/其余「重新抓取」——操作行动态 label 直接内联 `Text`，经带参 `ActionLabel` 传参会跨选中残留（代码约定「带参 @Builder」坑的又一实例）；`ReaderView` 知乎空态文案按宿主区分——内联详情栏（`immersive=false`）CTA「提取正文」无引导行，沉浸阅读层（`immersive=true`）保留「去浏览器提取」+ 引导行（该宿主 onRetry 仍路由浏览器，文案必须如实）；`documentStartScripts()`/`MAX_WEB_HTML` 公共件在 `common/WebDocument.ets`（ReadingShell 与 HeadlessExtractor 同源）；抓取失败可观测性：`MetadataService.fetch` 三失败路径（rejected/empty/exception）+ `applyMetadata` FAILED/EMPTY 分叉 hilog 输出 url+responseCode（14.2）；公众号标题/正文靠 `MetadataService` 抓取，微信文章页 ~3.5MB、`id="js_content"` 在 ~546K——**正文快照可用的三前提**：请求带 `HttpHeaders.BROWSER_UA` 真移动 UA（假 UA 被平台区别对待）、`Limits.fetchBytes` ≥2MB（512KB 截断令快照成代码垃圾，用户实测根因）、`ArticleExtractor.cutUnterminatedNoise` 尾切（截断窗内首个未闭合代码型标签起整段丢弃，防 `var __INLINE_SCRIPT__` 泄入正文）；小红书/抖音无专用抓取器、元数据失败不阻断收笺（fail-open），抖音 share 页经纯 GET 只有通用口号标题（`_ROUTER_DATA` 无作品数据、真 UA 实测），按 fail-open 写入口号标题，作品标题不可得属已声明限制。设备运行时 `URLSearchParams.get` 对缺失键返回 `undefined`（非声明的 `null`），`=== null` 守卫会漏判抛 `Cannot read property length of undefined`——取参统一走 `PlatformLink.ets` 的 `queryParam`（`typeof` 收窄），新增取参勿直调 `searchParams.get`（真机分享 B站视频收笺失败的根因）。能力规格见 `openspec/specs/platform-link/`。
+
+- **分享详情页会话收口（share-detail）**：`ShareAbility` 把 `UIExtensionContentSession` 存进 `AppState.shareSession`
+  （勿改回存 `UIExtensionContext`）；`SharePage` 收口必走 `session.terminateSelfWithResult({ resultCode })`——
+  保存成功 `ShareAbilityResultCode.CLOSE`、取消与系统返回（`onBackPress`）`BACK`；`getSharedData` 失败按官方样例
+  `session.terminateSelf()` 中止、不加载空表单。旧收口销毁扩展上下文不向分享面板上报结果码，真机会等到
+  「system share result time out」；保存失败提示必须页内 `hintText`——`AppState.toast()` 只在 `Index` 渲染，
+  扩展会话独立 `@Entry` 看不到。能力规格见 `openspec/specs/share-detail/`。
+
 - **分享出**：三入口（书签行「…」面板「打开」后、批量栏仅选中书签>0、阅读层「⋯」菜单「复制链接」后）统一走
   `common/ShareOut.ets`（单条 HYPERLINK 记录 + DETAIL 预览；多条聚合为一条 PLAIN_TEXT 记录、内容单行空格分隔
   URL、DEFAULT 预览）。平台约束（真机实测）：系统分享不支持多条纯文本/链接记录分发——BATCH 批量通道仅对
@@ -269,8 +281,8 @@ Index (breakpoint 700/1000vp) ─▶ StreamHome / DetailContent / TagsPage / Syn
 ## 代码约定
 
 - ArkTS 严格子集：禁止 `any`、`as` 断言、结构化类型、动态属性访问；对象字面量必须有显式类型上下文。
-  存量 `as` 只剩 5 处平台类型边界（`JSON.parse` ×2、WebDAV 动词/响应头、`BusinessError` 统一收口在
-  `common/PlatformError.ets`），新增业务代码不要再用 `as`。
+  存量 `as` 只剩平台类型边界（`JSON.parse` ×2、WebDAV 动词/响应头、HTTP 响应头收口在
+  `common/HttpHeaders.ets`、`BusinessError` 统一收口在 `common/PlatformError.ets`），新增业务代码不要再用 `as`。
 - 主 UI 统一 V2 装饰器；**只有** `entry/src/main/ets/widget/pages/` 的桌面卡片使用 V1
   `@Component` + `@LocalStorageProp`（FormKit 约束），不要混用。
 - 文件夹管理属主页：`FolderPanel` 挂在最左页面栏——≥1000vp 停靠在 `SideNav` 内（导航项下方，栏宽 280vp，
