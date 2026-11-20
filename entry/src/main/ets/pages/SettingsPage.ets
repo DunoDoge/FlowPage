@@ -11,6 +11,7 @@ import { readTextFileAll } from '../common/FileText';
 
 const SETTINGS_NAME: string = 'flowpage_settings';
 const AUTO_SNAPSHOT_KEY: string = 'auto_snapshot';
+const PLATFORM_FOLDER_KEY: string = 'platform_folder_auto_create';
 
 @ComponentV2
 export struct SettingsPage {
@@ -21,6 +22,7 @@ export struct SettingsPage {
   @Local summary: LibrarySummary = new LibrarySummary();
   @Local themeMode: string = 'system';
   @Local autoSnapshot: boolean = true;
+  @Local platformFolderAutoCreate: boolean = false;
   @Local importing: boolean = false;
   @Local progressText: string = '';
   @Local importResult: ImportResult | undefined = undefined;
@@ -113,9 +115,12 @@ export struct SettingsPage {
       this.themeMode = typeof stored === 'string' ? stored : 'system';
       const snapshot = store.getSync(AUTO_SNAPSHOT_KEY, true);
       this.autoSnapshot = typeof snapshot === 'boolean' ? snapshot : true;
+      const platformFolder = store.getSync(PLATFORM_FOLDER_KEY, false);
+      this.platformFolderAutoCreate = typeof platformFolder === 'boolean' ? platformFolder : false;
     } catch (error) {
       this.themeMode = 'system';
       this.autoSnapshot = true;
+      this.platformFolderAutoCreate = false;
     }
   }
 
@@ -143,6 +148,17 @@ export struct SettingsPage {
     try {
       const store = preferences.getPreferencesSync(getContext(this), { name: SETTINGS_NAME });
       store.putSync(AUTO_SNAPSHOT_KEY, enabled);
+      store.flush().catch(() => {});
+    } catch (error) {
+      AppState.shared.toast('没能保存这个开关');
+    }
+  }
+
+  private togglePlatformFolderAutoCreate(enabled: boolean): void {
+    this.platformFolderAutoCreate = enabled;
+    try {
+      const store = preferences.getPreferencesSync(getContext(this), { name: SETTINGS_NAME });
+      store.putSync(PLATFORM_FOLDER_KEY, enabled);
       store.flush().catch(() => {});
     } catch (error) {
       AppState.shared.toast('没能保存这个开关');
@@ -345,6 +361,25 @@ export struct SettingsPage {
                 .selectedColor($r('app.color.ink'))
                 .onChange((isOn: boolean) => {
                   this.toggleAutoSnapshot(isOn);
+                })
+            }
+            .width('100%')
+            .constraintSize({ minHeight: 44 })
+            Row() {
+              Column({ space: 3 }) {
+                Text('首次分享时自动创建平台文件夹')
+                  .fontSize(15)
+                  .fontColor($r('app.color.ink'))
+                Text('收到 B站、知乎、公众号、小红书、抖音的链接时，自动建对应文件夹并归入。')
+                  .fontSize(11)
+                  .fontColor($r('app.color.ink_tertiary'))
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+              Toggle({ type: ToggleType.Switch, isOn: this.platformFolderAutoCreate })
+                .selectedColor($r('app.color.ink'))
+                .onChange((isOn: boolean) => {
+                  this.togglePlatformFolderAutoCreate(isOn);
                 })
             }
             .width('100%')

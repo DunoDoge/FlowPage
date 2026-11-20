@@ -1,0 +1,486 @@
+import { url } from '@kit.ArkTS';
+
+// Platform rules are intentionally separate from UrlUtil.normalizeUrl: the
+// global normalizer must not learn platform-specific parameter lists, or every
+// historical url_key would change meaning. See design.md D1.
+export enum PlatformKind {
+  NONE = 0,
+  BILIBILI = 1,
+  ZHIHU = 2,
+  WECHAT_MP = 3,
+  XIAOHONGSHU = 4,
+  DOUYIN = 5
+}
+
+const BILIBILI_HOSTS: string[] = ['bilibili.com', 'b23.tv'];
+const ZHIHU_HOSTS: string[] = ['zhihu.com'];
+const WECHAT_MP_HOSTS: string[] = ['mp.weixin.qq.com'];
+// The XHS app alternates the xhslink short-link TLD between .com and .cn.
+const XIAOHONGSHU_HOSTS: string[] = ['xiaohongshu.com', 'xhslink.com', 'xhslink.cn'];
+const DOUYIN_HOSTS: string[] = ['douyin.com', 'iesdouyin.com'];
+// Exact-host short-link services the intake tries to expand; v.douyin.com is
+// covered by DOUYIN_HOSTS as a douyin.com subdomain but must be listed here on
+// its own for the resolver gate.
+const SHORT_LINK_HOSTS: string[] = ['b23.tv', 'xhslink.com', 'xhslink.cn', 'v.douyin.com'];
+
+const RE_SCHEME = new RegExp('^[a-zA-Z][a-zA-Z0-9+.-]*://');
+const RE_BARE_HOST = new RegExp('^(?:[^\\s:/?#]+\\.[^\\s:/?#]+)(?::\\d+)?(?:[/?#].*)?$');
+const RE_VIDEO = new RegExp('^/video/(BV[0-9A-Za-z]+|av[0-9]+)/?$', 'i');
+const RE_BANGUMI = new RegExp('^/bangumi/play/((?:ep|ss)[0-9]+)/?$', 'i');
+const RE_ANSWER = new RegExp('^/question/([0-9]+)/answer/([0-9]+)/?$');
+const RE_ARTICLE = new RegExp('^/p/([0-9]+)/?$');
+const RE_PIN = new RegExp('^/pin/([0-9]+)/?$');
+const RE_ZHIHU_VIDEO = new RegExp('^/video/([0-9]+)/?$');
+const RE_QUESTION = new RegExp('^/question/([0-9]+)/?$');
+// WeChat MP carries two shapes: /s/<token> (identity in the path, query is
+// pure noise) and /s?__biz=…&mid=…&idx=…&sn=… (identity in the query). The
+// two are not derivable from each other offline, so dedupe stays same-shape.
+const RE_WECHAT_LONG = new RegExp('^/s/?$');
+const RE_WECHAT_SHORT = new RegExp('^/s/([0-9A-Za-z_-]+)/?$');
+// XHS note ids are 24/25-char hex ObjectIds; /explore/{id} and
+// /discovery/item/{id} are two entrances of the same note (D11).
+const RE_XHS_EXPLORE = new RegExp('^/explore/([0-9a-f]{16,40})/?$', 'i');
+const RE_XHS_DISCOVERY = new RegExp('^/discovery/item/([0-9a-f]{16,40})/?$', 'i');
+// Douyin aweme ids are 19/20-digit numbers; /video/{id} and /note/{id} on
+// douyin.com plus /share/video/{id} on iesdouyin.com are the same work (D12).
+const RE_DOUYIN_DIRECT = new RegExp('^/(?:video|note)/([0-9]{15,25})/?$');
+const RE_DOUYIN_SHARE = new RegExp('^/share/(?:video|note)/([0-9]{15,25})/?$');
+
+// B站 content pages keep only positional parameters; every other query pair on
+// a share link is noise (spm_id_from / vd_source / share_medium ...). Zhihu
+// share links carry no positional parameter at all. WeChat MP long links keep
+// only their four identity params; scene / sessionid / clicktime and friends
+// are per-share noise. XHS note pages keep xsec_token + app_platform: without
+// the token the note degrades to a login wall even in a browser, and the
+// app_platform variant is the one whose SSR carries og metadata.
+const BILIBILI_KEEP_PARAMS: string[] = ['p', 't'];
+const WECHAT_MP_KEEP_PARAMS: string[] = ['__biz', 'mid', 'idx', 'sn'];
+const XHS_KEEP_PARAMS: string[] = ['xsec_token', 'app_platform'];
+
+function withScheme(input: string): string {
+  const text = input.trim();
+  if (text.length === 0) {
+    return '';
+  }
+  if (RE_SCHEME.test(text)) {
+    return text;
+  }
+  if (!RE_BARE_HOST.test(text)) {
+    return '';
+  }
+  return `https://${text}`;
+}
+
+function parse(input: string): url.URL | undefined {
+  const text = withScheme(input);
+  if (text.length === 0) {
+    return undefined;
+  }
+  try {
+    const parsed = new url.URL(text);
+    const protocol = parsed.protocol.toLowerCase();
+    if (protocol !== 'http:' && protocol !== 'https:') {
+      return undefined;
+    }
+    return parsed;
+  } catch (error) {
+    return undefined;
+  }
+}
+
+function hostMatches(host: string, base: string): boolean {
+  return host === base || host.endsWith(`.${base}`);
+}
+
+export function detectPlatform(input: string): PlatformKind {
+  const parsed = parse(input);
+  if (parsed === undefined) {
+    return PlatformKind.NONE;
+  }
+  const host = parsed.hostname.toLowerCase();
+  for (let i = 0; i < BILIBILI_HOSTS.length; i++) {
+    if (hostMatches(host, BILIBILI_HOSTS[i])) {
+      return PlatformKind.BILIBILI;
+    }
+  }
+  for (let i = 0; i < ZHIHU_HOSTS.length; i++) {
+    if (hostMatches(host, ZHIHU_HOSTS[i])) {
+      return PlatformKind.ZHIHU;
+    }
+  }
+  for (let i = 0; i < WECHAT_MP_HOSTS.length; i++) {
+    if (hostMatches(host, WECHAT_MP_HOSTS[i])) {
+      return PlatformKind.WECHAT_MP;
+    }
+  }
+  for (let i = 0; i < XIAOHONGSHU_HOSTS.length; i++) {
+    if (hostMatches(host, XIAOHONGSHU_HOSTS[i])) {
+      return PlatformKind.XIAOHONGSHU;
+    }
+  }
+  for (let i = 0; i < DOUYIN_HOSTS.length; i++) {
+    if (hostMatches(host, DOUYIN_HOSTS[i])) {
+      return PlatformKind.DOUYIN;
+    }
+  }
+  return PlatformKind.NONE;
+}
+
+export function isShortLink(input: string): boolean {
+  const parsed = parse(input);
+  if (parsed === undefined) {
+    return false;
+  }
+  const host = parsed.hostname.toLowerCase();
+  for (let i = 0; i < SHORT_LINK_HOSTS.length; i++) {
+    if (host === SHORT_LINK_HOSTS[i]) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// The device runtime's URLSearchParams.get yields undefined (not the declared
+// null) for a missing key; both must read as absent.
+function queryParam(parsed: url.URL, name: string): string {
+  const value = parsed.searchParams.get(name);
+  return typeof value === 'string' ? value : '';
+}
+
+function keptQuery(parsed: url.URL, keepParams: string[]): string {
+  const pairs: string[] = [];
+  parsed.searchParams.forEach((value: string, key: string) => {
+    if (keepParams.indexOf(key.toLowerCase()) >= 0 && value.length > 0) {
+      pairs.push(`${key}=${value}`);
+    }
+  });
+  pairs.sort();
+  return pairs.length > 0 ? `?${pairs.join('&')}` : '';
+}
+
+// Non-platform links pass through untouched so their existing url_key (and
+// therefore their historical dedupe behavior) is preserved.
+export function canonicalize(input: string): string {
+  const kind = detectPlatform(input);
+  if (kind === PlatformKind.NONE) {
+    return input.trim();
+  }
+  const parsed = parse(input);
+  if (parsed === undefined) {
+    return input.trim();
+  }
+  const protocol = parsed.protocol.toLowerCase();
+  const host = parsed.hostname.toLowerCase();
+  const path = parsed.pathname.length > 0 ? parsed.pathname : '/';
+  const port = parsed.port;
+  const portPart = port.length > 0 ? `:${port}` : '';
+  let query = '';
+  if (kind === PlatformKind.BILIBILI) {
+    query = keptQuery(parsed, BILIBILI_KEEP_PARAMS);
+  } else if (kind === PlatformKind.WECHAT_MP && !RE_WECHAT_SHORT.test(path)) {
+    // Long form /s?__biz=… keeps its identity params; the /s/<token> short
+    // form carries everything in the path and loses the whole query.
+    query = keptQuery(parsed, WECHAT_MP_KEEP_PARAMS);
+  } else if (kind === PlatformKind.XIAOHONGSHU &&
+    (RE_XHS_EXPLORE.test(path) || RE_XHS_DISCOVERY.test(path))) {
+    query = keptQuery(parsed, XHS_KEEP_PARAMS);
+  }
+  return `${protocol}//${host}${portPart}${path}${query}`;
+}
+
+// Stable identity used to recognize a link that already exists under the old
+// share-parameter form. Part position is part of the identity: P1 and P3 are
+// intentionally two entries. See design.md D2.
+export function platformKeyOf(input: string): string {
+  const kind = detectPlatform(input);
+  if (kind === PlatformKind.NONE) {
+    return '';
+  }
+  const parsed = parse(input);
+  if (parsed === undefined) {
+    return '';
+  }
+  const path = parsed.pathname;
+  if (kind === PlatformKind.BILIBILI) {
+    const video = RE_VIDEO.exec(path);
+    if (video !== null) {
+      const part = queryParam(parsed, 'p');
+      const normalizedPart = part.length === 0 ? '1' : part;
+      return `bilibili:${video[1].toUpperCase()}#p=${normalizedPart}`;
+    }
+    const bangumi = RE_BANGUMI.exec(path);
+    if (bangumi !== null) {
+      return `bilibili:${bangumi[1].toLowerCase()}`;
+    }
+    return `bilibili:${path.toLowerCase()}`;
+  }
+  if (kind === PlatformKind.WECHAT_MP) {
+    // Same-shape identity only: token (short) and sn (long) are not derivable
+    // from each other offline, so cross-shape dedupe is out of scope (D10).
+    const shortForm = RE_WECHAT_SHORT.exec(path);
+    if (shortForm !== null) {
+      return `wechat-mp:token:${shortForm[1]}`;
+    }
+    if (RE_WECHAT_LONG.test(path)) {
+      const sn = queryParam(parsed, 'sn');
+      if (sn.length > 0) {
+        return `wechat-mp:sn:${sn}`;
+      }
+    }
+    return `wechat-mp:${path.toLowerCase()}`;
+  }
+  if (kind === PlatformKind.XIAOHONGSHU) {
+    const explore = RE_XHS_EXPLORE.exec(path);
+    if (explore !== null) {
+      return `xiaohongshu:note:${explore[1].toLowerCase()}`;
+    }
+    const discovery = RE_XHS_DISCOVERY.exec(path);
+    if (discovery !== null) {
+      return `xiaohongshu:note:${discovery[1].toLowerCase()}`;
+    }
+    return `xiaohongshu:${path.toLowerCase()}`;
+  }
+  if (kind === PlatformKind.DOUYIN) {
+    const direct = RE_DOUYIN_DIRECT.exec(path);
+    if (direct !== null) {
+      return `douyin:aweme:${direct[1]}`;
+    }
+    const share = RE_DOUYIN_SHARE.exec(path);
+    if (share !== null) {
+      return `douyin:aweme:${share[1]}`;
+    }
+    return `douyin:${path.toLowerCase()}`;
+  }
+  const answer = RE_ANSWER.exec(path);
+  if (answer !== null) {
+    return `zhihu:answer:${answer[2]}`;
+  }
+  const article = RE_ARTICLE.exec(path);
+  if (article !== null) {
+    return `zhihu:article:${article[1]}`;
+  }
+  const pin = RE_PIN.exec(path);
+  if (pin !== null) {
+    return `zhihu:pin:${pin[1]}`;
+  }
+  const video = RE_ZHIHU_VIDEO.exec(path);
+  if (video !== null) {
+    return `zhihu:video:${video[1]}`;
+  }
+  const question = RE_QUESTION.exec(path);
+  if (question !== null) {
+    return `zhihu:question:${question[1]}`;
+  }
+  return `zhihu:${path.toLowerCase()}`;
+}
+
+// Narrow token for the DAO fallback query: the part that can be matched with a
+// LIKE inside the stored url. Returns '' when the link carries no stable id.
+export function platformTokenOf(input: string): string {
+  const kind = detectPlatform(input);
+  if (kind === PlatformKind.NONE) {
+    return '';
+  }
+  const parsed = parse(input);
+  if (parsed === undefined) {
+    return '';
+  }
+  const path = parsed.pathname;
+  if (kind === PlatformKind.BILIBILI) {
+    const video = RE_VIDEO.exec(path);
+    if (video !== null) {
+      return video[1];
+    }
+    const bangumi = RE_BANGUMI.exec(path);
+    if (bangumi !== null) {
+      return bangumi[1];
+    }
+    return '';
+  }
+  if (kind === PlatformKind.WECHAT_MP) {
+    const shortForm = RE_WECHAT_SHORT.exec(path);
+    if (shortForm !== null) {
+      return shortForm[1];
+    }
+    if (RE_WECHAT_LONG.test(path)) {
+      return queryParam(parsed, 'sn');
+    }
+    return '';
+  }
+  if (kind === PlatformKind.XIAOHONGSHU) {
+    const explore = RE_XHS_EXPLORE.exec(path);
+    if (explore !== null) {
+      return explore[1].toLowerCase();
+    }
+    const discovery = RE_XHS_DISCOVERY.exec(path);
+    if (discovery !== null) {
+      return discovery[1].toLowerCase();
+    }
+    return '';
+  }
+  if (kind === PlatformKind.DOUYIN) {
+    const direct = RE_DOUYIN_DIRECT.exec(path);
+    if (direct !== null) {
+      return direct[1];
+    }
+    const share = RE_DOUYIN_SHARE.exec(path);
+    if (share !== null) {
+      return share[1];
+    }
+    return '';
+  }
+  const answer = RE_ANSWER.exec(path);
+  if (answer !== null) {
+    return answer[2];
+  }
+  const article = RE_ARTICLE.exec(path);
+  if (article !== null) {
+    return article[1];
+  }
+  const pin = RE_PIN.exec(path);
+  if (pin !== null) {
+    return pin[1];
+  }
+  const video = RE_ZHIHU_VIDEO.exec(path);
+  if (video !== null) {
+    return video[1];
+  }
+  const question = RE_QUESTION.exec(path);
+  if (question !== null) {
+    return question[1];
+  }
+  return '';
+}
+
+export function folderNameOf(kind: PlatformKind): string {
+  if (kind === PlatformKind.BILIBILI) {
+    return 'B站';
+  }
+  if (kind === PlatformKind.ZHIHU) {
+    return '知乎';
+  }
+  if (kind === PlatformKind.WECHAT_MP) {
+    return '公众号';
+  }
+  if (kind === PlatformKind.XIAOHONGSHU) {
+    return '小红书';
+  }
+  if (kind === PlatformKind.DOUYIN) {
+    return '抖音';
+  }
+  return '';
+}
+
+// Stored in folder.kind. The value is a free-form string on an existing sync
+// channel, and the HTML exporter only recognizes toolbar/unfiled, so this never
+// leaks into a browser bookmark file.
+export function platformKindTag(kind: PlatformKind): string {
+  if (kind === PlatformKind.BILIBILI) {
+    return 'platform:bilibili';
+  }
+  if (kind === PlatformKind.ZHIHU) {
+    return 'platform:zhihu';
+  }
+  if (kind === PlatformKind.WECHAT_MP) {
+    return 'platform:wechat-mp';
+  }
+  if (kind === PlatformKind.XIAOHONGSHU) {
+    return 'platform:xiaohongshu';
+  }
+  if (kind === PlatformKind.DOUYIN) {
+    return 'platform:douyin';
+  }
+  return '';
+}
+
+export function platformOfKindTag(kind: string): PlatformKind {
+  if (kind === 'platform:bilibili') {
+    return PlatformKind.BILIBILI;
+  }
+  if (kind === 'platform:zhihu') {
+    return PlatformKind.ZHIHU;
+  }
+  if (kind === 'platform:wechat-mp') {
+    return PlatformKind.WECHAT_MP;
+  }
+  if (kind === 'platform:xiaohongshu') {
+    return PlatformKind.XIAOHONGSHU;
+  }
+  if (kind === 'platform:douyin') {
+    return PlatformKind.DOUYIN;
+  }
+  return PlatformKind.NONE;
+}
+
+// Native app scheme; callers must fall back to https when startAbility fails.
+export function appUriOf(input: string): string {
+  const kind = detectPlatform(input);
+  if (kind === PlatformKind.NONE) {
+    return '';
+  }
+  const parsed = parse(input);
+  if (parsed === undefined) {
+    return '';
+  }
+  const path = parsed.pathname;
+  if (kind === PlatformKind.WECHAT_MP) {
+    // No native scheme; the empty string routes callers straight to https.
+    return '';
+  }
+  if (kind === PlatformKind.XIAOHONGSHU) {
+    const explore = RE_XHS_EXPLORE.exec(path);
+    if (explore !== null) {
+      return `xhsdiscover://item/${explore[1].toLowerCase()}`;
+    }
+    const discovery = RE_XHS_DISCOVERY.exec(path);
+    if (discovery !== null) {
+      return `xhsdiscover://item/${discovery[1].toLowerCase()}`;
+    }
+    return '';
+  }
+  if (kind === PlatformKind.DOUYIN) {
+    const direct = RE_DOUYIN_DIRECT.exec(path);
+    if (direct !== null) {
+      return `snssdk1128://aweme/detail/${direct[1]}`;
+    }
+    const share = RE_DOUYIN_SHARE.exec(path);
+    if (share !== null) {
+      return `snssdk1128://aweme/detail/${share[1]}`;
+    }
+    return '';
+  }
+  if (kind === PlatformKind.BILIBILI) {
+    const video = RE_VIDEO.exec(path);
+    if (video !== null) {
+      const part = queryParam(parsed, 'p');
+      const suffix = part.length === 0 ? '' : `?p=${part}`;
+      return `bilibili://video/${video[1]}${suffix}`;
+    }
+    const bangumi = RE_BANGUMI.exec(path);
+    if (bangumi !== null) {
+      return `bilibili://bangumi/play/${bangumi[1]}`;
+    }
+    return '';
+  }
+  const answer = RE_ANSWER.exec(path);
+  if (answer !== null) {
+    return `zhihu://answers/${answer[2]}`;
+  }
+  const article = RE_ARTICLE.exec(path);
+  if (article !== null) {
+    return `zhihu://article/${article[1]}`;
+  }
+  const pin = RE_PIN.exec(path);
+  if (pin !== null) {
+    return `zhihu://pins/${pin[1]}`;
+  }
+  const video = RE_ZHIHU_VIDEO.exec(path);
+  if (video !== null) {
+    return `zhihu://video/${video[1]}`;
+  }
+  const question = RE_QUESTION.exec(path);
+  if (question !== null) {
+    return `zhihu://questions/${question[1]}`;
+  }
+  return '';
+}

@@ -53,7 +53,10 @@ export const NAV_ITEMS: NavItem[] = [
 
 export class Limits {
   static readonly snapshotBytes: number = 204800;
-  static readonly fetchBytes: number = 524288;
+  // WeChat article pages put js_content around 560KB into a 3.5MB document;
+  // a 512KB window cut the whole article out. 2MB keeps the largest observed
+  // SSR bodies inside the window while still capping hostile responses.
+  static readonly fetchBytes: number = 2097152;
   static readonly titleChars: number = 200;
   static readonly descriptionChars: number = 400;
   static readonly searchLimit: number = 10000;

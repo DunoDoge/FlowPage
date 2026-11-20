@@ -1,4 +1,3 @@
-import { Want } from '@kit.AbilityKit';
 import { KeyCode } from '@kit.InputKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { MetadataService } from '../core/service/MetadataService';
@@ -12,6 +11,8 @@ import { formatFullDate } from '../common/DateUtil';
 import { ShareLink, ShareOut } from '../common/ShareOut';
 import { deepLinkTextOf } from '../common/ShareUtil';
 import { domainOf } from '../common/UrlUtil';
+import { detectPlatform, PlatformKind } from '../common/PlatformLink';
+import { openExternal } from '../common/OpenExternal';
 import { FlowRepository } from '../repository/FlowRepository';
 import { ReadingMode, ReadingSeed } from '../model/ReadingEntry';
 import { ReaderView } from './ReaderView';
@@ -278,8 +279,19 @@ export struct DetailContent {
     return '链接状态未检查';
   }
 
+  private isZhihu(): boolean {
+    return this.hasBookmark && detectPlatform(this.bookmark.url) === PlatformKind.ZHIHU;
+  }
+
   private async refreshMetadata(): Promise<void> {
     if (!this.hasBookmark || this.busy) {
+      return;
+    }
+    // Zhihu's edge challenges every raw HTTP client (design.md D15/D16);
+    // body completion runs through the headless hidden-Web extractor
+    // instead. "打开原文" (openInAppBrowser) stays as the manual fallback.
+    if (this.isZhihu()) {
+      this.startHeadlessExtract();
       return;
     }
     this.busy = true;
@@ -307,18 +319,21 @@ export struct DetailContent {
     if (!this.hasBookmark) {
       return;
     }
-    const context = AppState.shared.abilityContext;
-    if (context === undefined) {
-      AppState.shared.toast('没有找到可打开它的应用');
+    openExternal(this.bookmark.url);
+  }
+
+  // One-tap headless extraction (design.md D16.3): OFF rows must not start
+  // a 20s run that applyWebExtract would refuse anyway -- the honest hint
+  // matches the empty-state copy instead.
+  private startHeadlessExtract(): void {
+    if (!this.hasBookmark) {
       return;
     }
-    const want: Want = {
-      action: 'ohos.want.action.viewData',
-      uri: this.bookmark.url
-    };
-    context.startAbility(want).catch(() => {
-      AppState.shared.toast('没有找到可打开它的应用');
-    });
+    if (this.bookmark.snapshotStatus === SnapshotStatus.OFF) {
+      AppState.shared.toast('自动快照已关闭，可在设置中开启');
+      return;
+    }
+    this.appState.requestHeadlessExtract(this.bookmark.id);
   }
 
   private openInAppBrowser(): void {
@@ -750,7 +765,10 @@ export struct DetailContent {
           article: this.article,
           compact: this.compact,
           immersive: false,
-          loading: this.articleLoading || this.busy,
+          // The headless term reuses the loading mode ("正在翻出正文…") as
+          // the in-progress indication for the one-tap extraction (D16.3).
+          loading: this.articleLoading || this.busy ||
+            this.appState.isHeadlessRunning(this.bookmark.id),
           onOpenImmersive: () => {
             this.openImmersive();
           },
@@ -820,7 +838,24 @@ export struct DetailContent {
           this.ActionLabel(this.bookmark.starred ? '取消星标' : '加星标', () => this.toggleStar())
           this.ActionLabel(this.bookmark.archived ? '取消归档' : '归档', () => this.toggleArchive())
           this.ActionLabel('查链接', () => this.checkLink())
-          this.ActionLabel('重新抓取', () => this.refreshMetadata())
+          // Inline Text, not ActionLabel: by-value @Builder params keep stale
+          // copy across selection changes (documented pitfall in AGENTS.md).
+          Text(this.isZhihu() ? '提取正文' : '重新抓取')
+            .fontSize(13)
+            .fontColor($r('app.color.ink_secondary'))
+            .height(44)
+            .padding({ right: 18 })
+            .accessibilityText(this.isZhihu() ? '提取正文' : '重新抓取')
+            .focusable(true)
+            .onClick(() => {
+              this.refreshMetadata();
+            })
+            .onKeyEvent((event: KeyEvent) => {
+              if (event.type === KeyType.Down &&
+                (event.keyCode === KeyCode.KEYCODE_ENTER || event.keyCode === KeyCode.KEYCODE_SPACE)) {
+                this.refreshMetadata();
+              }
+            })
           this.ActionLabel(this.bookmark.readState === ReadState.READ ? '标记未读' : '标记已读', () => this.toggleRead())
           this.ActionLabel('删除', () => this.confirmDelete())
         }

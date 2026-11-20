@@ -413,6 +413,64 @@ function stripSiteSuffix(text: string): string {
   return cut > 0 ? text.substring(0, cut).trim() : text;
 }
 
+// Subset of the noise tags whose raw content is code or chrome, never
+// article text. Only these get the truncation tail-cut below: cutting a
+// text-bearing tag (nav/form/textarea...) on a sloppy unclosed tag would
+// eat real content.
+const CODE_NOISE_TAGS: string[] = [
+  'head', 'script', 'style', 'noscript', 'svg', 'iframe', 'template', 'canvas'
+];
+
+class CodeNoisePatternTable {
+  readonly openers: RegExp[] = [];
+  readonly closers: RegExp[] = [];
+
+  constructor() {
+    for (let i = 0; i < CODE_NOISE_TAGS.length; i++) {
+      const tag = CODE_NOISE_TAGS[i];
+      this.openers.push(new RegExp('<' + tag + '\\b[^>]*>', 'gi'));
+      this.closers.push(new RegExp('</' + tag + '\\s*>', 'gi'));
+    }
+  }
+}
+
+// Hoisted with explicit lastIndex resets: cutUnterminatedNoise runs on the
+// hot extraction path and rebuilding 16 RegExp per call dominates its cost.
+const CODE_NOISE_PATTERNS: CodeNoisePatternTable = new CodeNoisePatternTable();
+
+// Drops everything from the first unterminated code-noise opener (or
+// comment) onward. A fetch truncated mid-document leaves such an opener and
+// its raw content would leak into the article as text — WeChat's
+// __INLINE_SCRIPT__ block did exactly that. Complete pairs are left alone,
+// so call this after the paired strips: only stragglers remain.
+export function cutUnterminatedNoise(html: string): string {
+  let cut = -1;
+  const commentOpen = html.indexOf('<!--');
+  if (commentOpen >= 0 && html.indexOf('-->', commentOpen) < 0) {
+    cut = commentOpen;
+  }
+  for (let i = 0; i < CODE_NOISE_TAGS.length; i++) {
+    const openReg = CODE_NOISE_PATTERNS.openers[i];
+    const closeReg = CODE_NOISE_PATTERNS.closers[i];
+    openReg.lastIndex = 0;
+    let match = openReg.exec(html);
+    while (match !== null) {
+      // Self-closing foreign elements (<svg/>) carry no content to leak.
+      if (!match[0].endsWith('/>')) {
+        closeReg.lastIndex = match.index + match[0].length;
+        if (closeReg.exec(html) === null) {
+          if (cut < 0 || match.index < cut) {
+            cut = match.index;
+          }
+          break;
+        }
+      }
+      match = openReg.exec(html);
+    }
+  }
+  return cut >= 0 ? html.substring(0, cut) : html;
+}
+
 class BlockScanner {
   private source: string = '';
   private baseUrl: string = '';
@@ -748,6 +806,9 @@ export class ArticleExtractor {
         ' '
       );
     }
+    // A truncated fetch often ends inside one of those tags; the paired
+    // strips above leave the unclosed opener's raw content behind.
+    source = cutUnterminatedNoise(source);
     return ArticleExtractor.stripHeaderFooter(source);
   }
 

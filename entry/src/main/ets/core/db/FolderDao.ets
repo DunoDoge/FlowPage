@@ -200,6 +200,25 @@ export class FolderDao {
     return folder;
   }
 
+  // Platform folders are root-level and tagged by kind; name alone is not an
+  // identity because a user may keep a manual folder with the same name.
+  async findRootByKind(kind: string): Promise<Folder | undefined> {
+    if (kind.length === 0) {
+      return undefined;
+    }
+    const store = Database.getStore();
+    const resultSet = await store.querySql(
+      "SELECT * FROM folder WHERE parent_id = '' AND kind = ? AND deleted = 0 ORDER BY position ASC LIMIT 1",
+      [kind]
+    );
+    let folder: Folder | undefined = undefined;
+    if (resultSet.goToFirstRow()) {
+      folder = this.readRow(resultSet);
+    }
+    resultSet.close();
+    return folder;
+  }
+
   async listAll(includeDeleted: boolean): Promise<Folder[]> {
     const store = Database.getStore();
     const sql = includeDeleted

@@ -455,5 +455,38 @@ export default function readerTest() {
       expect(resolveHttpUrl('https://example.com', '#top')).assertEqual('');
       expect(resolveHttpUrl('', '/relative')).assertEqual('');
     });
+
+    it('cutsUnterminatedScriptTailFromTruncatedFetch', 0, () => {
+      // Shape of the WeChat failure: the fetch window ends inside an inline
+      // script and its raw JS used to leak into the snapshot as the article.
+      const html = '<html><head><title>标题</title><script>var ok = 1;</script></head>' +
+        '<body><div id="js_content"><p>正文第一段。</p><p>正文第二段。</p></div>' +
+        '<script>var __LEAK__ = (function (exports) { return 1;';
+      const document = ArticleExtractor.extract(html);
+      const text = blockTextOf(document);
+      expect(text.indexOf('__LEAK__')).assertEqual(-1);
+      expect(text.indexOf('var ok')).assertEqual(-1);
+      expect(text.indexOf('正文第一段。')).assertLargerOrEqual(0);
+      expect(text.indexOf('正文第二段。')).assertLargerOrEqual(0);
+    });
+
+    it('cutsUnterminatedStyleAndCommentTails', 0, () => {
+      const styleDoc = ArticleExtractor.extract(
+        '<body><article><p>样式前的正文。</p></article><style>.a{color:red}');
+      expect(blockTextOf(styleDoc).indexOf('color:red')).assertEqual(-1);
+      expect(blockTextOf(styleDoc).indexOf('样式前的正文。')).assertLargerOrEqual(0);
+      const commentDoc = ArticleExtractor.extract(
+        '<body><article><p>注释前的正文。</p></article><!-- trailing note');
+      expect(blockTextOf(commentDoc).indexOf('trailing note')).assertEqual(-1);
+      expect(blockTextOf(commentDoc).indexOf('注释前的正文。')).assertLargerOrEqual(0);
+    });
+
+    it('tailCutKeepsCompletePairsAndSelfClosingForeignTags', 0, () => {
+      const html = '<body><svg viewBox="0 0 1 1"/><article><p>完整文档正文。</p></article>' +
+        '<script>var x = 1;</script><style>.b{}</style></body>';
+      const document = ArticleExtractor.extract(html);
+      expect(blockTextOf(document).indexOf('完整文档正文。')).assertLargerOrEqual(0);
+      expect(blockTextOf(document).indexOf('var x')).assertEqual(-1);
+    });
   });
 }

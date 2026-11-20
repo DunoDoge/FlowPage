@@ -667,6 +667,39 @@ export default function syncEngineTest() {
       }
     });
 
+    it('platformFolderKindSyncsBothWays', 0, async () => {
+      if (context === undefined) {
+        expect(context === undefined).assertFalse();
+        return;
+      }
+      const repo = FlowRepository.get();
+      const folder = await repo.createFolder('', 'B站');
+      expect(folder === undefined).assertFalse();
+      if (folder === undefined) {
+        return;
+      }
+      const folderDao = new FolderDao();
+      await folderDao.setKind(folder.id, 'platform:bilibili');
+
+      const transport = new FakeTransport();
+      await SyncEngine.run(transport, context);
+      const stored = transport.folderFiles.get(folder.id);
+      expect(stored === undefined).assertFalse();
+      if (stored !== undefined) {
+        expect(stored.json.indexOf('"kind":"platform:bilibili"') >= 0).assertTrue();
+      }
+
+      const remoteOnly = remoteFolder('remote-platform-folder', '知乎', Date.now());
+      remoteOnly.kind = 'platform:zhihu';
+      transport.seedFolder('remote-platform-folder', remoteOnly.toJson(), '"rp1"');
+      await SyncEngine.run(transport, context);
+      const landed = await folderDao.findById('remote-platform-folder');
+      expect(landed === undefined).assertFalse();
+      if (landed !== undefined) {
+        expect(landed.kind).assertEqual('platform:zhihu');
+      }
+    });
+
     it('folderTombstoneRemovesRemoteFolderFile', 0, async () => {
       if (context === undefined) {
         expect(context === undefined).assertFalse();
