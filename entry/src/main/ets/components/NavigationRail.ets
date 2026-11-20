@@ -44,6 +44,5 @@ export struct SideNav {
     .height('100%')
     .backgroundColor($r('app.color.paper'))
     .border({ width: { right: 1 }, color: $r('app.color.line') })
-    .padding({ bottom: 24 })
   }
 }
