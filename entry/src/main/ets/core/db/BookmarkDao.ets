@@ -466,6 +466,37 @@ export class BookmarkDao {
     return bookmark;
   }
 
+  // Platform dedupe fallback: old rows stored the share-parameter form, so the
+  // canonical url_key never matches them. Match on the stable token inside the
+  // stored url instead; callers compare the full platform key afterwards.
+  async findByPlatformToken(domain: string, token: string): Promise<Bookmark[]> {
+    const bookmarks: Bookmark[] = [];
+    if (token.length === 0) {
+      return bookmarks;
+    }
+    const store = Database.getStore();
+    // An empty domain widens the match across the platform's subdomains
+    // (www/m/b23), because a legacy row may have been stored under another one.
+    const pattern = `%${escapeLike(token)}%`;
+    const resultSet = domain.length > 0
+      ? await store.querySql(
+        "SELECT * FROM bookmark WHERE domain = ? AND url LIKE ? ESCAPE '\\'",
+        [domain, pattern]
+      )
+      : await store.querySql(
+        "SELECT * FROM bookmark WHERE url LIKE ? ESCAPE '\\'",
+        [pattern]
+      );
+    while (resultSet.goToNextRow()) {
+      bookmarks.push(this.readRow(resultSet));
+    }
+    resultSet.close();
+    for (let i = 0; i < bookmarks.length; i++) {
+      bookmarks[i].tags = await this.loadTags(bookmarks[i].id);
+    }
+    return bookmarks;
+  }
+
   async setLinkStatus(id: string, status: number, checkedAt: number): Promise<void> {
     const store = Database.getStore();
     await store.executeSql(

@@ -1,7 +1,13 @@
+import { systemShare } from '@kit.ShareKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AppState } from '../common/AppState';
 import { BookmarkSource } from '../common/Constants';
 import { domainOf, isValidHttpUrl } from '../common/UrlUtil';
+import { platformFailure } from '../common/PlatformError';
 import { FlowRepository } from '../repository/FlowRepository';
+import { PlatformLinkResolver } from '../core/service/PlatformLinkResolver';
+
+const DOMAIN = 0x0000;
 
 @Entry
 @ComponentV2
@@ -9,6 +15,7 @@ struct SharePage {
   @Local urlText: string = '';
   @Local titleText: string = '';
   @Local tagsText: string = '';
+  @Local hintText: string = '';
   @Local busy: boolean = false;
 
   aboutToAppear(): void {
@@ -18,11 +25,18 @@ struct SharePage {
     this.titleText = title !== undefined ? title : '';
   }
 
-  private close(): void {
-    const context = AppState.shared.shareContext;
-    if (context !== undefined) {
-      context.terminateSelf().catch(() => {});
+  // The share panel only resolves the share when the session reports a result
+  // code; destroying the extension context leaves it waiting until its timeout.
+  private close(resultCode: systemShare.ShareAbilityResultCode): void {
+    const session = AppState.shared.shareSession;
+    if (session !== undefined) {
+      session.terminateSelfWithResult({ resultCode: resultCode }).catch(() => {});
     }
+  }
+
+  onBackPress(): boolean {
+    this.close(systemShare.ShareAbilityResultCode.BACK);
+    return true;
   }
 
   private parseTags(): string[] {
@@ -42,15 +56,17 @@ struct SharePage {
       return;
     }
     if (!isValidHttpUrl(this.urlText)) {
-      AppState.shared.toast('这不是一个可收的链接');
+      this.hintText = '这不是一个可收的链接';
       return;
     }
     this.busy = true;
+    this.hintText = '';
     try {
       const context = getContext(this);
       await FlowRepository.get().init(context);
+      const target = await PlatformLinkResolver.expand(this.urlText);
       const outcome = await FlowRepository.get().saveUrl(
-        this.urlText,
+        target,
         this.titleText,
         this.parseTags(),
         '',
@@ -58,11 +74,19 @@ struct SharePage {
       );
       if (outcome.created) {
         FlowRepository.get().applyMetadata(outcome.bookmark.id).catch(() => {});
+        this.close(systemShare.ShareAbilityResultCode.CLOSE);
+        return;
       }
-      this.close();
+      this.busy = false;
+      this.hintText = outcome.folderName.length > 0
+        ? `已在库中 · 位于「${outcome.folderName}」`
+        : '已在库中 · 未归类';
     } catch (error) {
       this.busy = false;
-      AppState.shared.toast('没收下');
+      this.hintText = '没收下，请重试';
+      const failure = platformFailure(error);
+      hilog.error(DOMAIN, 'flowpage', 'share save failed code=%{public}d message=%{public}s',
+        failure.code, failure.message);
     }
   }
 
@@ -80,7 +104,7 @@ struct SharePage {
           .height(44)
           .padding({ left: 10 })
           .accessibilityText('取消分享')
-          .onClick(() => this.close())
+          .onClick(() => this.close(systemShare.ShareAbilityResultCode.BACK))
       }
       .width('100%')
 
@@ -123,6 +147,13 @@ struct SharePage {
         .onChange((value: string) => {
           this.tagsText = value;
         })
+
+      if (this.hintText.length > 0) {
+        Text(this.hintText)
+          .fontSize(13)
+          .fontColor($r('app.color.ink_secondary'))
+          .width('100%')
+      }
 
       Text(this.busy ? '收下中…' : '收下')
         .fontSize(14)

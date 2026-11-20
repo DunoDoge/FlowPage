@@ -4,7 +4,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { Bookmark } from '../model/Bookmark';
 import { BookmarkPage, BookmarkQuery } from '../model/BookmarkQuery';
 import { ArticleDocument } from '../model/Article';
-import { classifyMetadataWrite, MetadataApplyResult } from '../model/MetadataResult';
+import { classifyMetadataWrite, MetadataApplyResult, MetadataResult } from '../model/MetadataResult';
 import { ConflictRecord } from '../model/Conflict';
 import { ImportPreview } from '../model/ImportPreview';
 import { ImportResult } from '../model/ImportResult';
@@ -15,6 +15,7 @@ import { BookmarkDao } from '../core/db/BookmarkDao';
 import { FolderDao, buildFolderTree } from '../core/db/FolderDao';
 import { Database } from '../core/db/Database';
 import { MetadataService } from '../core/service/MetadataService';
+import { BilibiliMetadata } from '../core/service/BilibiliMetadata';
 import { SnapshotStore } from '../core/service/SnapshotStore';
 import { BookmarkHtmlParser } from '../core/parser/BookmarkHtmlParser';
 import { FolderSyncRecord } from '../core/sync/FolderSyncRecord';
@@ -27,6 +28,15 @@ import { cardLineOf, cardTitleOf } from '../common/CardFormat';
 import { domainOf, normalizeUrl } from '../common/UrlUtil';
 import { CardPublisher } from '../core/service/CardPublisher';
 import {
+  PlatformKind,
+  canonicalize,
+  detectPlatform,
+  folderNameOf,
+  platformKeyOf,
+  platformKindTag,
+  platformTokenOf
+} from '../common/PlatformLink';
+import {
   CARD_KEY_CANDIDATES,
   CARD_KEY_RECENT_LINES,
   CARD_KEY_TODAY_DOMAIN,
@@ -38,10 +48,13 @@ import {
 
 const SETTINGS_NAME: string = 'flowpage_settings';
 const AUTO_SNAPSHOT_KEY: string = 'auto_snapshot';
+const PLATFORM_FOLDER_KEY: string = 'platform_folder_auto_create';
 
 export class SaveOutcome {
   bookmark: Bookmark = new Bookmark();
   created: boolean = false;
+  // Folder the row landed in (or already lived in); empty means unfiled.
+  folderName: string = '';
 }
 
 export class LibrarySummary {
@@ -156,6 +169,78 @@ export class FlowRepository {
     } catch (error) {
       return true;
     }
+  }
+
+  platformFolderAutoCreateEnabled(): boolean {
+    if (this.context === undefined) {
+      return false;
+    }
+    try {
+      const store = preferences.getPreferencesSync(this.context, { name: SETTINGS_NAME });
+      const value = store.getSync(PLATFORM_FOLDER_KEY, false);
+      return typeof value === 'boolean' ? value : false;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  async setPlatformFolderAutoCreate(enabled: boolean): Promise<void> {
+    const context = this.requireContext();
+    const store = preferences.getPreferencesSync(context, { name: SETTINGS_NAME });
+    store.putSync(PLATFORM_FOLDER_KEY, enabled);
+    await store.flush();
+  }
+
+  // Platform identity fallback: a legacy row stores the share-parameter url, so
+  // its url_key cannot match the canonical one. Compare the stable key instead
+  // of the raw text, and keep P1/P3 as distinct entries.
+  private async findPlatformDuplicate(url: string): Promise<Bookmark | undefined> {
+    const key = platformKeyOf(url);
+    const token = platformTokenOf(url);
+    if (key.length === 0 || token.length === 0) {
+      return undefined;
+    }
+    const candidates = await this.dao.findByPlatformToken('', token);
+    for (let i = 0; i < candidates.length; i++) {
+      if (platformKeyOf(candidates[i].url) === key) {
+        return candidates[i];
+      }
+    }
+    return undefined;
+  }
+
+  private async folderNameById(id: string): Promise<string> {
+    if (id.length === 0) {
+      return '';
+    }
+    const folder = await this.folderDao.findById(id);
+    return folder !== undefined ? folder.name : '';
+  }
+
+  // Reuse an existing platform folder; never create one unless the user opted
+  // in. A same-named manual folder is only reused when that opt-in is on, and
+  // its kind stays untouched so it never becomes a platform folder.
+  private async resolvePlatformFolder(url: string): Promise<string> {
+    const kind = detectPlatform(url);
+    if (kind === PlatformKind.NONE) {
+      return '';
+    }
+    const tag = platformKindTag(kind);
+    const existing = await this.folderDao.findRootByKind(tag);
+    if (existing !== undefined) {
+      return existing.id;
+    }
+    if (!this.platformFolderAutoCreateEnabled()) {
+      return '';
+    }
+    const name = folderNameOf(kind);
+    const sameName = await this.folderDao.findByParentAndName('', name);
+    if (sameName !== undefined) {
+      return sameName.id;
+    }
+    const id = await this.folderDao.findOrCreate('', name);
+    await this.folderDao.setKind(id, tag);
+    return id;
   }
 
   private notify(): void {
@@ -569,7 +654,8 @@ export class FlowRepository {
     note: string,
     source: number
   ): Promise<SaveOutcome> {
-    const normalized = normalizeUrl(rawUrl);
+    const canonical = canonicalize(rawUrl);
+    const normalized = normalizeUrl(canonical);
     if (normalized.length === 0) {
       throw new Error('Invalid URL');
     }
@@ -584,22 +670,37 @@ export class FlowRepository {
         await this.dao.update(existing);
         outcome.bookmark = existing;
         outcome.created = true;
+        outcome.folderName = await this.folderNameById(existing.folderId);
         this.notify();
         return outcome;
       }
       outcome.bookmark = existing;
       outcome.created = false;
+      outcome.folderName = await this.folderNameById(existing.folderId);
       return outcome;
     }
 
-    const bookmark = Bookmark.create(rawUrl, title, source);
+    const duplicate = await this.findPlatformDuplicate(canonical);
+    if (duplicate !== undefined) {
+      outcome.bookmark = duplicate;
+      outcome.created = false;
+      outcome.folderName = await this.folderNameById(duplicate.folderId);
+      return outcome;
+    }
+
+    const bookmark = Bookmark.create(canonical, title, source);
     bookmark.tags = tags;
     bookmark.note = note;
-    bookmark.siteName = domainOf(rawUrl);
+    bookmark.siteName = domainOf(canonical);
+    const platformFolderId = await this.resolvePlatformFolder(canonical);
+    if (platformFolderId.length > 0) {
+      bookmark.folderId = platformFolderId;
+    }
     bookmark.rebuildSearch();
     await this.dao.insert(bookmark);
     outcome.bookmark = bookmark;
     outcome.created = true;
+    outcome.folderName = await this.folderNameById(bookmark.folderId);
     this.notify();
     return outcome;
   }
@@ -654,8 +755,16 @@ export class FlowRepository {
       return MetadataApplyResult.FAILED;
     }
     const autoSnapshot = this.autoSnapshotEnabled();
-    const metadata = await MetadataService.fetch(bookmark.url, autoSnapshot, true);
+    let metadata = new MetadataResult();
+    if (detectPlatform(bookmark.url) === PlatformKind.BILIBILI) {
+      metadata = await BilibiliMetadata.fetch(platformTokenOf(bookmark.url));
+    }
+    const bilibiliHit = metadata.success;
+    if (!bilibiliHit) {
+      metadata = await MetadataService.fetch(bookmark.url, autoSnapshot, true);
+    }
     if (!metadata.success) {
+      hilog.warn(0x0000, 'flowpage', 'applyMetadata failed url=%{public}s', bookmark.url);
       return MetadataApplyResult.FAILED;
     }
     const currentTitle = bookmark.title.trim();
@@ -674,6 +783,19 @@ export class FlowRepository {
     }
     if (metadata.coverUrl.length > 0) {
       bookmark.coverUrl = metadata.coverUrl;
+    }
+    // The view endpoint carries no article body, so a B站 row has nothing to
+    // snapshot; mark it off instead of writing a misleading FAILED status.
+    if (bilibiliHit) {
+      bookmark.snapshotStatus = SnapshotStatus.OFF;
+      bookmark.updatedAt = Date.now();
+      bookmark.rev = bookmark.rev + 1;
+      bookmark.dirty = true;
+      bookmark.rebuildSearch();
+      await this.dao.update(bookmark);
+      this.notify();
+      hilog.info(0x0000, 'flowpage', 'applyMetadata bilibili view-only url=%{public}s', bookmark.url);
+      return MetadataApplyResult.EMPTY;
     }
     const hadSnapshot = SnapshotStore.isReadable(bookmark.snapshotPath);
     const outcome = classifyMetadataWrite(
@@ -702,7 +824,43 @@ export class FlowRepository {
     bookmark.rebuildSearch();
     await this.dao.update(bookmark);
     this.notify();
+    if (outcome === MetadataApplyResult.EMPTY) {
+      hilog.info(0x0000, 'flowpage', 'applyMetadata no article url=%{public}s', bookmark.url);
+    }
     return outcome;
+  }
+
+  // D14 device-side body path: the reading layer extracts the live DOM for a
+  // bookmark URL and writes the snapshot back so the row reopens in reader
+  // mode without another fetch. The caller gates on the live page URL
+  // matching the bookmark URL; OFF rows (no article body exists) are skipped.
+  async applyWebExtract(id: string, article: ArticleDocument, title: string): Promise<boolean> {
+    const bookmark = await this.dao.findById(id);
+    if (bookmark === undefined || article.blocks.length === 0 || bookmark.snapshotStatus === SnapshotStatus.OFF) {
+      return false;
+    }
+    const previous = SnapshotStore.isReadable(bookmark.snapshotPath)
+      ? SnapshotStore.readArticle(bookmark.snapshotPath)
+      : new ArticleDocument();
+    const path = SnapshotStore.saveArticle(this.requireContext(), bookmark.id, article);
+    bookmark.snapshotPath = path;
+    bookmark.snapshotStatus = SnapshotStatus.DONE;
+    bookmark.snapshotAt = Date.now();
+    const currentTitle = bookmark.title.trim();
+    const fallback = domainOf(bookmark.url);
+    if (title.length > 0 && (currentTitle.length === 0 || currentTitle === fallback)) {
+      bookmark.title = title;
+    }
+    if (ArticleSignature.differs(previous, article)) {
+      ReaderPrefs.clearPosition(this.requireContext(), bookmark.id);
+    }
+    bookmark.updatedAt = Date.now();
+    bookmark.rev = bookmark.rev + 1;
+    bookmark.dirty = true;
+    bookmark.rebuildSearch();
+    await this.dao.update(bookmark);
+    this.notify();
+    return true;
   }
 
   async loadArticle(bookmark: Bookmark): Promise<ArticleDocument> {

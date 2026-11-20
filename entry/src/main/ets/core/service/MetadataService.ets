@@ -1,9 +1,13 @@
 import { http } from '@kit.NetworkKit';
 import { util, url } from '@kit.ArkTS';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { Limits } from '../../common/Constants';
+import { BROWSER_UA, CLIENT_UA } from '../../common/HttpHeaders';
+import { detectPlatform, PlatformKind } from '../../common/PlatformLink';
+import { platformFailure } from '../../common/PlatformError';
 import { resolveHttpUrl } from '../../common/UrlUtil';
 import { MetadataResult } from '../../model/MetadataResult';
-import { ArticleExtractor } from '../parser/ArticleExtractor';
+import { ArticleExtractor, cutUnterminatedNoise } from '../parser/ArticleExtractor';
 import { ArticleExtractService } from './ArticleExtractService';
 
 const ENTITY_VALUES: string[] = ['&', '<', '>', '"', '\'', '\'', ' '];
@@ -36,6 +40,14 @@ const RE_CHARSET_HEADER = new RegExp('charset=([a-z0-9_-]+)');
 const RE_CHARSET_META = new RegExp('<meta[^>]+charset\\s*=\\s*["\\\']?([a-zA-Z0-9_-]+)');
 
 export class MetadataService {
+  // Zhihu keeps the round-1 honest client UA: the only shape that ever
+  // returned 200 (a challenge-coverage window, not a UA property — the edge
+  // now challenges every raw HTTP client, design.md D13). Other platforms
+  // keep the browser UA.
+  private static userAgentFor(targetUrl: string): string {
+    return detectPlatform(targetUrl) === PlatformKind.ZHIHU ? CLIENT_UA : BROWSER_UA;
+  }
+
   private static decodeEntities(input: string): string {
     let text = input;
     for (let i = 0; i < ENTITY_REGEXES.length; i++) {
@@ -49,6 +61,9 @@ export class MetadataService {
     text = text.replace(RE_SCRIPT, ' ');
     text = text.replace(RE_STYLE, ' ');
     text = text.replace(RE_COMMENT, ' ');
+    // Truncated fetches leave an unclosed script/style behind; without this
+    // cut its raw code would flow into the fallback description text.
+    text = cutUnterminatedNoise(text);
     text = text.replace(RE_BR, '\n');
     text = text.replace(RE_BLOCK_END, '\n');
     text = text.replace(RE_TAG, ' ');
@@ -135,8 +150,12 @@ export class MetadataService {
 
   static async checkLink(targetUrl: string): Promise<number> {
     const request = http.createHttp();
-    const headers: Record<string, string> = {
-      'User-Agent': 'Mozilla/5.0 (Phone; HarmonyOS) FlowPage/1.0'
+    // Same zhihu header-shape rule as fetch: replicate the round-1 wire shape.
+    const headers: Record<string, string> = detectPlatform(targetUrl) === PlatformKind.ZHIHU ? {
+      'User-Agent': MetadataService.userAgentFor(targetUrl)
+    } : {
+      'User-Agent': MetadataService.userAgentFor(targetUrl),
+      'Accept-Language': 'zh-CN,zh;q=0.9'
     };
     try {
       const headOptions: http.HttpRequestOptions = {
@@ -183,9 +202,19 @@ export class MetadataService {
     const result = new MetadataResult();
     const request = http.createHttp();
     try {
-      const headers: Record<string, string> = {
+      // Zhihu keeps round-1's bare Accept+UA shape: the only wire shape that
+      // ever passed (200, round 1). Zhihu's edge (Tencent EdgeOne) serves a
+      // JS anti-bot challenge (403 + zh-zse-ck shell) to every raw HTTP
+      // client, so headers are not the variable; direct fetch stays
+      // best-effort and D14 browser-extract write-back is the body path.
+      // Other platforms keep the full header set.
+      const headers: Record<string, string> = detectPlatform(targetUrl) === PlatformKind.ZHIHU ? {
         'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'User-Agent': 'Mozilla/5.0 (Phone; HarmonyOS) FlowPage/1.0'
+        'User-Agent': MetadataService.userAgentFor(targetUrl)
+      } : {
+        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'zh-CN,zh;q=0.9',
+        'User-Agent': MetadataService.userAgentFor(targetUrl)
       };
       const options: http.HttpRequestOptions = {
         method: http.RequestMethod.GET,
@@ -197,6 +226,14 @@ export class MetadataService {
       };
       const response = await request.request(targetUrl, options);
       if (response.responseCode < 200 || response.responseCode >= 400) {
+        // 14.2: real-device fork diagnosis needs the rejection code in hilog.
+        hilog.warn(
+          0x0000,
+          'flowpage',
+          'metadata fetch rejected url=%{public}s code=%{public}d',
+          targetUrl,
+          response.responseCode
+        );
         result.success = false;
         return result;
       }
@@ -207,6 +244,13 @@ export class MetadataService {
         html = MetadataService.decodeBytes(limited, response.header);
       }
       if (html.length === 0) {
+        hilog.warn(
+          0x0000,
+          'flowpage',
+          'metadata fetch empty body url=%{public}s code=%{public}d',
+          targetUrl,
+          response.responseCode
+        );
         result.success = false;
         return result;
       }
@@ -250,6 +294,15 @@ export class MetadataService {
       result.success = true;
       return result;
     } catch (error) {
+      const failure = platformFailure(error);
+      hilog.warn(
+        0x0000,
+        'flowpage',
+        'metadata fetch error url=%{public}s code=%{public}d reason=%{public}s',
+        targetUrl,
+        failure.code,
+        failure.message
+      );
       result.success = false;
       return result;
     } finally {

@@ -5,8 +5,9 @@ import { preferences } from '@kit.ArkData';
 import { Database } from '../../../main/ets/core/db/Database';
 import { BookmarkDao } from '../../../main/ets/core/db/BookmarkDao';
 import { Bookmark } from '../../../main/ets/model/Bookmark';
+import { ArticleBlock, ArticleBlockType, ArticleDocument } from '../../../main/ets/model/Article';
 import { FlowRepository } from '../../../main/ets/repository/FlowRepository';
-import { BookmarkSource, ReadState } from '../../../main/ets/common/Constants';
+import { BookmarkSource, ReadState, SnapshotStatus } from '../../../main/ets/common/Constants';
 import { HighlightSegment, highlightSegments } from '../../../main/ets/common/Highlight';
 import { splitIntoChunks } from '../../../main/ets/common/TextUtil';
 import { deepLinkTextOf } from '../../../main/ets/common/ShareUtil';
@@ -17,6 +18,7 @@ import {
   CARD_PREFERENCES_NAME,
   CardSnapshot
 } from '../../../main/ets/core/service/CardSnapshot';
+import { SnapshotStore } from '../../../main/ets/core/service/SnapshotStore';
 import { normalizeUrl, extractAllUrls } from '../../../main/ets/common/UrlUtil';
 
 function joinedSegments(segments: HighlightSegment[]): string {
@@ -418,6 +420,62 @@ export default function repositoryTest() {
       store.putSync('auto_snapshot', true);
       await store.flush();
       expect(FlowRepository.get().autoSnapshotEnabled()).assertTrue();
+    });
+
+    it('applyWebExtractWritesSnapshotAndReplacesFallbackTitle', 0, async () => {
+      const outcome = await FlowRepository.get().saveUrl(
+        'https://webfill.example.com/a', '', [], '', BookmarkSource.MANUAL
+      );
+      expect(outcome.created).assertTrue();
+      expect(outcome.bookmark.title).assertEqual('webfill.example.com');
+      const document = ArticleDocument.of([
+        ArticleBlock.of(ArticleBlockType.PARAGRAPH, 0, '第一段'),
+        ArticleBlock.of(ArticleBlockType.PARAGRAPH, 0, '第二段')
+      ]);
+      const wrote = await FlowRepository.get().applyWebExtract(outcome.bookmark.id, document, '页面标题');
+      expect(wrote).assertTrue();
+      const found = await FlowRepository.get().get(outcome.bookmark.id);
+      expect(found === undefined).assertFalse();
+      if (found !== undefined) {
+        expect(found.title).assertEqual('页面标题');
+        expect(found.snapshotStatus).assertEqual(SnapshotStatus.DONE);
+        expect(found.dirty).assertTrue();
+        expect(found.rev).assertEqual(outcome.bookmark.rev + 1);
+        expect(SnapshotStore.isReadable(found.snapshotPath)).assertTrue();
+        const reloaded = await FlowRepository.get().loadArticle(found);
+        expect(reloaded.plainText()).assertEqual('第一段\n\n第二段');
+      }
+    });
+
+    it('applyWebExtractKeepsCustomTitleAndSkipsOffRows', 0, async () => {
+      const custom = await FlowRepository.get().saveUrl(
+        'https://webkeep.example.com/a', '自定义标题', [], '', BookmarkSource.MANUAL
+      );
+      const document = ArticleDocument.of([ArticleBlock.of(ArticleBlockType.PARAGRAPH, 0, '内容')]);
+      const emptyArticle = await FlowRepository.get().applyWebExtract(custom.bookmark.id, new ArticleDocument(), '页面标题');
+      expect(emptyArticle).assertFalse();
+      const missing = await FlowRepository.get().applyWebExtract('nonexistent-id', document, '页面标题');
+      expect(missing).assertFalse();
+      const wrote = await FlowRepository.get().applyWebExtract(custom.bookmark.id, document, '页面标题');
+      expect(wrote).assertTrue();
+      const found = await FlowRepository.get().get(custom.bookmark.id);
+      expect(found === undefined).assertFalse();
+      if (found !== undefined) {
+        expect(found.title).assertEqual('自定义标题');
+        expect(found.snapshotStatus).assertEqual(SnapshotStatus.DONE);
+      }
+      const off = await FlowRepository.get().saveUrl(
+        'https://weboff.example.com/a', '', [], '', BookmarkSource.MANUAL
+      );
+      const dao = new BookmarkDao();
+      const row = await dao.findById(off.bookmark.id);
+      expect(row === undefined).assertFalse();
+      if (row !== undefined) {
+        row.snapshotStatus = SnapshotStatus.OFF;
+        await dao.update(row);
+      }
+      const offWrote = await FlowRepository.get().applyWebExtract(off.bookmark.id, document, '页面标题');
+      expect(offWrote).assertFalse();
     });
   });
 }

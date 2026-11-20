@@ -1,4 +1,4 @@
-import { common } from '@kit.AbilityKit';
+import { common, UIExtensionContentSession } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { Pane } from './Constants';
 import { ReadingSeed } from '../model/ReadingEntry';
@@ -86,7 +86,9 @@ export class AppState {
   @Trace streamTodayCount: number = 0;
   // Ability contexts are published once at startup so pages never cast getContext().
   abilityContext: common.UIAbilityContext | undefined = undefined;
-  shareContext: common.UIExtensionContext | undefined = undefined;
+  // The share detail page must end its session via result codes; destroying the
+  // extension context leaves the share panel waiting until its own timeout.
+  shareSession: UIExtensionContentSession | undefined = undefined;
   private routePending: boolean = false;
 
   notifyChanged(): void {
@@ -269,5 +271,35 @@ export class AppState {
     if (action !== undefined) {
       action.run();
     }
+  }
+
+  // Headless Zhihu body extraction (design.md D16): entry points write the
+  // intent here; the HeadlessExtractor mounted on the Index root Stack is
+  // the single consumer. requestHeadlessExtract is idempotent per bookmark;
+  // a request for another bookmark supersedes the running one via the
+  // generation bump (stale callbacks self-drop on the generation check).
+  @Trace headlessBookmarkId: string = '';
+  @Trace headlessRunning: boolean = false;
+  @Trace headlessGeneration: number = 0;
+
+  requestHeadlessExtract(bookmarkId: string): void {
+    if (bookmarkId.length === 0) {
+      return;
+    }
+    if (this.headlessRunning && this.headlessBookmarkId === bookmarkId) {
+      return;
+    }
+    this.headlessBookmarkId = bookmarkId;
+    this.headlessRunning = true;
+    this.headlessGeneration = this.headlessGeneration + 1;
+  }
+
+  finishHeadlessExtract(): void {
+    this.headlessRunning = false;
+    this.headlessBookmarkId = '';
+  }
+
+  isHeadlessRunning(bookmarkId: string): boolean {
+    return this.headlessRunning && this.headlessBookmarkId === bookmarkId;
   }
 }

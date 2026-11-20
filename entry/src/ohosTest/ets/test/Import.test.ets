@@ -317,6 +317,31 @@ export default function importTest() {
       expect(parsed.topMarks.has('深层')).assertFalse();
     });
 
+    it('roundTripKeepsPlatformKindOutOfHtml', 0, async () => {
+      const html = '<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<DL><p>\n' +
+        '<DT><H3>B站</H3>\n<DL><p>\n' +
+        '<DT><A HREF="https://www.bilibili.com/video/BV1xx411c7mD">平台书签</A>\n' +
+        '</DL><p>\n</DL><p>\n';
+      await FlowRepository.get().importHtml(html, importOptions());
+      const folderDao = new FolderDao();
+      const folder = await folderDao.findByParentAndName('', 'B站');
+      expect(folder === undefined).assertFalse();
+      if (folder === undefined) {
+        return;
+      }
+      await folderDao.setKind(folder.id, 'platform:bilibili');
+      const exported = await FlowRepository.get().exportHtml();
+      // Platform kinds never reach HTML: the folder exports plain, with no
+      // browser markers and no platform text (bookmark-folders spec).
+      expect(exported.indexOf('PERSONAL_TOOLBAR_FOLDER="true">B站<') < 0).assertTrue();
+      expect(exported.indexOf('UNFILED_BOOKMARKS_FOLDER="true">B站<') < 0).assertTrue();
+      expect(exported.indexOf('platform:') < 0).assertTrue();
+      expect(exported.indexOf('>B站<') >= 0).assertTrue();
+      const parsed = BookmarkHtmlParser.parseAll(exported);
+      expect(parsed.items.length).assertEqual(1);
+      expect(parsed.topMarks.has('B站')).assertFalse();
+    });
+
     it('secondImportKeepsFolderRowSyncSilent', 0, async () => {
       const html = '<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<DL><p>\n' +
         '<DT><H3 PERSONAL_TOOLBAR_FOLDER="true">书签栏</H3>\n<DL><p>\n' +

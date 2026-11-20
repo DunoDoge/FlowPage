@@ -17,6 +17,9 @@ import folderHomeTest from './FolderHome.test'
 import windowChromeTest from './WindowChrome.test'
 import shareOutTest from './ShareOut.test'
 import toastTest from './Toast.test'
+import platformLinkTest from './PlatformLink.test'
+import platformIntakeTest from './PlatformIntake.test'
+import headlessExtractPlannerTest from './HeadlessExtractPlanner.test'
 
 export default function testsuite() {
   webDavXmlTest()
@@ -38,4 +41,7 @@ export default function testsuite() {
   windowChromeTest()
   shareOutTest()
   toastTest()
+  platformLinkTest()
+  platformIntakeTest()
+  headlessExtractPlannerTest()
 }

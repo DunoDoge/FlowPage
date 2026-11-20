@@ -1,4 +1,3 @@
-import { Want } from '@kit.AbilityKit';
 import { KeyCode } from '@kit.InputKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { WebNetErrorList, webview } from '@kit.ArkWeb';
@@ -6,7 +5,10 @@ import { AppState } from '../common/AppState';
 import { BookmarkSource, ReadState } from '../common/Constants';
 import { ShareLink, ShareOut } from '../common/ShareOut';
 import { domainOf, isSameUrl, normalizeUrl } from '../common/UrlUtil';
+import { detectPlatform, PlatformKind } from '../common/PlatformLink';
+import { openExternal } from '../common/OpenExternal';
 import { decodeWebHtml } from '../common/WebHtmlCodec';
+import { documentStartScripts, MAX_WEB_HTML } from '../common/WebDocument';
 import { AVOIDANCE_MARGIN_VP, sunkButtonAvoidance } from '../common/WindowChrome';
 import { ArticleExtractService } from '../core/service/ArticleExtractService';
 import { ArticleCodec } from '../core/service/ArticleCodec';
@@ -19,18 +21,6 @@ import { FlowRepository } from '../repository/FlowRepository';
 import { ReaderView } from './ReaderView';
 
 const MAX_STACK: number = 20;
-const MAX_WEB_HTML: number = 1500000;
-const DOCUMENT_START_SCRIPT: string =
-  `(function(){try{window.open=function(){return null;};}catch(e){}` +
-  `document.addEventListener('click',function(e){var t=e.target;` +
-  `while(t&&t.tagName!=='A'){t=t.parentElement;}` +
-  `if(t&&t.getAttribute('target')){t.removeAttribute('target');}},true);` +
-  `})();`;
-
-function documentStartScripts(): ScriptItem[] {
-  const item: ScriptItem = { script: DOCUMENT_START_SCRIPT, scriptRules: ['*'] };
-  return [item];
-}
 
 @ComponentV2
 export struct ReadingShell {
@@ -275,6 +265,12 @@ export struct ReadingShell {
       await this.loadEntry(entry);
       return;
     }
+    // D15: zhihu's edge challenge makes the raw metadata fetch hopeless; the
+    // browser view + "阅读" extract is the body path for bookmarked entries.
+    if (detectPlatform(entry.bookmark.url) === PlatformKind.ZHIHU) {
+      this.switchToBrowser();
+      return;
+    }
     entry.loading = true;
     const outcome = await FlowRepository.get().applyMetadata(entry.bookmarkId);
     entry.loading = false;
@@ -400,6 +396,32 @@ export struct ReadingShell {
       if (article.blocks.length === 0) {
         AppState.shared.toast('这个页面没翻出正文，先看网页吧');
         return;
+      }
+      // Saved bookmark on its own URL: write the extracted body back as the
+      // snapshot (D14) and read it in place instead of pushing a transient
+      // layer. The gate uses the bookmark URL, not the mutating live entry URL.
+      if (!entry.transient && entry.bookmarkId.length > 0 && isSameUrl(entry.bookmark.url, baseUrl)) {
+        const wrote = await FlowRepository.get().applyWebExtract(entry.bookmarkId, article, entry.title);
+        if (this.disposed) {
+          return;
+        }
+        if (wrote) {
+          const found = await FlowRepository.get().get(entry.bookmarkId);
+          if (this.disposed) {
+            return;
+          }
+          if (found !== undefined) {
+            entry.bookmark = found;
+            entry.title = found.title;
+          }
+          entry.article = article;
+          entry.articleUrl = baseUrl;
+          entry.mode = ReadingMode.READER;
+          this.browserActive = false;
+          this.webMounted = false;
+          this.syncBackState();
+          return;
+        }
       }
       const liveEntry = this.createTransientEntry(baseUrl, ReadingMode.READER);
       liveEntry.title = entry.title;
@@ -537,18 +559,7 @@ export struct ReadingShell {
     if (entry.url.length === 0) {
       return;
     }
-    const context = AppState.shared.abilityContext;
-    if (context === undefined) {
-      AppState.shared.toast('没有找到可打开它的应用');
-      return;
-    }
-    const want: Want = {
-      action: 'ohos.want.action.viewData',
-      uri: entry.url
-    };
-    context.startAbility(want).catch(() => {
-      AppState.shared.toast('没有找到可打开它的应用');
-    });
+    openExternal(entry.url);
   }
 
   private startAddressEdit(): void {

@@ -14,6 +14,7 @@ import { ReaderSettings } from '../common/ReaderSettings';
 import { readerBlockProgress, readerProgressRatio } from '../common/ReaderProgress';
 import { formatFullDate } from '../common/DateUtil';
 import { domainOf } from '../common/UrlUtil';
+import { detectPlatform, PlatformKind } from '../common/PlatformLink';
 import { ArticleBlock, ArticleBlockType, ArticleDocument, ReaderTocEntry } from '../model/Article';
 import { Bookmark } from '../model/Bookmark';
 import { ReadState, SnapshotStatus } from '../common/Constants';
@@ -1352,6 +1353,10 @@ export struct ReaderView {
     }
   }
 
+  private isZhihu(): boolean {
+    return detectPlatform(this.bookmark.url) === PlatformKind.ZHIHU;
+  }
+
   @Builder
   EmptyBody() {
     Column({ space: 12 }) {
@@ -1379,7 +1384,18 @@ export struct ReaderView {
             .fontSize(13)
             .fontColor($r('app.color.ink_tertiary'))
         } else {
-          this.TransientAction(this.loading ? '正在抓取…' : '重试抓取', () => {
+          // Zhihu copy differs by host (design.md D16.3): the inline detail
+          // pane runs the one-tap headless extraction, while the immersive
+          // shell still routes retryCurrent to the in-app browser (D15
+          // manual fallback), so its copy and guide must stay honest there.
+          if (this.isZhihu() && this.immersive) {
+            Text('知乎需要在浏览器里打开后提取正文。')
+              .fontSize(13)
+              .fontColor($r('app.color.ink_tertiary'))
+          }
+          this.TransientAction(this.loading ? '正在抓取…' : (this.isZhihu()
+            ? (this.immersive ? '去浏览器提取' : '提取正文')
+            : '重试抓取'), () => {
             if (!this.loading) {
               this.onRetry();
             }
