@@ -294,7 +294,11 @@ Index (breakpoint 700/1000vp) ─▶ StreamHome / DetailContent / TagsPage / Syn
   长按拖拽只改归属（`bookmark.folder_id` / `folder.parent_id`），**不写** `position` / `createdAt`；
   批量与拖拽共用 `FlowRepository.batchMove/batchMoveOut/batchDelete`，单次 `notify()`。行操作入口是行尾
   「…」`sys.symbol.more` 锚定面板（桌面右键同入口；单列菜单与左滑操作集见「书签行快捷操作」条），不要再加长按菜单
-  或 context menu；无拖拽路径经 `FolderPicker`。
+  或 context menu；无拖拽路径经 `FolderPicker`。树行点击/无障碍/键盘挂全高 42vp 行容器，勿挂随文字高度包裹的
+  内容子 Row（内容行高度=文字高度，行内上下留白点击会落空——真机反馈根因）；「…」与多选勾选靠子节点命中优先
+  保持独立热区，改名中整行点击走 `editingId` 早退守卫。树行反馈背景分级
+  row_drop > row_selected > surface_alt > 透明，选中行不被 hover/按压覆盖（驱动机制同图标条）。`SideNav` 根
+  Column 勿加底部 padding：自由窗底缘会残留空白纸面，底部贴合与系统栏避让交给安全区机制。
 - 动态文案不要只放在带参 `@Builder` 里：实测 `ReadingShell` 的「网页/阅读」标签在模式切换后会残留旧值，
   改为直接内联 `Text` 或提升到 `@Local` 状态；其余带参 builder 的静态文案不受影响。
 - `ForEach` 键值必须覆盖行内会显示的可变字段（如 `${id}|${name}|${count}`）：普通 DTO 不是 `@ObservedV2`，
