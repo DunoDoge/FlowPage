@@ -44,6 +44,10 @@ export struct FolderPanel {
   @Local moveTargetParentId: string = '';
   @Local dropTargetId: string = '';
   @Local rootHover: boolean = false;
+  @Local hoveredId: string = '';
+  @Local pressedId: string = '';
+  @Local allHovered: boolean = false;
+  @Local allPressed: boolean = false;
   private nodes: FolderNode[] = [];
   private scroller: Scroller = new Scroller();
   private panelTop: number = 0;
@@ -643,9 +647,20 @@ export struct FolderPanel {
     .height(38)
     .padding({ left: 12, right: 12 })
     .borderRadius(6)
-    .backgroundColor(this.appState.folderFilter.length === 0 ? $r('app.color.row_selected') : Color.Transparent)
+    .backgroundColor(this.appState.folderFilter.length === 0 ? $r('app.color.row_selected')
+      : (this.allHovered || this.allPressed ? $r('app.color.surface_alt') : Color.Transparent))
     .accessibilityText('查看全部书签')
     .focusable(true)
+    .onHover((isHover: boolean) => {
+      this.allHovered = isHover;
+    })
+    .onTouch((event: TouchEvent) => {
+      if (event.type === TouchType.Down) {
+        this.allPressed = true;
+      } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+        this.allPressed = false;
+      }
+    })
     .onClick(() => this.clearFilter())
     .onKeyEvent((event: KeyEvent) => {
       if (event.type === KeyType.Down &&
@@ -753,15 +768,6 @@ export struct FolderPanel {
         }
         .layoutWeight(1)
         .padding({ left: row.depth * 14 })
-        .accessibilityText(this.rowLabel(row))
-        .focusable(true)
-        .onClick(() => this.activateRow(row))
-        .onKeyEvent((event: KeyEvent) => {
-          if (event.type === KeyType.Down &&
-            (event.keyCode === KeyCode.KEYCODE_ENTER || event.keyCode === KeyCode.KEYCODE_SPACE)) {
-            this.activateRow(row);
-          }
-        })
 
         Text('…')
           .fontSize(16)
@@ -799,7 +805,29 @@ export struct FolderPanel {
       .borderRadius(6)
       .backgroundColor(this.dropTargetId === row.folder.id
         ? $r('app.color.row_drop')
-        : (this.appState.folderFilter === row.folder.id ? $r('app.color.row_selected') : Color.Transparent))
+        : (this.appState.folderFilter === row.folder.id ? $r('app.color.row_selected')
+          : (this.hoveredId === row.folder.id || this.pressedId === row.folder.id
+            ? $r('app.color.surface_alt')
+            : Color.Transparent)))
+      .accessibilityText(this.rowLabel(row))
+      .focusable(true)
+      .onHover((isHover: boolean) => {
+        this.hoveredId = isHover ? row.folder.id : '';
+      })
+      .onTouch((event: TouchEvent) => {
+        if (event.type === TouchType.Down) {
+          this.pressedId = row.folder.id;
+        } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+          this.pressedId = '';
+        }
+      })
+      .onClick(() => this.activateRow(row))
+      .onKeyEvent((event: KeyEvent) => {
+        if (event.type === KeyType.Down &&
+          (event.keyCode === KeyCode.KEYCODE_ENTER || event.keyCode === KeyCode.KEYCODE_SPACE)) {
+          this.activateRow(row);
+        }
+      })
       .allowDrop([uniformTypeDescriptor.UniformDataType.PLAIN_TEXT])
       .draggable(true)
       .onDragStart((event: DragEvent): DragItemInfo => {
