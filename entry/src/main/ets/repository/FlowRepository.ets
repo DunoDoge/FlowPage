@@ -26,6 +26,7 @@ import { ReaderPrefs } from '../common/ReaderPrefs';
 import { ArticleSignature } from '../common/ArticleSignature';
 import { cardLineOf, cardTitleOf } from '../common/CardFormat';
 import { domainOf, normalizeUrl } from '../common/UrlUtil';
+import { isBlockedPage } from '../common/BlockedPage';
 import { CardPublisher } from '../core/service/CardPublisher';
 import {
   PlatformKind,
@@ -662,6 +663,16 @@ export class FlowRepository {
     const existing = await this.dao.findByUrlKey(normalized);
     const outcome = new SaveOutcome();
     if (existing !== undefined) {
+      // Re-saving is the only path an already-captured row takes, so a
+      // visitor-wall title captured before the guard must be healed here too.
+      if (isBlockedPage(existing.title, '')) {
+        existing.title = domainOf(existing.url);
+        existing.updatedAt = Date.now();
+        existing.rev = existing.rev + 1;
+        existing.dirty = true;
+        await this.dao.update(existing);
+        this.notify();
+      }
       if (existing.deleted) {
         existing.deleted = false;
         existing.updatedAt = Date.now();
@@ -682,13 +693,26 @@ export class FlowRepository {
 
     const duplicate = await this.findPlatformDuplicate(canonical);
     if (duplicate !== undefined) {
+      // A legacy row that still carries share params only reaches this
+      // platform-key fallback, never the exact url_key branch above, so heal
+      // its visitor-wall title here too.
+      if (isBlockedPage(duplicate.title, '')) {
+        duplicate.title = domainOf(duplicate.url);
+        duplicate.updatedAt = Date.now();
+        duplicate.rev = duplicate.rev + 1;
+        duplicate.dirty = true;
+        await this.dao.update(duplicate);
+        this.notify();
+      }
       outcome.bookmark = duplicate;
       outcome.created = false;
       outcome.folderName = await this.folderNameById(duplicate.folderId);
       return outcome;
     }
 
-    const bookmark = Bookmark.create(canonical, title, source);
+    // A share sheet can hand over the page title of a login/visitor wall;
+    // never let that become the bookmark title.
+    const bookmark = Bookmark.create(canonical, isBlockedPage(title, '') ? '' : title, source);
     bookmark.tags = tags;
     bookmark.note = note;
     bookmark.siteName = domainOf(canonical);
@@ -756,6 +780,13 @@ export class FlowRepository {
     }
     const autoSnapshot = this.autoSnapshotEnabled();
     let metadata = new MetadataResult();
+    // Weibo answers logged-out raw HTTP with a visitor wall (HTTP 200), so a
+    // plain fetch can only pollute the row. Body completion belongs to the
+    // device-side headless extractor, the same split as Zhihu.
+    if (detectPlatform(bookmark.url) === PlatformKind.WEIBO) {
+      hilog.info(0x0000, 'flowpage', 'applyMetadata weibo visitor-wall skip url=%{public}s', bookmark.url);
+      return MetadataApplyResult.FAILED;
+    }
     if (detectPlatform(bookmark.url) === PlatformKind.BILIBILI) {
       metadata = await BilibiliMetadata.fetch(platformTokenOf(bookmark.url));
     }
@@ -848,7 +879,11 @@ export class FlowRepository {
     bookmark.snapshotAt = Date.now();
     const currentTitle = bookmark.title.trim();
     const fallback = domainOf(bookmark.url);
-    if (title.length > 0 && (currentTitle.length === 0 || currentTitle === fallback)) {
+    if (isBlockedPage(currentTitle, '')) {
+      // Rows captured before the visitor-wall guard still carry the wall
+      // title; a successful re-extract is the natural point to restore it.
+      bookmark.title = fallback;
+    } else if (title.length > 0 && (currentTitle.length === 0 || currentTitle === fallback)) {
       bookmark.title = title;
     }
     if (ArticleSignature.differs(previous, article)) {
