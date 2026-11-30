@@ -2,6 +2,8 @@ import { webview } from '@kit.ArkWeb';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AppState } from '../common/AppState';
 import { HeadlessExtractPlanner } from '../common/HeadlessExtractPlanner';
+import { detectPlatform, PlatformKind, sameWeiboPage } from '../common/PlatformLink';
+import { cleanWeiboPostText, weiboPostTextScript } from '../common/WeiboDom';
 import { decodeWebHtml } from '../common/WebHtmlCodec';
 import { documentStartScripts } from '../common/WebDocument';
 import { isSameUrl } from '../common/UrlUtil';
@@ -9,11 +11,12 @@ import { ArticleDocument } from '../model/Article';
 import { ArticleExtractService } from '../core/service/ArticleExtractService';
 import { FlowRepository } from '../repository/FlowRepository';
 
-// Hidden one-tap Zhihu body extractor (design.md D16): a full-window Web at
-// 1% opacity, fully gated from hit-testing, conditionally mounted on the
-// Index root Stack so the ArkWeb instance is released after each run.
-// Readiness comes from length polling alone -- challenge reloads make
-// onPageEnd fire multiple times, so it is logged for tuning but never
+// Hidden one-tap body extractor for platforms whose raw HTTP path is a dead
+// end (Zhihu's edge challenge, Weibo's visitor wall; design.md D16/D10): a
+// full-window Web at 1% opacity, fully gated from hit-testing, conditionally
+// mounted on the Index root Stack so the ArkWeb instance is released after
+// each run. Readiness comes from length polling alone -- challenge reloads
+// make onPageEnd fire multiple times, so it is logged for tuning but never
 // treated as a completion signal. All verdicts (poll / extract / write /
 // giveUp / stale generation) come from the HeadlessExtractPlanner.
 @ComponentV2
@@ -124,6 +127,21 @@ export struct HeadlessExtractor {
     this.scheduleProbe();
   }
 
+  private async weiboPostText(): Promise<string> {
+    if (!this.webMounted) {
+      return '';
+    }
+    try {
+      const message = await this.webController.runJavaScriptExt(weiboPostTextScript());
+      if (message.getType() === webview.JsMessageType.STRING) {
+        return cleanWeiboPostText(message.getString());
+      }
+    } catch (error) {
+      return '';
+    }
+    return '';
+  }
+
   private async extract(): Promise<void> {
     if (!this.webMounted) {
       this.scheduleProbe();
@@ -141,6 +159,13 @@ export struct HeadlessExtractor {
       html = '';
     }
     html = decodeWebHtml(html);
+    const weibo = detectPlatform(this.bookmarkUrl) === PlatformKind.WEIBO;
+    // Weibo's raw HTML is a JS shell; read the post body from the rendered
+    // DOM instead of letting the generic extractor pick the page frame.
+    let postText = '';
+    if (weibo) {
+      postText = await this.weiboPostText();
+    }
     let liveUrl = this.bookmarkUrl;
     try {
       const live = this.webController.getUrl();
@@ -154,18 +179,32 @@ export struct HeadlessExtractor {
     // the usability gate: verdictOnExtract can never write from unusable
     // HTML, and re-parsing it on every poll cycle is pure taskpool churn.
     let article = new ArticleDocument();
-    if (HeadlessExtractPlanner.htmlUsable(html.length)) {
+    if (postText.length > 0) {
+      article = ArticleDocument.fromPlainText(postText);
+    } else if (HeadlessExtractPlanner.htmlUsable(html.length)) {
       article = await ArticleExtractService.extractAsync(html, this.bookmarkTitle, liveUrl);
     }
     if (this.disposed || HeadlessExtractPlanner.isStaleGeneration(this.runGeneration, this.appState.headlessGeneration)) {
       return;
     }
+    const sourceLength = postText.length > 0 ? postText.length : html.length;
+    // Weibo share URLs carry `from` / `#comment` noise, so compare the
+    // platform identity instead of the normalized URL.
+    const urlMatches = weibo
+      ? sameWeiboPage(this.bookmarkUrl, liveUrl)
+      : isSameUrl(this.bookmarkUrl, liveUrl);
     const verdict = HeadlessExtractPlanner.verdictOnExtract(
-      html.length,
+      sourceLength,
       article.blocks.length,
-      isSameUrl(this.bookmarkUrl, liveUrl),
+      urlMatches,
       Date.now() - this.startedAt
     );
+    if (verdict.write && weibo && postText.length === 0) {
+      // No post container means the page is only visitor chrome; writing the
+      // frame as the article is exactly the pollution this path must avoid.
+      this.failRun(html.length);
+      return;
+    }
     if (verdict.write) {
       const wrote = await FlowRepository.get().applyWebExtract(this.bookmarkId, article, this.bookmarkTitle);
       if (this.disposed ||

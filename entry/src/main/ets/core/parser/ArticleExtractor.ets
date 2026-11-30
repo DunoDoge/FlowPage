@@ -8,6 +8,11 @@ const LINK_URL_END: string = '\uE011';
 const LINK_CLOSE: string = '\uE012';
 const MAX_LINKS_PER_BLOCK: number = 100;
 const MIN_CONTAINER_SCORE: number = 200;
+// Weibo posts are routinely shorter than a normal article container, and the
+// surrounding nav / hot list / comment frame dwarfs the body ratio, so the
+// generic 50%-of-body gate can never accept them. The marker is explicit
+// (node-type / dedicated class), so a low text floor is safe here.
+const WEIBO_POST_MIN_SCORE: number = 1;
 const KNOWN_TAGS: string[] = [
   'html', 'body', 'head', 'title', 'meta', 'link', 'script', 'style', 'noscript',
   'svg', 'iframe', 'template', 'canvas', 'nav', 'header', 'footer', 'aside', 'form',
@@ -60,6 +65,13 @@ const PIECE_SPLIT_REG: RegExp = new RegExp('[-_]+');
 const META_NAME_REG: RegExp = new RegExp(META_NAME_PATTERN, 'i');
 const META_LINE_PUNCT_REG: RegExp = new RegExp('[。！？.!?]');
 const DIGIT_REG: RegExp = new RegExp('[0-9]');
+// Container scan opener shared by the Weibo post picker and the generic
+// candidate picker. Stateful ('g'), so every user resets lastIndex first.
+const DIV_SECTION_OPEN_REG: RegExp = new RegExp('<(div|section)\\b[^>]*>', 'gi');
+const WEIBO_POST_ATTR_REG: RegExp = new RegExp(
+  '(node-type\\s*=\\s*["\\\'][^"\\\']*feed_list_content)|(class\\s*=\\s*["\\\'][^"\\\']*(weibo-text|wb_text))',
+  'i'
+);
 const TAG_TOKEN_CACHE: Map<string, RegExp> = new Map<string, RegExp>();
 
 const ENTITY_PAIRS: string[][] = [
@@ -893,6 +905,10 @@ export class ArticleExtractor {
   }
 
   private static selectContainer(source: string): string {
+    const weiboPost = ArticleExtractor.largestWeiboPost(source);
+    if (weiboPost.length > 0 && strippedTextLength(weiboPost) >= WEIBO_POST_MIN_SCORE) {
+      return weiboPost;
+    }
     const body = ArticleExtractor.bodyInner(source);
     const bodyScore = strippedTextLength(body);
     const candidates: ContainerCandidate[] = [];
@@ -1089,8 +1105,38 @@ export class ArticleExtractor {
     return best;
   }
 
+  private static largestWeiboPost(source: string): string {
+    const openReg = DIV_SECTION_OPEN_REG;
+    openReg.lastIndex = 0;
+    let best = '';
+    let bestScore = 0;
+    let guard = 0;
+    let match = openReg.exec(source);
+    while (match !== null && guard < 120) {
+      guard = guard + 1;
+      const tagName = match[1].toLowerCase();
+      const openTag = match[0];
+      const openEnd = match.index + openTag.length;
+      if (WEIBO_POST_ATTR_REG.test(openTag) && !ArticleExtractor.isJunkNamed(openTag)) {
+        const closeStart = ArticleExtractor.findMatchingClose(source, tagName, openEnd);
+        if (closeStart >= 0) {
+          const inner = source.substring(openEnd, closeStart);
+          const score = strippedTextLength(inner);
+          if (score > bestScore) {
+            bestScore = score;
+            best = inner;
+          }
+        }
+      }
+      openReg.lastIndex = openEnd;
+      match = openReg.exec(source);
+    }
+    return best;
+  }
+
   private static largestContentCandidate(source: string): string {
-    const openReg = new RegExp('<(div|section)\\b[^>]*>', 'gi');
+    const openReg = DIV_SECTION_OPEN_REG;
+    openReg.lastIndex = 0;
     const attrPattern = new RegExp(
       '(class|id)\\s*=\\s*["\\\']([^"\\\']*(article|content|post|entry|markdown|rich_media|js_content)[^"\\\']*)["\\\']',
       'i'
@@ -1104,7 +1150,8 @@ export class ArticleExtractor {
       const tagName = match[1].toLowerCase();
       const openTag = match[0];
       const openEnd = match.index + openTag.length;
-      if (attrPattern.test(openTag) && !ArticleExtractor.isMetaNamed(openTag) &&
+      if (attrPattern.test(openTag) &&
+        !ArticleExtractor.isMetaNamed(openTag) &&
         !ArticleExtractor.isJunkNamed(openTag) && !ArticleExtractor.isTeaserNamed(openTag)) {
         const closeStart = ArticleExtractor.findMatchingClose(source, tagName, openEnd);
         if (closeStart >= 0) {

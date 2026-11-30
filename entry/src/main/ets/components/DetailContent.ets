@@ -279,18 +279,23 @@ export struct DetailContent {
     return '链接状态未检查';
   }
 
-  private isZhihu(): boolean {
-    return this.hasBookmark && detectPlatform(this.bookmark.url) === PlatformKind.ZHIHU;
+  private supportsHeadlessExtract(): boolean {
+    if (!this.hasBookmark) {
+      return false;
+    }
+    const kind = detectPlatform(this.bookmark.url);
+    return kind === PlatformKind.ZHIHU || kind === PlatformKind.WEIBO;
   }
 
   private async refreshMetadata(): Promise<void> {
     if (!this.hasBookmark || this.busy) {
       return;
     }
-    // Zhihu's edge challenges every raw HTTP client (design.md D15/D16);
-    // body completion runs through the headless hidden-Web extractor
-    // instead. "打开原文" (openInAppBrowser) stays as the manual fallback.
-    if (this.isZhihu()) {
+    // Zhihu's edge challenges every raw HTTP client and Weibo answers logged
+    // out with a visitor wall (design.md D15/D16/D9/D10); body completion runs
+    // through the headless hidden-Web extractor instead. "打开原文"
+    // (openInAppBrowser) stays as the manual fallback.
+    if (this.supportsHeadlessExtract()) {
       this.startHeadlessExtract();
       return;
     }
@@ -840,12 +845,12 @@ export struct DetailContent {
           this.ActionLabel('查链接', () => this.checkLink())
           // Inline Text, not ActionLabel: by-value @Builder params keep stale
           // copy across selection changes (documented pitfall in AGENTS.md).
-          Text(this.isZhihu() ? '提取正文' : '重新抓取')
+          Text(this.supportsHeadlessExtract() ? '提取正文' : '重新抓取')
             .fontSize(13)
             .fontColor($r('app.color.ink_secondary'))
             .height(44)
             .padding({ right: 18 })
-            .accessibilityText(this.isZhihu() ? '提取正文' : '重新抓取')
+            .accessibilityText(this.supportsHeadlessExtract() ? '提取正文' : '重新抓取')
             .focusable(true)
             .onClick(() => {
               this.refreshMetadata();
