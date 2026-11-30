@@ -5,9 +5,10 @@ import { AppState } from '../common/AppState';
 import { BookmarkSource, ReadState } from '../common/Constants';
 import { ShareLink, ShareOut } from '../common/ShareOut';
 import { domainOf, isSameUrl, normalizeUrl } from '../common/UrlUtil';
-import { detectPlatform, PlatformKind } from '../common/PlatformLink';
+import { detectPlatform, PlatformKind, sameWeiboPage } from '../common/PlatformLink';
 import { openExternal } from '../common/OpenExternal';
 import { decodeWebHtml } from '../common/WebHtmlCodec';
+import { cleanWeiboPostText, weiboPostTextScript } from '../common/WeiboDom';
 import { documentStartScripts, MAX_WEB_HTML } from '../common/WebDocument';
 import { AVOIDANCE_MARGIN_VP, sunkButtonAvoidance } from '../common/WindowChrome';
 import { ArticleExtractService } from '../core/service/ArticleExtractService';
@@ -265,9 +266,11 @@ export struct ReadingShell {
       await this.loadEntry(entry);
       return;
     }
-    // D15: zhihu's edge challenge makes the raw metadata fetch hopeless; the
-    // browser view + "阅读" extract is the body path for bookmarked entries.
-    if (detectPlatform(entry.bookmark.url) === PlatformKind.ZHIHU) {
+    // D15/D10: zhihu's edge challenge and weibo's visitor wall make the raw
+    // metadata fetch hopeless; the browser view + "阅读" extract is the body
+    // path for bookmarked entries.
+    const kind = detectPlatform(entry.bookmark.url);
+    if (kind === PlatformKind.ZHIHU || kind === PlatformKind.WEIBO) {
       this.switchToBrowser();
       return;
     }
@@ -350,6 +353,21 @@ export struct ReadingShell {
     this.extractFromWeb().catch(() => {});
   }
 
+  private async weiboPostTextFromWeb(): Promise<string> {
+    if (!this.webMounted) {
+      return '';
+    }
+    try {
+      const message = await this.webController.runJavaScriptExt(weiboPostTextScript());
+      if (message.getType() === webview.JsMessageType.STRING) {
+        return cleanWeiboPostText(message.getString());
+      }
+    } catch (error) {
+      return '';
+    }
+    return '';
+  }
+
   private async extractFromWeb(): Promise<void> {
     if (this.extracting) {
       return;
@@ -361,6 +379,13 @@ export struct ReadingShell {
     this.extracting = true;
     try {
       const entry = this.currentEntry();
+      const weibo = detectPlatform(entry.url) === PlatformKind.WEIBO;
+      // Weibo's page frame must never become the article; read the rendered
+      // post container first and refuse to snapshot the shell.
+      let postText = '';
+      if (weibo) {
+        postText = await this.weiboPostTextFromWeb();
+      }
       let html = '';
       try {
         const message = await this.webController.runJavaScriptExt(
@@ -376,7 +401,7 @@ export struct ReadingShell {
       if (this.disposed) {
         return;
       }
-      if (html.length === 0 || html.length > MAX_WEB_HTML) {
+      if (postText.length === 0 && (html.length === 0 || html.length > MAX_WEB_HTML)) {
         AppState.shared.toast('这个页面没翻出正文，先看网页吧');
         return;
       }
@@ -389,7 +414,12 @@ export struct ReadingShell {
       } catch (error) {
         baseUrl = entry.url;
       }
-      const article = await ArticleExtractService.extractAsync(html, entry.title, baseUrl);
+      let article: ArticleDocument = new ArticleDocument();
+      if (postText.length > 0) {
+        article = ArticleDocument.fromPlainText(postText);
+      } else if (!weibo) {
+        article = await ArticleExtractService.extractAsync(html, entry.title, baseUrl);
+      }
       if (this.disposed) {
         return;
       }
@@ -400,7 +430,11 @@ export struct ReadingShell {
       // Saved bookmark on its own URL: write the extracted body back as the
       // snapshot (D14) and read it in place instead of pushing a transient
       // layer. The gate uses the bookmark URL, not the mutating live entry URL.
-      if (!entry.transient && entry.bookmarkId.length > 0 && isSameUrl(entry.bookmark.url, baseUrl)) {
+      // Weibo share URLs carry `from` / `#comment` noise, so the bookmark gate
+      // compares the platform identity instead of the normalized URL.
+    const sameUrl = isSameUrl(entry.bookmark.url, baseUrl) ||
+      (weibo && sameWeiboPage(entry.bookmark.url, baseUrl));
+    if (!entry.transient && entry.bookmarkId.length > 0 && sameUrl) {
         const wrote = await FlowRepository.get().applyWebExtract(entry.bookmarkId, article, entry.title);
         if (this.disposed) {
           return;

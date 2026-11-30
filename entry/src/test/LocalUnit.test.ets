@@ -12,6 +12,7 @@ import { ArticleBlock, ArticleBlockType, ArticleDocument } from '../main/ets/mod
 import { ArticleCodec } from '../main/ets/core/service/ArticleCodec';
 import { ArticleExtractor } from '../main/ets/core/parser/ArticleExtractor';
 import { readerProgressRatio } from '../main/ets/common/ReaderProgress';
+import { cleanWeiboPostText, weiboPostTextScript } from '../main/ets/common/WeiboDom';
 import { Limits } from '../main/ets/common/Constants';
 
 function joinedSegments(segments: HighlightSegment[]): string {
@@ -144,6 +145,47 @@ export default function localUnitTest() {
       expect(inline.blocks[0].text).assertEqual('没有容器的正文');
       const empty = ArticleExtractor.extract('');
       expect(empty.blocks.length).assertEqual(0);
+    });
+
+    it('extractsWeiboPostBodyWithoutPageChrome', 0, () => {
+      const html = '<html><body><div class="WB_frame">' +
+        '<div class="hot-list">热门推荐 微博热搜 文娱 社会</div>' +
+        '<div class="WB_text" node-type="feed_list_content_full">' +
+        '<p>这是主帖正文第一段。</p><p>这是主帖正文第二段。</p></div>' +
+        '<div class="comment-list"><div class="item">按热度 按时间 评论内容</div></div>' +
+        '<div class="recommend">推荐内容</div></div></body></html>';
+      const document = ArticleExtractor.extract(html);
+      const plain = document.plainText();
+      expect(plain.indexOf('这是主帖正文第一段')).assertLargerOrEqual(0);
+      expect(plain.indexOf('这是主帖正文第二段')).assertLargerOrEqual(0);
+      expect(plain.indexOf('热门推荐')).assertEqual(-1);
+      expect(plain.indexOf('评论内容')).assertEqual(-1);
+      expect(plain.indexOf('推荐内容')).assertEqual(-1);
+    });
+
+    it('extractsShortWeiboPostBelowArticleFloor', 0, () => {
+      const html = '<div class="weibo-text">短微博正文。</div>' +
+        '<div class="hot-list">热搜导航</div>';
+      const document = ArticleExtractor.extract(html);
+      expect(document.plainText().indexOf('短微博正文')).assertLargerOrEqual(0);
+      expect(document.plainText().indexOf('热搜导航')).assertEqual(-1);
+    });
+
+    it('cleansWeiboRenderedPageChrome', 0, () => {
+      const raw = '登录注册\n推荐\n热门推荐\n微博热搜\n我的\n热搜\n文娱\n社会\n科技\n生活\n' +
+        '体育\nACG\n同城\n返回\n经济日报\n公开\n26-11-26 19:58\n来自 微博网页版\n' +
+        '#安大副校长付某被免职# 正文第一段。\n正文第二段。\n' +
+        '抱歉，该昵称目前不存在哦(*^__^*)\nVideo Player is loading.\nLoaded: 0%\n' +
+        'Current Time 00:00\nDuration 00:00\nThis is a modal window.\n按住画面可移动小窗';
+      const clean = cleanWeiboPostText(raw);
+      expect(clean.indexOf('正文第一段')).assertLargerOrEqual(0);
+      expect(clean.indexOf('正文第二段')).assertLargerOrEqual(0);
+      expect(clean.indexOf('热门推荐')).assertEqual(-1);
+      expect(clean.indexOf('微博热搜')).assertEqual(-1);
+      expect(clean.indexOf('Video Player')).assertEqual(-1);
+      expect(clean.indexOf('抱歉，该昵称')).assertEqual(-1);
+      expect(clean.indexOf('按住画面')).assertEqual(-1);
+      expect(weiboPostTextScript().indexOf('feed_list_content')).assertLargerOrEqual(0);
     });
 
     it('keepsArticleTextAfterNestedJunkBlocks', 0, () => {
