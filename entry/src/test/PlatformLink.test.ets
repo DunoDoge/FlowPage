@@ -181,6 +181,81 @@ export default function platformLinkTest() {
       expect(isShortLink('https://www.xiaohongshu.com/explore/64f0abc123def4567890abcd')).assertFalse();
       expect(isShortLink('https://www.douyin.com/video/7301234567890123456')).assertFalse();
       expect(isShortLink('https://mp.weixin.qq.com/s/AbCdEf123')).assertFalse();
+      expect(isShortLink('https://t.cn/A6abcdEFG')).assertTrue();
+      expect(isShortLink('https://weibo.com/1642591402/NabcdEfGh')).assertFalse();
+    });
+
+    it('detectsWeiboLongAndMobileLinks', 0, () => {
+      expect(detectPlatform('https://weibo.com/1642591402/NabcdEfGh')).assertEqual(PlatformKind.WEIBO);
+      expect(detectPlatform('https://video.weibo.com/show?fid=1034:4900000000000000'))
+        .assertEqual(PlatformKind.WEIBO);
+      expect(detectPlatform('https://m.weibo.cn/detail/5012345678901234')).assertEqual(PlatformKind.WEIBO);
+      expect(detectPlatform('https://m.weibo.cn/status/5012345678901234')).assertEqual(PlatformKind.WEIBO);
+      expect(detectPlatform('https://weibo.cn/status/5012345678901234')).assertEqual(PlatformKind.WEIBO);
+      expect(detectPlatform('https://t.cn/A6abcdEFG')).assertEqual(PlatformKind.NONE);
+    });
+
+    it('stripsWeiboShareParams', 0, () => {
+      expect(canonicalize('https://weibo.com/1642591402/NabcdEfGh?from=page_100505_profile&wvr=6&mod=noticeboard&type=comment'))
+        .assertEqual('https://weibo.com/1642591402/NabcdEfGh');
+      expect(canonicalize('https://m.weibo.cn/detail/5012345678901234?wx=1&share_from=app'))
+        .assertEqual('https://m.weibo.cn/detail/5012345678901234');
+      expect(canonicalize('https://weibo.cn/status/5012345678901234?from=home'))
+        .assertEqual('https://weibo.cn/status/5012345678901234');
+    });
+
+    it('keepsWeiboArticleIdAndVideoFid', 0, () => {
+      expect(canonicalize('https://weibo.com/ttarticle/p/show?id=2309404900000000000000&from=feed'))
+        .assertEqual('https://weibo.com/ttarticle/p/show?id=2309404900000000000000');
+      expect(canonicalize('https://video.weibo.com/show?fid=1034:4900000000000000&from=share'))
+        .assertEqual('https://video.weibo.com/show?fid=1034:4900000000000000');
+      expect(canonicalize('https://weibo.com/tv/show/1034:4900000000000000?from=feed'))
+        .assertEqual('https://weibo.com/tv/show/1034:4900000000000000');
+      expect(canonicalize('https://weibo.com/tv/show?fid=1034:4900000000000000&from=feed'))
+        .assertEqual('https://weibo.com/tv/show?fid=1034:4900000000000000');
+    });
+
+    it('derivesWeiboKeys', 0, () => {
+      expect(platformKeyOf('https://weibo.com/1642591402/NabcdEfGh?from=x'))
+        .assertEqual('weibo:mid:NabcdEfGh');
+      expect(platformKeyOf('https://m.weibo.cn/detail/5012345678901234'))
+        .assertEqual('weibo:status:5012345678901234');
+      expect(platformKeyOf('https://weibo.cn/status/5012345678901234'))
+        .assertEqual('weibo:status:5012345678901234');
+      expect(platformKeyOf('https://weibo.com/ttarticle/p/show?id=2309404900000000000000'))
+        .assertEqual('weibo:article:2309404900000000000000');
+      expect(platformKeyOf('https://weibo.com/tv/show/1034:4900000000000000'))
+        .assertEqual('weibo:video:1034:4900000000000000');
+      expect(platformKeyOf('https://weibo.com/tv/show?fid=1034:4900000000000000&from=x'))
+        .assertEqual('weibo:video:1034:4900000000000000');
+      expect(platformKeyOf('https://video.weibo.com/show?fid=1034:4900000000000000'))
+        .assertEqual('weibo:video:1034:4900000000000000');
+    });
+
+    it('extractsWeiboTokensForDedupe', 0, () => {
+      expect(platformTokenOf('https://weibo.com/1642591402/NabcdEfGh')).assertEqual('NabcdEfGh');
+      expect(platformTokenOf('https://m.weibo.cn/detail/5012345678901234')).assertEqual('5012345678901234');
+      expect(platformTokenOf('https://weibo.com/ttarticle/p/show?id=2309404900000000000000'))
+        .assertEqual('2309404900000000000000');
+      expect(platformTokenOf('https://weibo.com/tv/show?fid=1034:4900000000000000'))
+        .assertEqual('1034:4900000000000000');
+      expect(platformTokenOf('https://t.cn/A6abcdEFG')).assertEqual('');
+    });
+
+    it('mapsWeiboFolderNameAndKindTag', 0, () => {
+      expect(folderNameOf(PlatformKind.WEIBO)).assertEqual('微博');
+      expect(platformKindTag(PlatformKind.WEIBO)).assertEqual('platform:weibo');
+      expect(platformOfKindTag('platform:weibo')).assertEqual(PlatformKind.WEIBO);
+      expect(platformOfKindTag('platform:unknown')).assertEqual(PlatformKind.NONE);
+    });
+
+    it('buildsWeiboAppUris', 0, () => {
+      expect(appUriOf('https://weibo.com/1642591402/NabcdEfGh'))
+        .assertEqual('sinaweibo://detail?mblogid=NabcdEfGh');
+      expect(appUriOf('https://m.weibo.cn/detail/5012345678901234'))
+        .assertEqual('sinaweibo://detail?mblogid=5012345678901234');
+      expect(appUriOf('https://weibo.com/ttarticle/p/show?id=2309404900000000000000')).assertEqual('');
+      expect(appUriOf('https://weibo.com/tv/show/1034:4900000000000000')).assertEqual('');
     });
   });
 }
