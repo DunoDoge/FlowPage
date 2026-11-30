@@ -9,7 +9,8 @@ export enum PlatformKind {
   ZHIHU = 2,
   WECHAT_MP = 3,
   XIAOHONGSHU = 4,
-  DOUYIN = 5
+  DOUYIN = 5,
+  WEIBO = 6
 }
 
 const BILIBILI_HOSTS: string[] = ['bilibili.com', 'b23.tv'];
@@ -18,10 +19,15 @@ const WECHAT_MP_HOSTS: string[] = ['mp.weixin.qq.com'];
 // The XHS app alternates the xhslink short-link TLD between .com and .cn.
 const XIAOHONGSHU_HOSTS: string[] = ['xiaohongshu.com', 'xhslink.com', 'xhslink.cn'];
 const DOUYIN_HOSTS: string[] = ['douyin.com', 'iesdouyin.com'];
+// t.cn is Sina's general short-link service, used by Weibo and by other Sina
+// properties; it is deliberately absent here and only expanded by the
+// resolver, so non-Weibo t.cn links are classified by their final host.
+const WEIBO_HOSTS: string[] = ['weibo.com', 'm.weibo.cn', 'weibo.cn'];
 // Exact-host short-link services the intake tries to expand; v.douyin.com is
 // covered by DOUYIN_HOSTS as a douyin.com subdomain but must be listed here on
-// its own for the resolver gate.
-const SHORT_LINK_HOSTS: string[] = ['b23.tv', 'xhslink.com', 'xhslink.cn', 'v.douyin.com'];
+// its own for the resolver gate. t.cn belongs here only: it is Sina's general
+// short-link service, so the final host decides whether it is Weibo.
+const SHORT_LINK_HOSTS: string[] = ['b23.tv', 'xhslink.com', 'xhslink.cn', 'v.douyin.com', 't.cn'];
 
 const RE_SCHEME = new RegExp('^[a-zA-Z][a-zA-Z0-9+.-]*://');
 const RE_BARE_HOST = new RegExp('^(?:[^\\s:/?#]+\\.[^\\s:/?#]+)(?::\\d+)?(?:[/?#].*)?$');
@@ -45,6 +51,18 @@ const RE_XHS_DISCOVERY = new RegExp('^/discovery/item/([0-9a-f]{16,40})/?$', 'i'
 // douyin.com plus /share/video/{id} on iesdouyin.com are the same work (D12).
 const RE_DOUYIN_DIRECT = new RegExp('^/(?:video|note)/([0-9]{15,25})/?$');
 const RE_DOUYIN_SHARE = new RegExp('^/share/(?:video|note)/([0-9]{15,25})/?$');
+// Weibo status ids are 15-25 digit numbers. PC links carry a base62 mid
+// (/<uid>/<mid>) while m.weibo.cn carries the numeric id; the two forms are
+// not derivable offline, so dedupe stays same-shape (design D3).
+const RE_WEIBO_ID_PATH = new RegExp('^/(?:detail|status)/([0-9]{10,25})/?$');
+const RE_WEIBO_MID_PATH = new RegExp('^/[0-9]{5,25}/([0-9A-Za-z]{6,15})/?$');
+const RE_WEIBO_TTARTICLE = new RegExp('^/ttarticle/p/show/?$');
+const RE_WEIBO_TV = new RegExp('^/tv/show/([0-9]+:[0-9A-Za-z]+)/?$');
+// Query-form video page: /tv/show?fid=… keeps its id in the query, unlike the
+// path-form /tv/show/<fid>. Without this branch the id would be stripped and
+// every Weibo video would collapse onto the same /tv/show url_key.
+const RE_WEIBO_TV_QUERY = new RegExp('^/tv/show/?$');
+const RE_WEIBO_VIDEO_SHOW = new RegExp('^/show/?$');
 
 // B站 content pages keep only positional parameters; every other query pair on
 // a share link is noise (spm_id_from / vd_source / share_medium ...). Zhihu
@@ -56,6 +74,10 @@ const RE_DOUYIN_SHARE = new RegExp('^/share/(?:video|note)/([0-9]{15,25})/?$');
 const BILIBILI_KEEP_PARAMS: string[] = ['p', 't'];
 const WECHAT_MP_KEEP_PARAMS: string[] = ['__biz', 'mid', 'idx', 'sn'];
 const XHS_KEEP_PARAMS: string[] = ['xsec_token', 'app_platform'];
+// Weibo share links carry only noise (from / wvr / mod / type / share_from).
+// The two shapes whose identity lives in the query keep exactly one param.
+const WEIBO_ARTICLE_KEEP_PARAMS: string[] = ['id'];
+const WEIBO_VIDEO_KEEP_PARAMS: string[] = ['fid'];
 
 function withScheme(input: string): string {
   const text = input.trim();
@@ -123,6 +145,11 @@ export function detectPlatform(input: string): PlatformKind {
       return PlatformKind.DOUYIN;
     }
   }
+  for (let i = 0; i < WEIBO_HOSTS.length; i++) {
+    if (hostMatches(host, WEIBO_HOSTS[i])) {
+      return PlatformKind.WEIBO;
+    }
+  }
   return PlatformKind.NONE;
 }
 
@@ -184,6 +211,16 @@ export function canonicalize(input: string): string {
   } else if (kind === PlatformKind.XIAOHONGSHU &&
     (RE_XHS_EXPLORE.test(path) || RE_XHS_DISCOVERY.test(path))) {
     query = keptQuery(parsed, XHS_KEEP_PARAMS);
+  } else if (kind === PlatformKind.WEIBO) {
+    // Body shapes (/detail/<id>, /status/<id>, /<uid>/<mid>) drop the whole
+    // query; only the article and video shapes hold identity there.
+    if (RE_WEIBO_TTARTICLE.test(path)) {
+      query = keptQuery(parsed, WEIBO_ARTICLE_KEEP_PARAMS);
+    } else if (host === 'video.weibo.com' && RE_WEIBO_VIDEO_SHOW.test(path)) {
+      query = keptQuery(parsed, WEIBO_VIDEO_KEEP_PARAMS);
+    } else if (RE_WEIBO_TV_QUERY.test(path)) {
+      query = keptQuery(parsed, WEIBO_VIDEO_KEEP_PARAMS);
+    }
   }
   return `${protocol}//${host}${portPart}${path}${query}`;
 }
@@ -251,6 +288,40 @@ export function platformKeyOf(input: string): string {
     }
     return `douyin:${path.toLowerCase()}`;
   }
+  if (kind === PlatformKind.WEIBO) {
+    const host = parsed.hostname.toLowerCase();
+    const idPath = RE_WEIBO_ID_PATH.exec(path);
+    if (idPath !== null) {
+      return `weibo:status:${idPath[1]}`;
+    }
+    const midPath = RE_WEIBO_MID_PATH.exec(path);
+    if (midPath !== null) {
+      return `weibo:mid:${midPath[1]}`;
+    }
+    if (RE_WEIBO_TTARTICLE.test(path)) {
+      const articleId = queryParam(parsed, 'id');
+      if (articleId.length > 0) {
+        return `weibo:article:${articleId}`;
+      }
+    }
+    const tv = RE_WEIBO_TV.exec(path);
+    if (tv !== null) {
+      return `weibo:video:${tv[1]}`;
+    }
+    if (host === 'video.weibo.com' && RE_WEIBO_VIDEO_SHOW.test(path)) {
+      const fid = queryParam(parsed, 'fid');
+      if (fid.length > 0) {
+        return `weibo:video:${fid}`;
+      }
+    }
+    if (RE_WEIBO_TV_QUERY.test(path)) {
+      const fid = queryParam(parsed, 'fid');
+      if (fid.length > 0) {
+        return `weibo:video:${fid}`;
+      }
+    }
+    return `weibo:${path.toLowerCase()}`;
+  }
   const answer = RE_ANSWER.exec(path);
   if (answer !== null) {
     return `zhihu:answer:${answer[2]}`;
@@ -272,6 +343,14 @@ export function platformKeyOf(input: string): string {
     return `zhihu:question:${question[1]}`;
   }
   return `zhihu:${path.toLowerCase()}`;
+}
+
+// True when two Weibo URLs denote the same post/page regardless of share noise
+// (`from`, `#comment`). An unidentified shape yields an empty key and never
+// matches, so it is not treated as the same page.
+export function sameWeiboPage(a: string, b: string): boolean {
+  const key = platformKeyOf(a);
+  return key.length > 0 && key === platformKeyOf(b);
 }
 
 // Narrow token for the DAO fallback query: the part that can be matched with a
@@ -329,6 +408,31 @@ export function platformTokenOf(input: string): string {
     }
     return '';
   }
+  if (kind === PlatformKind.WEIBO) {
+    const host = parsed.hostname.toLowerCase();
+    const idPath = RE_WEIBO_ID_PATH.exec(path);
+    if (idPath !== null) {
+      return idPath[1];
+    }
+    const midPath = RE_WEIBO_MID_PATH.exec(path);
+    if (midPath !== null) {
+      return midPath[1];
+    }
+    if (RE_WEIBO_TTARTICLE.test(path)) {
+      return queryParam(parsed, 'id');
+    }
+    const tv = RE_WEIBO_TV.exec(path);
+    if (tv !== null) {
+      return tv[1];
+    }
+    if (host === 'video.weibo.com' && RE_WEIBO_VIDEO_SHOW.test(path)) {
+      return queryParam(parsed, 'fid');
+    }
+    if (RE_WEIBO_TV_QUERY.test(path)) {
+      return queryParam(parsed, 'fid');
+    }
+    return '';
+  }
   const answer = RE_ANSWER.exec(path);
   if (answer !== null) {
     return answer[2];
@@ -368,6 +472,9 @@ export function folderNameOf(kind: PlatformKind): string {
   if (kind === PlatformKind.DOUYIN) {
     return '抖音';
   }
+  if (kind === PlatformKind.WEIBO) {
+    return '微博';
+  }
   return '';
 }
 
@@ -390,6 +497,9 @@ export function platformKindTag(kind: PlatformKind): string {
   if (kind === PlatformKind.DOUYIN) {
     return 'platform:douyin';
   }
+  if (kind === PlatformKind.WEIBO) {
+    return 'platform:weibo';
+  }
   return '';
 }
 
@@ -408,6 +518,9 @@ export function platformOfKindTag(kind: string): PlatformKind {
   }
   if (kind === 'platform:douyin') {
     return PlatformKind.DOUYIN;
+  }
+  if (kind === 'platform:weibo') {
+    return PlatformKind.WEIBO;
   }
   return PlatformKind.NONE;
 }
@@ -446,6 +559,19 @@ export function appUriOf(input: string): string {
     const share = RE_DOUYIN_SHARE.exec(path);
     if (share !== null) {
       return `snssdk1128://aweme/detail/${share[1]}`;
+    }
+    return '';
+  }
+  if (kind === PlatformKind.WEIBO) {
+    // The native client opens status details through mblogid; article and
+    // video ids have no verified mapping, so they fall back to https.
+    const idPath = RE_WEIBO_ID_PATH.exec(path);
+    if (idPath !== null) {
+      return `sinaweibo://detail?mblogid=${idPath[1]}`;
+    }
+    const midPath = RE_WEIBO_MID_PATH.exec(path);
+    if (midPath !== null) {
+      return `sinaweibo://detail?mblogid=${midPath[1]}`;
     }
     return '';
   }
