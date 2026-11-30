@@ -338,5 +338,98 @@ export default function platformIntakeTest() {
       expect(outcome.folderName).assertEqual('');
       expect((await new FolderDao().listAll(false)).length).assertEqual(0);
     });
+
+    it('dropsVisitorWallTitleOnSave', 0, async () => {
+      const outcome = await FlowRepository.get().saveUrl(
+        'https://weibo.com/1642591402/NabcdEfGh',
+        'Sina Visitor System',
+        [],
+        '',
+        BookmarkSource.SHARE
+      );
+      expect(outcome.bookmark.title).assertEqual('');
+    });
+
+    it('dedupesWeiboLegacyShareParameterRow', 0, async () => {
+      const dao = new BookmarkDao();
+      const legacy = Bookmark.create(
+        'https://weibo.com/1642591402/NabcdEfGh?from=page_100505_profile&wvr=6',
+        '旧微博',
+        BookmarkSource.MANUAL
+      );
+      await dao.insert(legacy);
+      const outcome = await FlowRepository.get().saveUrl(
+        'https://weibo.com/1642591402/NabcdEfGh',
+        '',
+        [],
+        '',
+        BookmarkSource.SHARE
+      );
+      expect(outcome.created).assertFalse();
+      expect(outcome.bookmark.id).assertEqual(legacy.id);
+      expect((await dao.listAll(false)).length).assertEqual(1);
+    });
+
+    it('reusesWeiboFolderForNewShare', 0, async () => {
+      const folderDao = new FolderDao();
+      const folderId = await folderDao.findOrCreate('', '微博');
+      await folderDao.setKind(folderId, 'platform:weibo');
+      const outcome = await FlowRepository.get().saveUrl(
+        'https://weibo.com/1642591402/NabcdEfGh',
+        '',
+        [],
+        '',
+        BookmarkSource.SHARE
+      );
+      expect(outcome.bookmark.folderId).assertEqual(folderId);
+      expect(outcome.folderName).assertEqual('微博');
+    });
+
+    it('doesNotRetagSameNamedWeiboManualFolder', 0, async () => {
+      const folderDao = new FolderDao();
+      const folderId = await folderDao.findOrCreate('', '微博');
+      await FlowRepository.get().setPlatformFolderAutoCreate(true);
+      const outcome = await FlowRepository.get().saveUrl(
+        'https://m.weibo.cn/detail/5012345678901234',
+        '',
+        [],
+        '',
+        BookmarkSource.SHARE
+      );
+      expect(outcome.bookmark.folderId).assertEqual(folderId);
+      const folder = await folderDao.findById(folderId);
+      expect(folder !== undefined).assertTrue();
+      if (folder !== undefined) {
+        expect(folder.kind).assertEqual('');
+      }
+    });
+
+    it('createsWeiboFolderWhenOptInIsOn', 0, async () => {
+      await FlowRepository.get().setPlatformFolderAutoCreate(true);
+      const outcome = await FlowRepository.get().saveUrl(
+        'https://weibo.com/1642591402/NabcdEfGh',
+        '',
+        [],
+        '',
+        BookmarkSource.SHARE
+      );
+      expect(outcome.folderName).assertEqual('微博');
+      const folders = await new FolderDao().listAll(false);
+      expect(folders.length).assertEqual(1);
+      expect(folders[0].kind).assertEqual('platform:weibo');
+    });
+
+    it('leavesWeiboUnfiledWhenOptInIsOff', 0, async () => {
+      const outcome = await FlowRepository.get().saveUrl(
+        'https://weibo.com/1642591402/NabcdEfGh',
+        '',
+        [],
+        '',
+        BookmarkSource.SHARE
+      );
+      expect(outcome.bookmark.folderId).assertEqual('');
+      expect(outcome.folderName).assertEqual('');
+      expect((await new FolderDao().listAll(false)).length).assertEqual(0);
+    });
   });
 }

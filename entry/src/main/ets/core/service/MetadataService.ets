@@ -3,6 +3,7 @@ import { util, url } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { Limits } from '../../common/Constants';
 import { BROWSER_UA, CLIENT_UA } from '../../common/HttpHeaders';
+import { isBlockedPage } from '../../common/BlockedPage';
 import { detectPlatform, PlatformKind } from '../../common/PlatformLink';
 import { platformFailure } from '../../common/PlatformError';
 import { resolveHttpUrl } from '../../common/UrlUtil';
@@ -258,6 +259,20 @@ export class MetadataService {
       const rawTitle = MetadataService.metaContent(html, 'og:title');
       const fallback = titleMatch !== null ? MetadataService.stripTags(titleMatch[1]) : '';
       result.title = rawTitle.length > 0 ? rawTitle : fallback;
+      // A visitor/login wall is not a successful fetch: stop before snapshot
+      // extraction so the wall title and body never reach the bookmark.
+      if (isBlockedPage(result.title, html)) {
+        hilog.warn(
+          0x0000,
+          'flowpage',
+          'metadata blocked page url=%{public}s title=%{public}s',
+          targetUrl,
+          result.title
+        );
+        result.title = '';
+        result.success = false;
+        return result;
+      }
       result.description = MetadataService.metaContent(html, 'og:description');
       if (result.description.length === 0) {
         result.description = MetadataService.metaContent(html, 'description');

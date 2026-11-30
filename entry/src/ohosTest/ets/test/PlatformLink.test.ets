@@ -11,6 +11,7 @@ import {
   platformOfKindTag,
   platformTokenOf
 } from '../../../main/ets/common/PlatformLink';
+import { isBlockedPage } from '../../../main/ets/common/BlockedPage';
 
 export default function platformLinkTest() {
   describe('PlatformLinkTest', () => {
@@ -188,6 +189,37 @@ export default function platformLinkTest() {
       expect(isShortLink('https://www.xiaohongshu.com/explore/64f0abc123def4567890abcd')).assertFalse();
       expect(isShortLink('https://www.douyin.com/video/7301234567890123456')).assertFalse();
       expect(isShortLink('https://mp.weixin.qq.com/s/AbCdEf123')).assertFalse();
+      expect(isShortLink('https://t.cn/A6abcdEFG')).assertTrue();
+    });
+
+    it('detectsWeiboLinksAndRules', 0, () => {
+      expect(detectPlatform('https://weibo.com/1642591402/NabcdEfGh')).assertEqual(PlatformKind.WEIBO);
+      expect(detectPlatform('https://video.weibo.com/show?fid=1034:4900000000000000'))
+        .assertEqual(PlatformKind.WEIBO);
+      expect(detectPlatform('https://m.weibo.cn/detail/5012345678901234')).assertEqual(PlatformKind.WEIBO);
+      expect(detectPlatform('https://weibo.cn/status/5012345678901234')).assertEqual(PlatformKind.WEIBO);
+      expect(detectPlatform('https://t.cn/A6abcdEFG')).assertEqual(PlatformKind.NONE);
+      expect(canonicalize('https://weibo.com/1642591402/NabcdEfGh?from=page_100505_profile&wvr=6'))
+        .assertEqual('https://weibo.com/1642591402/NabcdEfGh');
+      expect(canonicalize('https://weibo.com/ttarticle/p/show?id=2309404900000000000000&from=feed'))
+        .assertEqual('https://weibo.com/ttarticle/p/show?id=2309404900000000000000');
+      expect(canonicalize('https://video.weibo.com/show?fid=1034:4900000000000000&from=share'))
+        .assertEqual('https://video.weibo.com/show?fid=1034:4900000000000000');
+      expect(platformKeyOf('https://weibo.com/1642591402/NabcdEfGh')).assertEqual('weibo:mid:NabcdEfGh');
+      expect(platformKeyOf('https://m.weibo.cn/detail/5012345678901234'))
+        .assertEqual('weibo:status:5012345678901234');
+      expect(platformTokenOf('https://weibo.com/1642591402/NabcdEfGh')).assertEqual('NabcdEfGh');
+      expect(folderNameOf(PlatformKind.WEIBO)).assertEqual('微博');
+      expect(platformKindTag(PlatformKind.WEIBO)).assertEqual('platform:weibo');
+      expect(platformOfKindTag('platform:weibo')).assertEqual(PlatformKind.WEIBO);
+      expect(appUriOf('https://weibo.com/1642591402/NabcdEfGh'))
+        .assertEqual('sinaweibo://detail?mblogid=NabcdEfGh');
+    });
+
+    it('detectsVisitorWalls', 0, () => {
+      expect(isBlockedPage('Sina Visitor System', '<html></html>')).assertTrue();
+      expect(isBlockedPage('', '<a href="https://passport.weibo.com/visitor/visitor">x</a>')).assertTrue();
+      expect(isBlockedPage('某条微博 - 微博', '<html>正文</html>')).assertFalse();
     });
   });
 }
