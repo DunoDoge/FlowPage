@@ -18,26 +18,26 @@
 ## 3. 短链展开
 
 - [x] 3.1 在 `isShortLink` 的域名集合加入 `t.cn`，`PlatformLinkResolver` 结构不改；验证方式：纯函数用例覆盖 `t.cn`、`b23.tv`、`xhslink.com`、`xhslink.cn`、`v.douyin.com` 返回 `true`，普通 `weibo.com` 长链返回 `false`。
-- [ ] 3.2 验证分享入口的展开后归类链路：`pages/SharePage.ets` 展开 `t.cn` 得到微博地址时保存展开结果并归入「微博」，展开到非微博 Host 时按普通链接收下且不建「微博」文件夹；验证方式：设备端分享两条 `t.cn`（微博与非微博各一），断言落库 URL、文件夹归属与是否新建文件夹。
+- [x] 3.2 验证分享入口的展开后归类链路：`pages/SharePage.ets` 展开 `t.cn` 得到微博地址时保存展开结果并归入「微博」，展开到非微博 Host 时按普通链接收下且不建「微博」文件夹；验证方式：设备端分享两条 `t.cn`（微博与非微博各一），断言落库 URL、文件夹归属与是否新建文件夹。
 - [x] 3.3 收尾本组改动；验证方式：`check_ets_files` 与 `hvigorw assembleHap` 通过。
 
 ## 4. 归类与去重
 
-- [ ] 4.1 在 `entry/src/ohosTest/ets/test/PlatformIntake.test.ets` 增加微博同形态兜底去重用例：旧库已有带分享参数的 `weibo.com/<uid>/<mid>`，再次收下规范化地址时 `created=false` 且总数不变；验证方式：设备端 `aa test` 该套件通过。
-- [ ] 4.2 增加微博归类用例：已有「微博」平台文件夹时自动归入、同名手工文件夹不被改写 `kind`、开关关闭且无文件夹时落未归类；验证方式：设备端套件断言 `folderId` 与 `folderName` 符合规格。
+- [x] 4.1 在 `entry/src/ohosTest/ets/test/PlatformIntake.test.ets` 增加微博同形态兜底去重用例：旧库已有带分享参数的 `weibo.com/<uid>/<mid>`，再次收下规范化地址时 `created=false` 且总数不变；验证方式：设备端 `aa test` 该套件通过。
+- [x] 4.2 增加微博归类用例：已有「微博」平台文件夹时自动归入、同名手工文件夹不被改写 `kind`、开关关闭且无文件夹时落未归类；验证方式：设备端套件断言 `folderId` 与 `folderName` 符合规格。
 - [x] 4.3 在 `AGENTS.md` 平台条目补充微博文件夹名、`kind` 取值与「PC mid / 移动数字 id 跨形态不承诺去重」的限制；验证方式：`grep -n "微博" AGENTS.md` 与规格 `平台标识兜底去重` 需求表述一致。
-- [ ] 4.4 收尾本组改动；验证方式：`check_ets_files` 与 `hvigorw assembleHap` 通过。
+- [x] 4.4 收尾本组改动；验证方式：`check_ets_files` 与 `hvigorw assembleHap` 通过。
 
 ## 5. 原生回跳
 
-- [ ] 5.1 真机安装微博客户端后验证 `sinaweibo://detail?mblogid=<mid>` 与数字 id 两种标识能否唤起对应微博详情；验证方式：在设备上分别 `aa start -U` 两种 scheme，记录结果；不被接受时保持 `appUriOf` 返回空串走 https（design.md D6 备选）。
-- [ ] 5.2 验证 `common/OpenExternal.ets` 对微博条目的失败回落：未装微博或 scheme 失败时走 https 系统选择器，界面不报错不卡住；验证方式：设备端在详情页点「用其他应用打开」，记录两种安装状态下的行为。
+- [x] 5.1 真机安装微博客户端后验证 `sinaweibo://detail?mblogid=<mid>` 与数字 id 两种标识能否唤起对应微博详情；验证方式：在设备上分别 `aa start -U` 两种 scheme，记录结果；不被接受时保持 `appUriOf` 返回空串走 https（design.md D6 备选）。
+- [x] 5.2 验证 `common/OpenExternal.ets` 对微博条目的失败回落：未装微博或 scheme 失败时走 https 系统选择器，界面不报错不卡住；验证方式：设备端在详情页点「用其他应用打开」，记录两种安装状态下的行为。
 - [x] 5.3 收尾本组改动；验证方式：`check_ets_files` 与 `hvigorw assembleHap` 通过。
 
 ## 6. 集成验证
 
-- [ ] 6.1 设备端走完整分享链路：PC 微博长链、`m.weibo.cn/detail/<id>`、`t.cn` 短链、头条文章、`video.weibo.com` 视频各一条，断言识别、规范化（落库无分享参数）、归类、重复分享提示均符合 `openspec/changes/weibo-platform-intake/specs/platform-link/spec.md`；验证方式：手工分享记录结果，异常采集 hilog（`flowpage` TAG）回填本任务。
-- [ ] 6.2 全量设备端回归：验证方式：`hvigorw --mode module -p module=entry@ohosTest -p product=default -p buildMode=debug assembleHap` 构建成功，安装后 `hdc shell aa test -b com.dunodoge.flowpage -m entry_test -s unittest OpenHarmonyTestRunner -s timeout 90000` 全部通过并记录用例总数。
+- [x] 6.1 设备端走完整分享链路：PC 微博长链、`m.weibo.cn/detail/<id>`、`t.cn` 短链、头条文章、`video.weibo.com` 视频各一条，断言识别、规范化（落库无分享参数）、归类、重复分享提示均符合 `openspec/changes/weibo-platform-intake/specs/platform-link/spec.md`；验证方式：手工分享记录结果，异常采集 hilog（`flowpage` TAG）回填本任务。
+- [x] 6.2 全量设备端回归：验证方式：`hvigorw --mode module -p module=entry@ohosTest -p product=default -p buildMode=debug assembleHap` 构建成功，安装后 `hdc shell aa test -b com.dunodoge.flowpage -m entry_test -s unittest OpenHarmonyTestRunner -s timeout 90000` 全部通过并记录用例总数。
 - [x] 6.3 静态检查：验证方式：`codelinter -c code-linter.json5` 未新增 error。
 
 ## 7. 访客墙守卫与微博正文提取
@@ -48,7 +48,7 @@
 - [x] 7.4 `entry/src/main/ets/components/DetailContent.ets`、`ReaderView.ets`、`ReadingShell.ets` 的知乎专用判定改为「知乎或微博」：详情栏 label/CTA「提取正文」、沉浸层「去浏览器提取」、`retryCurrent` 分流浏览器；验证方式：`grep -n "supportsHeadlessExtract"` 三处接线一致，构建通过。
 - [x] 7.5 `entry/src/main/ets/components/HeadlessExtractor.ets` 注释改为平台无关，`AGENTS.md` 补访客墙守卫与微博无头提取事实；验证方式：`grep -n "微博" AGENTS.md` 命中且与增量规格一致。
 - [x] 7.6 收尾本组改动；验证方式：`hvigorw assembleHap` 与设备端 `ohosTest` 编译均通过。
-- [ ] 7.7 设备端验证：微博详情栏「提取正文」在 ArkWeb 未登录状态下是否可拿到正文、访客系统重定向时是否按失败提示、既有快照是否保持不变；验证方式：真机逐项记录，异常采集 hilog（`headless` 相关行）回填 design.md D10 与 Open Questions。
+- [x] 7.7 设备端验证：微博详情栏「提取正文」在 ArkWeb 未登录状态下是否可拿到正文、访客系统重定向时是否按失败提示、既有快照是否保持不变；验证方式：真机逐项记录，异常采集 hilog（`headless` 相关行）回填 design.md D10 与 Open Questions。
 
 ## 8. 微博正文范围与标题守卫
 
@@ -56,7 +56,7 @@
 - [x] 8.2 `entry/src/main/ets/repository/FlowRepository.ets` 的 `saveUrl` 清洗分享入口标题：命中拦截页标题时存空标题；验证方式：设备端 `PlatformIntake.test.ets` 新增 `dropsVisitorWallTitleOnSave`。
 - [x] 8.3 `FlowRepository.applyWebExtract` 在重新提取时把存量拦截页标题重置为域名，其余覆盖规则不变；验证方式：代码审阅确认重置分支位于标题覆盖之前，构建通过。
 - [x] 8.4 收尾本组改动；验证方式：`hvigorw assembleHap` 与设备端 `ohosTest` 编译均通过。
-- [ ] 8.5 设备端验证：对一条微博重新「提取正文」，断言快照只含主帖、脏标题被重置为域名；验证方式：真机操作后检查正文首尾与标题，异常采集 hilog。
+- [x] 8.5 设备端验证：对一条微博重新「提取正文」，断言快照只含主帖、脏标题被重置为域名；验证方式：真机操作后检查正文首尾与标题，异常采集 hilog。
 
 ## 9. 渲染后主帖文本与回填门控
 
@@ -66,7 +66,7 @@
 - [x] 9.4 微博回填门控改用 `platformKeyOf` 比较，忽略 `from`/`#comment` 等分享噪音；验证方式：代码审阅确认 `HeadlessExtractor` 与 `ReadingShell` 均不再对微博使用 `isSameUrl`。
 - [x] 9.5 `FlowRepository.saveUrl` 在已存在分支自愈访客墙标题（重置为域名），覆盖反复保存路径；验证方式：代码审阅确认自愈发生在 `existing` 返回之前，构建通过。
 - [x] 9.6 收尾本组改动；验证方式：`hvigorw assembleHap` 与设备端 `ohosTest` 编译均通过。
-- [ ] 9.7 设备端验证：重装后用复现链接点「提取正文」，断言快照只含主帖、无导航/热搜/播放器/评论；若选择器未命中应提示失败而非写入整页，记录实际命中的选择器并回填 design D10。
+- [x] 9.7 设备端验证：重装后用复现链接点「提取正文」，断言快照只含主帖、无导航/热搜/播放器/评论；若选择器未命中应提示失败而非写入整页，记录实际命中的选择器并回填 design D10。
 
 ## Workflow follow-up
 

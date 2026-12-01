@@ -273,33 +273,24 @@ export class AppState {
     }
   }
 
-  // Headless Zhihu body extraction (design.md D16): entry points write the
-  // intent here; the HeadlessExtractor mounted on the Index root Stack is
-  // the single consumer. requestHeadlessExtract is idempotent per bookmark;
-  // a request for another bookmark supersedes the running one via the
-  // generation bump (stale callbacks self-drop on the generation check).
-  @Trace headlessBookmarkId: string = '';
-  @Trace headlessRunning: boolean = false;
-  @Trace headlessGeneration: number = 0;
+  // One-tap body extraction (design.md D2/D5): entry points record the target
+  // bookmark and open the reading layer; ReadingShell loads that URL in its
+  // visible Web, polls readiness and extracts in that same instance. It is a
+  // single foreground marker, so no generation guard is needed.
+  @Trace extractPendingBookmarkId: string = '';
 
-  requestHeadlessExtract(bookmarkId: string): void {
+  requestOpenAndExtract(bookmarkId: string): void {
     if (bookmarkId.length === 0) {
       return;
     }
-    if (this.headlessRunning && this.headlessBookmarkId === bookmarkId) {
-      return;
-    }
-    this.headlessBookmarkId = bookmarkId;
-    this.headlessRunning = true;
-    this.headlessGeneration = this.headlessGeneration + 1;
+    this.extractPendingBookmarkId = bookmarkId;
   }
 
-  finishHeadlessExtract(): void {
-    this.headlessRunning = false;
-    this.headlessBookmarkId = '';
+  isExtractPending(bookmarkId: string): boolean {
+    return bookmarkId.length > 0 && this.extractPendingBookmarkId === bookmarkId;
   }
 
-  isHeadlessRunning(bookmarkId: string): boolean {
-    return this.headlessRunning && this.headlessBookmarkId === bookmarkId;
+  finishExtract(): void {
+    this.extractPendingBookmarkId = '';
   }
 }

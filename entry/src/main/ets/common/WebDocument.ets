@@ -1,4 +1,4 @@
-// Shared pieces for the in-app Web surfaces (browser pane and headless extractor).
+// Shared pieces for the in-app Web surfaces (browser pane and visible-session extractor).
 
 // Full-page HTML over this size is treated as invalid (memory guard for runJavaScriptExt payloads).
 export const MAX_WEB_HTML: number = 1500000;

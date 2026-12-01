@@ -1,13 +1,16 @@
 import { KeyCode } from '@kit.InputKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { WebNetErrorList, webview } from '@kit.ArkWeb';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AppState } from '../common/AppState';
+import { WebExtractPlanner } from '../common/WebExtractPlanner';
 import { BookmarkSource, ReadState } from '../common/Constants';
 import { ShareLink, ShareOut } from '../common/ShareOut';
 import { domainOf, isSameUrl, normalizeUrl } from '../common/UrlUtil';
-import { detectPlatform, PlatformKind, sameWeiboPage } from '../common/PlatformLink';
+import { detectPlatform, PlatformKind, samePlatformPage } from '../common/PlatformLink';
 import { openExternal } from '../common/OpenExternal';
 import { decodeWebHtml } from '../common/WebHtmlCodec';
+import { platformFailure } from '../common/PlatformError';
 import { cleanWeiboPostText, weiboPostTextScript } from '../common/WeiboDom';
 import { documentStartScripts, MAX_WEB_HTML } from '../common/WebDocument';
 import { AVOIDANCE_MARGIN_VP, sunkButtonAvoidance } from '../common/WindowChrome';
@@ -17,11 +20,21 @@ import { ArticleDocument } from '../model/Article';
 import { ReaderPageLoader } from '../core/service/ReaderPageLoader';
 import { Bookmark } from '../model/Bookmark';
 import { MetadataApplyResult } from '../model/MetadataResult';
-import { ReadingEntry, ReadingMode } from '../model/ReadingEntry';
+import { ReadingEntry, ReadingMode, ReadingSeed } from '../model/ReadingEntry';
 import { FlowRepository } from '../repository/FlowRepository';
 import { ReaderView } from './ReaderView';
 
 const MAX_STACK: number = 20;
+
+// Body extraction result shared by the manual "阅读" path and the one-tap
+// visible-session run; the caller decides between writing/reading and polling.
+class WebExtractOutcome {
+  ready: boolean = false;
+  article: ArticleDocument = new ArticleDocument();
+  sourceLength: number = 0;
+  urlMatches: boolean = false;
+  url: string = '';
+}
 
 @ComponentV2
 export struct ReadingShell {
@@ -45,6 +58,11 @@ export struct ReadingShell {
   private disposed: boolean = false;
   private compactTimer: number = -1;
   private extracting: boolean = false;
+  @Local autoExtracting: boolean = false;
+  private autoStartedAt: number = 0;
+  private autoDeadlineBase: number = 0;
+  private autoPageEnded: boolean = false;
+  private autoPollTimer: number = -1;
 
   aboutToAppear(): void {
     this.applySeed();
@@ -55,6 +73,7 @@ export struct ReadingShell {
     this.browserActive = false;
     this.webMounted = false;
     this.appState.readingCanGoBack = false;
+    this.abandonAutoExtract();
     ShareOut.dismiss();
     if (this.compactTimer >= 0) {
       clearTimeout(this.compactTimer);
@@ -77,6 +96,15 @@ export struct ReadingShell {
   }
   private applySeed(): void {
     const seed = this.appState.readingSeed;
+    const pending = seed.bookmarkId.length > 0 && this.appState.isExtractPending(seed.bookmarkId);
+    if (pending) {
+      hilog.info(0x0000, 'flowpage', 'visible extract applySeed pending=1 mounted=%{public}s srcChanged=%{public}s',
+        this.webMounted ? '1' : '0', this.browserSrc === seed.url ? '0' : '1');
+    }
+    if (pending && this.canReuseBrowserSession(seed)) {
+      this.startAutoExtract();
+      return;
+    }
     const entry = new ReadingEntry();
     entry.url = seed.url;
     entry.title = seed.title.length > 0 ? seed.title : domainOf(seed.url);
@@ -102,22 +130,49 @@ export struct ReadingShell {
     this.webTitle = entry.title;
     this.addressEditing = false;
     this.pendingUrl = '';
-    this.webMounted = false;
+    const priorSrc = this.browserSrc;
+    const priorActive = this.browserActive;
     if (entry.mode === ReadingMode.BROWSER) {
       this.browserSrc = entry.url;
       this.browserActive = true;
+      // Keep the mounted flag when the Web stays on the same src (a second
+      // openReading while the cover is already up). Resetting it here would
+      // leave webMounted false forever: ArkUI does not rebuild an unchanged
+      // src, so onControllerAttached never fires again and the readiness probe
+      // would skip JS for the whole deadline.
+      if (!(priorActive && priorSrc === entry.url)) {
+        this.webMounted = false;
+      }
     } else if (seed.autoLoad && !ReaderPageLoader.isLikelyDocument(seed.url)) {
       entry.mode = ReadingMode.BROWSER;
       this.browserSrc = entry.url;
       this.browserActive = true;
+      if (!(priorActive && priorSrc === entry.url)) {
+        this.webMounted = false;
+      }
     } else {
       this.browserSrc = '';
       this.browserActive = false;
+      this.webMounted = false;
       if (entry.article.blocks.length === 0 && seed.autoLoad) {
         this.loadEntry(entry).catch(() => {});
       }
     }
     this.syncBackState();
+    if (pending && entry.mode === ReadingMode.BROWSER) {
+      this.startAutoExtract();
+    }
+  }
+
+  private canReuseBrowserSession(seed: ReadingSeed): boolean {
+    if (seed.mode !== ReadingMode.BROWSER || this.entries.length !== 1) {
+      return false;
+    }
+    const current = this.entries[0];
+    return this.browserActive && this.webMounted &&
+      current.bookmarkId === seed.bookmarkId &&
+      current.transient === seed.transient &&
+      isSameUrl(current.url, seed.url);
   }
 
   private syntheticBookmark(target: string, title: string): Bookmark {
@@ -342,6 +397,7 @@ export struct ReadingShell {
   }
 
   private switchToReader(): void {
+    this.abandonAutoExtract();
     const entry = this.currentEntry();
     if (entry.article.blocks.length > 0 && isSameUrl(entry.url, entry.articleUrl)) {
       entry.mode = ReadingMode.READER;
@@ -368,6 +424,127 @@ export struct ReadingShell {
     return '';
   }
 
+  private async gatherArticle(): Promise<WebExtractOutcome> {
+    const outcome = new WebExtractOutcome();
+    const entry = this.currentEntry();
+    outcome.url = entry.url;
+    if (!this.webMounted) {
+      return outcome;
+    }
+    const weibo = detectPlatform(entry.url) === PlatformKind.WEIBO;
+    // Weibo's page frame must never become the article; read the rendered
+    // post container first and refuse to snapshot the shell.
+    let postText = '';
+    if (weibo) {
+      postText = await this.weiboPostTextFromWeb();
+    }
+    let html = '';
+    try {
+      const message = await this.webController.runJavaScriptExt(
+        'document.body ? document.body.innerHTML : document.documentElement.outerHTML'
+      );
+      if (message.getType() === webview.JsMessageType.STRING) {
+        html = message.getString();
+      }
+    } catch (error) {
+      html = '';
+    }
+    html = decodeWebHtml(html);
+    if (this.disposed) {
+      return outcome;
+    }
+    if (postText.length === 0 && (html.length === 0 || html.length > MAX_WEB_HTML)) {
+      return outcome;
+    }
+    let baseUrl = entry.url;
+    try {
+      const live = this.webController.getUrl();
+      if (live.length > 0) {
+        baseUrl = live;
+      }
+    } catch (error) {
+      baseUrl = entry.url;
+    }
+    outcome.url = baseUrl;
+    let article: ArticleDocument = new ArticleDocument();
+    if (postText.length > 0) {
+      article = ArticleDocument.fromPlainText(postText);
+    } else if (!weibo) {
+      article = await ArticleExtractService.extractAsync(html, entry.title, baseUrl);
+    }
+    if (this.disposed) {
+      return outcome;
+    }
+    if (article.blocks.length === 0) {
+      return outcome;
+    }
+    // Saved bookmark on its own URL: write the extracted body back as the
+    // snapshot (D14) and read it in place instead of pushing a transient
+    // layer. The gate uses the bookmark URL, not the mutating live entry URL.
+    // Weibo share URLs carry `from` / `#comment` noise, so the bookmark gate
+    // compares the platform identity instead of the normalized URL.
+    outcome.article = article;
+    outcome.sourceLength = postText.length > 0 ? postText.length : html.length;
+    outcome.urlMatches = isSameUrl(entry.bookmark.url, baseUrl) ||
+      samePlatformPage(entry.bookmark.url, baseUrl);
+    outcome.ready = true;
+    return outcome;
+  }
+
+  private async writeOutcome(entry: ReadingEntry, outcome: WebExtractOutcome): Promise<boolean> {
+    if (!entry.transient && entry.bookmarkId.length > 0 && outcome.urlMatches) {
+      const wrote = await FlowRepository.get().applyWebExtract(entry.bookmarkId, outcome.article, entry.title);
+      if (this.disposed) {
+        return false;
+      }
+      if (wrote) {
+        hilog.info(0x0000, 'flowpage', 'visible extract saved bookmarkId=%{public}s',
+          entry.bookmarkId);
+        const found = await FlowRepository.get().get(entry.bookmarkId);
+        if (this.disposed) {
+          return false;
+        }
+        if (found !== undefined) {
+          entry.bookmark = found;
+          entry.title = found.title;
+        }
+        entry.article = outcome.article;
+        entry.articleUrl = outcome.url;
+        entry.mode = ReadingMode.READER;
+        this.browserActive = false;
+        this.webMounted = false;
+        this.syncBackState();
+        return true;
+      }
+      // Same-identity page but the snapshot write was refused (bookmark gone
+      // or OFF): stay on the browser rather than pushing a transient reader, so
+      // the failure is honest and the existing snapshot is untouched.
+      hilog.info(0x0000, 'flowpage',
+        'visible extract not saved bookmarkId=%{public}s status=%{public}d urlMatches=1',
+        entry.bookmarkId, entry.bookmark.snapshotStatus);
+      return false;
+    }
+    hilog.info(0x0000, 'flowpage', 'visible extract transient reader url=%{public}s', outcome.url);
+    return this.pushTransientReader(entry, outcome);
+  }
+
+  // Fallback when the live page does not carry the bookmark identity: open a
+  // transient reading page (same createTransientEntry/pushEntry path as the
+  // manual "阅读" fallback) instead of writing a mismatched snapshot.
+  private pushTransientReader(entry: ReadingEntry, outcome: WebExtractOutcome): boolean {
+    const liveEntry = this.createTransientEntry(outcome.url, ReadingMode.READER);
+    liveEntry.title = entry.title;
+    liveEntry.bookmark.title = entry.title;
+    liveEntry.article = outcome.article;
+    liveEntry.articleUrl = outcome.url;
+    if (!this.pushEntry(liveEntry)) {
+      return false;
+    }
+    this.browserActive = false;
+    this.webMounted = false;
+    return true;
+  }
+
   private async extractFromWeb(): Promise<void> {
     if (this.extracting) {
       return;
@@ -379,100 +556,181 @@ export struct ReadingShell {
     this.extracting = true;
     try {
       const entry = this.currentEntry();
-      const weibo = detectPlatform(entry.url) === PlatformKind.WEIBO;
-      // Weibo's page frame must never become the article; read the rendered
-      // post container first and refuse to snapshot the shell.
-      let postText = '';
-      if (weibo) {
-        postText = await this.weiboPostTextFromWeb();
-      }
-      let html = '';
-      try {
-        const message = await this.webController.runJavaScriptExt(
-          'document.body ? document.body.innerHTML : document.documentElement.outerHTML'
-        );
-        if (message.getType() === webview.JsMessageType.STRING) {
-          html = message.getString();
-        }
-      } catch (error) {
-        html = '';
-      }
-      html = decodeWebHtml(html);
+      const outcome = await this.gatherArticle();
       if (this.disposed) {
         return;
       }
-      if (postText.length === 0 && (html.length === 0 || html.length > MAX_WEB_HTML)) {
+      if (!outcome.ready) {
         AppState.shared.toast('这个页面没翻出正文，先看网页吧');
         return;
       }
-      let baseUrl = entry.url;
-      try {
-        const live = this.webController.getUrl();
-        if (live.length > 0) {
-          baseUrl = live;
-        }
-      } catch (error) {
-        baseUrl = entry.url;
-      }
-      let article: ArticleDocument = new ArticleDocument();
-      if (postText.length > 0) {
-        article = ArticleDocument.fromPlainText(postText);
-      } else if (!weibo) {
-        article = await ArticleExtractService.extractAsync(html, entry.title, baseUrl);
-      }
+      const landed = await this.writeOutcome(entry, outcome);
       if (this.disposed) {
         return;
       }
-      if (article.blocks.length === 0) {
-        AppState.shared.toast('这个页面没翻出正文，先看网页吧');
-        return;
+      if (!landed) {
+        AppState.shared.toast('正文已提取，但保存失败，仍停留在网页');
       }
-      // Saved bookmark on its own URL: write the extracted body back as the
-      // snapshot (D14) and read it in place instead of pushing a transient
-      // layer. The gate uses the bookmark URL, not the mutating live entry URL.
-      // Weibo share URLs carry `from` / `#comment` noise, so the bookmark gate
-      // compares the platform identity instead of the normalized URL.
-    const sameUrl = isSameUrl(entry.bookmark.url, baseUrl) ||
-      (weibo && sameWeiboPage(entry.bookmark.url, baseUrl));
-    if (!entry.transient && entry.bookmarkId.length > 0 && sameUrl) {
-        const wrote = await FlowRepository.get().applyWebExtract(entry.bookmarkId, article, entry.title);
-        if (this.disposed) {
-          return;
-        }
-        if (wrote) {
-          const found = await FlowRepository.get().get(entry.bookmarkId);
-          if (this.disposed) {
-            return;
-          }
-          if (found !== undefined) {
-            entry.bookmark = found;
-            entry.title = found.title;
-          }
-          entry.article = article;
-          entry.articleUrl = baseUrl;
-          entry.mode = ReadingMode.READER;
-          this.browserActive = false;
-          this.webMounted = false;
-          this.syncBackState();
-          return;
-        }
-      }
-      const liveEntry = this.createTransientEntry(baseUrl, ReadingMode.READER);
-      liveEntry.title = entry.title;
-      liveEntry.bookmark.title = entry.title;
-      liveEntry.article = article;
-      liveEntry.articleUrl = baseUrl;
-      if (!this.pushEntry(liveEntry)) {
-        return;
-      }
-      this.browserActive = false;
-      this.webMounted = false;
     } finally {
       this.extracting = false;
     }
   }
 
+  // One-tap extraction runs on this visible Web instance (design.md D2/D3):
+  // entry points record an intent and open this reading layer in BROWSER
+  // mode; readiness and deadline verdicts reuse the WebExtractPlanner.
+  private startAutoExtract(): void {
+    if (this.autoStartedAt > 0) {
+      return;
+    }
+    this.autoStartedAt = Date.now();
+    this.autoDeadlineBase = Date.now();
+    this.autoPageEnded = false;
+    this.autoExtracting = true;
+    hilog.info(0x0000, 'flowpage', 'visible extract start url=%{public}s', this.currentEntry().url);
+    this.scheduleAutoProbe();
+  }
+
+  private clearAutoProbe(): void {
+    if (this.autoPollTimer >= 0) {
+      clearTimeout(this.autoPollTimer);
+      this.autoPollTimer = -1;
+    }
+  }
+
+  private scheduleAutoProbe(): void {
+    this.clearAutoProbe();
+    this.autoPollTimer = setTimeout(() => {
+      this.autoPollTimer = -1;
+      this.autoProbe().catch((): void => {});
+    }, WebExtractPlanner.POLL_INTERVAL_MS);
+  }
+
+  private async autoProbe(): Promise<void> {
+    if (this.disposed || this.autoStartedAt === 0) {
+      return;
+    }
+    let len = -1;
+    let rawType = -1;
+    // Do not gate the probe on our own mounted flag: the live controller is the
+    // source of truth. ArkWeb may hand the length back as NUMBER or STRING, so
+    // accept both; earlier the STRING-only check left len=-1 forever and the
+    // run never retried extraction after the first not-ready page end.
+    try {
+      const message = await this.webController.runJavaScriptExt(
+        '(function(){try{var b=document.body;return b?b.innerHTML.length:-1;}catch(e){return -1;}})()'
+      );
+      rawType = message.getType();
+      if (rawType === webview.JsMessageType.NUMBER) {
+        const value = message.getNumber();
+        len = isNaN(value) ? -1 : Math.trunc(value);
+        this.webMounted = true;
+      } else if (rawType === webview.JsMessageType.STRING) {
+        const parsed = Number(message.getString());
+        len = isNaN(parsed) ? -1 : Math.trunc(parsed);
+        this.webMounted = true;
+      }
+    } catch (error) {
+      len = -1;
+      const failure = platformFailure(error, -1);
+      hilog.warn(0x0000, 'flowpage', 'visible extract probe js failed code=%{public}d msg=%{public}s',
+        failure.code, failure.message);
+    }
+    if (this.disposed || this.autoStartedAt === 0) {
+      return;
+    }
+    hilog.info(0x0000, 'flowpage', 'visible extract probe mounted=%{public}s len=%{public}d rawType=%{public}d',
+      this.webMounted ? '1' : '0', len, rawType);
+    const verdict = WebExtractPlanner.verdictOnProbe(len, Date.now() - this.autoDeadlineBase);
+    if (verdict.extract) {
+      hilog.info(0x0000, 'flowpage', 'visible extract ready len=%{public}d elapsed=%{public}d',
+        len, Date.now() - this.autoDeadlineBase);
+      this.autoExtractOnce().catch((): void => {});
+      return;
+    }
+    if (verdict.giveUp) {
+      this.failAutoExtract(len);
+      return;
+    }
+    this.scheduleAutoProbe();
+  }
+
+  private async autoExtractOnce(): Promise<void> {
+    if (this.extracting || !this.webMounted) {
+      this.scheduleAutoProbe();
+      return;
+    }
+    this.extracting = true;
+    try {
+      const entry = this.currentEntry();
+      const outcome = await this.gatherArticle();
+      if (this.disposed || this.autoStartedAt === 0) {
+        return;
+      }
+      // Reuse the manual "阅读" write path: a same-identity live page writes
+      // the snapshot back and reads it in place; a drifted URL falls back to a
+      // transient reader; a refused write stays on the browser and reports it.
+      if (outcome.ready) {
+        const landed = await this.writeOutcome(entry, outcome);
+        if (this.disposed) {
+          return;
+        }
+        if (landed) {
+          this.completeAutoExtract();
+        } else {
+          this.failAutoExtract(outcome.sourceLength, '正文已提取，但保存失败，仍停留在网页');
+        }
+        return;
+      }
+      const verdict = WebExtractPlanner.verdictOnExtract(
+        outcome.sourceLength, outcome.article.blocks.length, outcome.urlMatches,
+        Date.now() - this.autoDeadlineBase);
+      if (verdict.giveUp) {
+        this.failAutoExtract(outcome.sourceLength);
+        return;
+      }
+      this.scheduleAutoProbe();
+    } finally {
+      this.extracting = false;
+    }
+  }
+
+  private completeAutoExtract(): void {
+    this.clearAutoProbe();
+    this.autoStartedAt = 0;
+    this.autoDeadlineBase = 0;
+    this.autoPageEnded = false;
+    this.autoExtracting = false;
+    this.appState.finishExtract();
+  }
+
+  private failAutoExtract(lastLen: number,
+    message: string = '没翻出正文（可能需要登录或验证），可点「打开原文」手动提取'): void {
+    hilog.info(0x0000, 'flowpage', 'visible extract failed url=%{public}s len=%{public}d',
+      this.currentEntry().url, lastLen);
+    this.clearAutoProbe();
+    this.autoStartedAt = 0;
+    this.autoDeadlineBase = 0;
+    this.autoPageEnded = false;
+    this.autoExtracting = false;
+    this.appState.toast(message);
+    this.appState.finishExtract();
+  }
+
+  private abandonAutoExtract(): void {
+    const wasRunning = this.autoStartedAt > 0;
+    this.clearAutoProbe();
+    this.autoStartedAt = 0;
+    this.autoDeadlineBase = 0;
+    this.autoPageEnded = false;
+    this.autoExtracting = false;
+    if (wasRunning) {
+      this.appState.finishExtract();
+    }
+  }
+
   private back(): void {
+    this.abandonAutoExtract();
     const entry = this.currentEntry();
     if (entry.mode === ReadingMode.BROWSER) {
       if (this.webMounted && this.browserActive) {
@@ -649,6 +907,8 @@ export struct ReadingShell {
 
   private onWebControllerAttached(): void {
     this.webMounted = true;
+    hilog.info(0x0000, 'flowpage', 'visible extract controller attached auto=%{public}s',
+      this.autoStartedAt > 0 ? '1' : '0');
     if (this.pendingUrl.length > 0) {
       const target = this.pendingUrl;
       this.pendingUrl = '';
@@ -664,6 +924,7 @@ export struct ReadingShell {
     if (!this.browserActive) {
       return;
     }
+    hilog.info(0x0000, 'flowpage', 'visible extract page begin');
     this.browserError = '';
     this.browserProgress = 0;
     this.webTitle = '';
@@ -687,7 +948,29 @@ export struct ReadingShell {
       }
     }
     this.browserProgress = 100;
+    this.webMounted = true;
     this.syncBackState();
+    const pending = this.appState.isExtractPending(entry.bookmarkId);
+    hilog.info(0x0000, 'flowpage', 'visible extract page end pending=%{public}s url=%{public}s',
+      pending ? '1' : '0', url);
+    // The one-tap run is anchored to page load, not component mount (design
+    // D3): start it on the first page end, or move the deadline base to this
+    // point so a slow first navigation does not eat the whole budget. The first
+    // attempt runs the extraction directly (the page just finished loading), so
+    // it does not depend on the innerHTML-length probe.
+    if (pending) {
+      if (this.autoStartedAt === 0) {
+        this.startAutoExtract();
+      }
+      if (!this.autoPageEnded) {
+        this.autoPageEnded = true;
+        this.autoDeadlineBase = Date.now();
+      }
+      if (this.autoStartedAt > 0) {
+        this.clearAutoProbe();
+        this.autoExtractOnce().catch((): void => {});
+      }
+    }
   }
 
   private onWebProgress(progress: number): void {
@@ -1052,6 +1335,22 @@ export struct ReadingShell {
         .width('100%')
         .height('100%')
         .justifyContent(FlexAlign.Center)
+      }
+
+      if (this.autoExtracting) {
+        Row({ space: 8 }) {
+          LoadingProgress()
+            .width(18)
+            .height(18)
+            .color($r('app.color.inverse_ink'))
+          Text('正在翻出正文…')
+            .fontSize(13)
+            .fontColor($r('app.color.inverse_ink'))
+        }
+        .padding({ left: 14, right: 16, top: 8, bottom: 8 })
+        .backgroundColor($r('app.color.ink'))
+        .borderRadius(999)
+        .hitTestBehavior(HitTestMode.None)
       }
 
       if (this.browserError.length > 0) {

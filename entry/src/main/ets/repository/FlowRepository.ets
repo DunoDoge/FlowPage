@@ -782,7 +782,7 @@ export class FlowRepository {
     let metadata = new MetadataResult();
     // Weibo answers logged-out raw HTTP with a visitor wall (HTTP 200), so a
     // plain fetch can only pollute the row. Body completion belongs to the
-    // device-side headless extractor, the same split as Zhihu.
+    // device-side visible-session extractor, the same split as Zhihu.
     if (detectPlatform(bookmark.url) === PlatformKind.WEIBO) {
       hilog.info(0x0000, 'flowpage', 'applyMetadata weibo visitor-wall skip url=%{public}s', bookmark.url);
       return MetadataApplyResult.FAILED;
