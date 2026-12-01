@@ -9,7 +9,8 @@ import {
   platformKeyOf,
   platformKindTag,
   platformOfKindTag,
-  platformTokenOf
+  platformTokenOf,
+  samePlatformPage
 } from '../main/ets/common/PlatformLink';
 
 export default function platformLinkTest() {
@@ -256,6 +257,20 @@ export default function platformLinkTest() {
         .assertEqual('sinaweibo://detail?mblogid=5012345678901234');
       expect(appUriOf('https://weibo.com/ttarticle/p/show?id=2309404900000000000000')).assertEqual('');
       expect(appUriOf('https://weibo.com/tv/show/1034:4900000000000000')).assertEqual('');
+    });
+
+    it('matchesSamePlatformPageAcrossUrlDrift', 0, () => {
+      // The visible-session extractor compares platform identity, so a live
+      // URL carrying share or risk-control params still updates the snapshot.
+      expect(samePlatformPage('https://www.zhihu.com/question/123?utm_source=x',
+        'https://www.zhihu.com/question/123')).assertTrue();
+      expect(samePlatformPage('https://zhuanlan.zhihu.com/p/789',
+        'https://zhuanlan.zhihu.com/p/789?share_code=xyz')).assertTrue();
+      expect(samePlatformPage('https://www.zhihu.com/question/123',
+        'https://www.zhihu.com/question/999')).assertFalse();
+      expect(samePlatformPage('https://weibo.com/1642591402/NabcdEfGh?from=x',
+        'https://weibo.com/1642591402/NabcdEfGh#comment')).assertTrue();
+      expect(samePlatformPage('https://example.com/a', 'https://example.com/a')).assertFalse();
     });
   });
 }

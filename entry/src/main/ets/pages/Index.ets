@@ -21,7 +21,7 @@ import { SyncPage } from './SyncPage';
 import { SettingsPage } from './SettingsPage';
 import { ReadingShell } from '../components/ReadingShell';
 import { FolderPickerPage } from '../components/FolderPickerPage';
-import { HeadlessExtractor } from '../components/HeadlessExtractor';
+
 
 // Drawer / docked rail motion. The drawer stays mounted and animates by
 // transform so open and close are symmetric; the panel leads and its
@@ -416,13 +416,6 @@ struct Index {
         // from the shared Index listeners (no local mediaquery rebuild).
         InboxSheet({ isWide: this.isWide, isLarge: this.isLarge })
 
-        // Hidden one-tap Zhihu body extractor (design.md D16): conditionally
-        // mounted full-window Web at 1% opacity, fully gated from
-        // hit-testing; unmounting after each run releases the ArkWeb
-        // instance. Sits under the toast so failure feedback stays visible.
-        if (this.appState.headlessRunning) {
-          HeadlessExtractor()
-        }
 
         // Toast stays mounted and fades in/out with the intent flag. The
         // container never intercepts touches; only an action chip (undo)

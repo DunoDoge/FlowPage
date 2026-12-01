@@ -1353,12 +1353,12 @@ export struct ReaderView {
     }
   }
 
-  private supportsHeadlessExtract(): boolean {
+  private supportsWebExtract(): boolean {
     const kind = detectPlatform(this.bookmark.url);
     return kind === PlatformKind.ZHIHU || kind === PlatformKind.WEIBO;
   }
 
-  private headlessPlatformName(): string {
+  private webExtractPlatformName(): string {
     return detectPlatform(this.bookmark.url) === PlatformKind.WEIBO ? '微博' : '知乎';
   }
 
@@ -1389,16 +1389,16 @@ export struct ReaderView {
             .fontSize(13)
             .fontColor($r('app.color.ink_tertiary'))
         } else {
-          // Platform copy differs by host (design.md D16.3/D10): the inline
-          // detail pane runs the one-tap headless extraction, while the
+          // Platform copy differs by host (design.md D2/D10): the inline
+          // detail pane runs the one-tap visible-session extraction, while the
           // immersive shell still routes retryCurrent to the in-app browser
           // (D15 manual fallback), so its copy and guide must stay honest.
-          if (this.supportsHeadlessExtract() && this.immersive) {
-            Text(`${this.headlessPlatformName()}需要在浏览器里打开后提取正文。`)
+          if (this.supportsWebExtract() && this.immersive) {
+            Text(`${this.webExtractPlatformName()}需要在浏览器里打开后提取正文。`)
               .fontSize(13)
               .fontColor($r('app.color.ink_tertiary'))
           }
-          this.TransientAction(this.loading ? '正在抓取…' : (this.supportsHeadlessExtract()
+          this.TransientAction(this.loading ? '正在抓取…' : (this.supportsWebExtract()
             ? (this.immersive ? '去浏览器提取' : '提取正文')
             : '重试抓取'), () => {
             if (!this.loading) {

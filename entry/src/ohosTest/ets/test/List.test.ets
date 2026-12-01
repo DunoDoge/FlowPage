@@ -19,7 +19,7 @@ import shareOutTest from './ShareOut.test'
 import toastTest from './Toast.test'
 import platformLinkTest from './PlatformLink.test'
 import platformIntakeTest from './PlatformIntake.test'
-import headlessExtractPlannerTest from './HeadlessExtractPlanner.test'
+import webExtractPlannerTest from './WebExtractPlanner.test'
 
 export default function testsuite() {
   webDavXmlTest()
@@ -43,5 +43,5 @@ export default function testsuite() {
   toastTest()
   platformLinkTest()
   platformIntakeTest()
-  headlessExtractPlannerTest()
+  webExtractPlannerTest()
 }
