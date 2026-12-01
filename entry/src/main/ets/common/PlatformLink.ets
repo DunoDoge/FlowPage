@@ -345,10 +345,16 @@ export function platformKeyOf(input: string): string {
   return `zhihu:${path.toLowerCase()}`;
 }
 
-// True when two Weibo URLs denote the same post/page regardless of share noise
-// (`from`, `#comment`). An unidentified shape yields an empty key and never
-// matches, so it is not treated as the same page.
-export function sameWeiboPage(a: string, b: string): boolean {
+
+// Stable-identity comparison for the platforms whose body is completed from a
+// rendered Web page. A live URL often drifts from the bookmark (www vs bare
+// host, risk-control or share params), so the snapshot gate compares the
+// platform identity, not the normalized string. Other platforms return false.
+export function samePlatformPage(a: string, b: string): boolean {
+  const kind = detectPlatform(a);
+  if (kind !== PlatformKind.ZHIHU && kind !== PlatformKind.WEIBO) {
+    return false;
+  }
   const key = platformKeyOf(a);
   return key.length > 0 && key === platformKeyOf(b);
 }

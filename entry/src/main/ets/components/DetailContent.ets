@@ -279,7 +279,7 @@ export struct DetailContent {
     return '链接状态未检查';
   }
 
-  private supportsHeadlessExtract(): boolean {
+  private supportsWebExtract(): boolean {
     if (!this.hasBookmark) {
       return false;
     }
@@ -292,11 +292,11 @@ export struct DetailContent {
       return;
     }
     // Zhihu's edge challenges every raw HTTP client and Weibo answers logged
-    // out with a visitor wall (design.md D15/D16/D9/D10); body completion runs
-    // through the headless hidden-Web extractor instead. "打开原文"
+    // out with a visitor wall (design.md D15/D9/D10); body completion opens the
+    // reading layer's visible Web and extracts there. "打开原文"
     // (openInAppBrowser) stays as the manual fallback.
-    if (this.supportsHeadlessExtract()) {
-      this.startHeadlessExtract();
+    if (this.supportsWebExtract()) {
+      this.startOpenAndExtract();
       return;
     }
     this.busy = true;
@@ -327,18 +327,27 @@ export struct DetailContent {
     openExternal(this.bookmark.url);
   }
 
-  // One-tap headless extraction (design.md D16.3): OFF rows must not start
-  // a 20s run that applyWebExtract would refuse anyway -- the honest hint
-  // matches the empty-state copy instead.
-  private startHeadlessExtract(): void {
+  // One-tap visible-session extraction (design.md D2/D4): OFF rows must not
+  // open the reading layer to run a pass applyWebExtract would refuse anyway --
+  // the honest hint matches the empty-state copy instead. Otherwise record the
+  // intent and open the bookmark in the reading layer's visible Web, which
+  // polls readiness and extracts in that same instance.
+  private startOpenAndExtract(): void {
     if (!this.hasBookmark) {
+      return;
+    }
+    if (this.appState.isExtractPending(this.bookmark.id)) {
       return;
     }
     if (this.bookmark.snapshotStatus === SnapshotStatus.OFF) {
       AppState.shared.toast('自动快照已关闭，可在设置中开启');
       return;
     }
-    this.appState.requestHeadlessExtract(this.bookmark.id);
+    if (this.bookmark.url.length === 0) {
+      return;
+    }
+    this.appState.requestOpenAndExtract(this.bookmark.id);
+    AppState.shared.openReading(this.browserSeed());
   }
 
   private openInAppBrowser(): void {
@@ -346,6 +355,10 @@ export struct DetailContent {
       AppState.shared.toast('这一笺没有可打开的链接');
       return;
     }
+    AppState.shared.openReading(this.browserSeed());
+  }
+
+  private browserSeed(): ReadingSeed {
     const seed = new ReadingSeed();
     seed.mode = ReadingMode.BROWSER;
     seed.url = this.bookmark.url;
@@ -353,7 +366,7 @@ export struct DetailContent {
     seed.bookmark = this.bookmark;
     seed.bookmarkId = this.bookmark.id;
     seed.transient = false;
-    AppState.shared.openReading(seed);
+    return seed;
   }
 
   private openImmersive(): void {
@@ -770,10 +783,10 @@ export struct DetailContent {
           article: this.article,
           compact: this.compact,
           immersive: false,
-          // The headless term reuses the loading mode ("正在翻出正文…") as
-          // the in-progress indication for the one-tap extraction (D16.3).
+          // The visible-session extraction reuses the loading mode ("正在翻出正文…")
+          // as the in-progress indication while the reading layer runs it (D2).
           loading: this.articleLoading || this.busy ||
-            this.appState.isHeadlessRunning(this.bookmark.id),
+            this.appState.isExtractPending(this.bookmark.id),
           onOpenImmersive: () => {
             this.openImmersive();
           },
@@ -845,12 +858,12 @@ export struct DetailContent {
           this.ActionLabel('查链接', () => this.checkLink())
           // Inline Text, not ActionLabel: by-value @Builder params keep stale
           // copy across selection changes (documented pitfall in AGENTS.md).
-          Text(this.supportsHeadlessExtract() ? '提取正文' : '重新抓取')
+          Text(this.supportsWebExtract() ? '提取正文' : '重新抓取')
             .fontSize(13)
             .fontColor($r('app.color.ink_secondary'))
             .height(44)
             .padding({ right: 18 })
-            .accessibilityText(this.supportsHeadlessExtract() ? '提取正文' : '重新抓取')
+            .accessibilityText(this.supportsWebExtract() ? '提取正文' : '重新抓取')
             .focusable(true)
             .onClick(() => {
               this.refreshMetadata();

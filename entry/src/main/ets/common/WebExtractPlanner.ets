@@ -1,8 +1,8 @@
-// Pure readiness/timeout/generation verdicts for the headless Zhihu extractor
-// (design.md D16.2). Kept IO-free so device tests can cover the two-stage
-// probe ladder without loading a real page. Content-first ordering: content
-// that already passed a gate wins over the deadline — the deadline stops
-// waiting, it never discards produced content.
+// Pure readiness/timeout/generation verdicts for the reading layer's visible
+// Web extractor (design.md D2/D3). Kept IO-free so device tests can cover the
+// two-stage probe ladder without loading a real page. Content-first ordering:
+// content that already passed a gate wins over the deadline — the deadline
+// stops waiting, it never discards produced content.
 
 import { MAX_WEB_HTML } from './WebDocument';
 
@@ -22,20 +22,15 @@ export class ExtractVerdict {
   // Both false → back to polling (page may still be mid-challenge).
 }
 
-export class HeadlessExtractPlanner {
+export class WebExtractPlanner {
   // Challenge shells sit around ~650B; real pages are well over 100KB.
   static readonly MIN_HTML: number = 2048;
   static readonly POLL_INTERVAL_MS: number = 1200;
-  static readonly DEADLINE_MS: number = 20000;
+  static readonly DEADLINE_MS: number = 40000;
 
-  // A callback captured by an older run must self-drop: a newer extraction
-  // request bumped the generation, so the old run's results are stale.
-  static isStaleGeneration(runGeneration: number, liveGeneration: number): boolean {
-    return runGeneration !== liveGeneration;
-  }
 
   static htmlReachedThreshold(len: number): boolean {
-    return len >= HeadlessExtractPlanner.MIN_HTML;
+    return len >= WebExtractPlanner.MIN_HTML;
   }
 
   // Full-page HTML is usable only when non-empty and under the memory cap.
@@ -45,11 +40,11 @@ export class HeadlessExtractPlanner {
 
   static verdictOnProbe(htmlLen: number, elapsedMs: number): ProbeVerdict {
     const verdict = new ProbeVerdict();
-    if (HeadlessExtractPlanner.htmlReachedThreshold(htmlLen)) {
+    if (WebExtractPlanner.htmlReachedThreshold(htmlLen)) {
       verdict.extract = true;
       return verdict;
     }
-    if (elapsedMs >= HeadlessExtractPlanner.DEADLINE_MS) {
+    if (elapsedMs >= WebExtractPlanner.DEADLINE_MS) {
       verdict.giveUp = true;
     }
     return verdict;
@@ -61,11 +56,11 @@ export class HeadlessExtractPlanner {
   // deadline turns it into giveUp.
   static verdictOnExtract(htmlLen: number, blocks: number, urlMatches: boolean, elapsedMs: number): ExtractVerdict {
     const verdict = new ExtractVerdict();
-    if (HeadlessExtractPlanner.htmlUsable(htmlLen) && blocks > 0 && urlMatches) {
+    if (WebExtractPlanner.htmlUsable(htmlLen) && blocks > 0 && urlMatches) {
       verdict.write = true;
       return verdict;
     }
-    if (elapsedMs >= HeadlessExtractPlanner.DEADLINE_MS) {
+    if (elapsedMs >= WebExtractPlanner.DEADLINE_MS) {
       verdict.giveUp = true;
     }
     return verdict;
