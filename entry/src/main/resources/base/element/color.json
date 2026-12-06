@@ -59,6 +59,22 @@
     {
       "name": "row_drop",
       "value": "#DCE6D5"
+    },
+    {
+      "name": "viewer_background",
+      "value": "#000000"
+    },
+    {
+      "name": "viewer_scrim_soft",
+      "value": "#33000000"
+    },
+    {
+      "name": "viewer_scrim",
+      "value": "#55000000"
+    },
+    {
+      "name": "viewer_scrim_strong",
+      "value": "#66000000"
     }
   ]
 }

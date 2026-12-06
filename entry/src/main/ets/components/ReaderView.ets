@@ -1,5 +1,6 @@
 import { KeyCode } from '@kit.InputKit';
 import { pasteboard } from '@kit.BasicServicesKit';
+import { common } from '@kit.AbilityKit';
 import {
   SelectionContainer,
   SelectionContainerAttribute,
@@ -14,15 +15,165 @@ import { ReaderSettings } from '../common/ReaderSettings';
 import { readerBlockProgress, readerProgressRatio } from '../common/ReaderProgress';
 import { formatFullDate } from '../common/DateUtil';
 import { domainOf } from '../common/UrlUtil';
-import { detectPlatform, PlatformKind } from '../common/PlatformLink';
+import { detectPlatform, needsVisibleExtract, PlatformKind } from '../common/PlatformLink';
 import { ArticleBlock, ArticleBlockType, ArticleDocument, ReaderTocEntry } from '../model/Article';
 import { Bookmark } from '../model/Bookmark';
 import { ReadState, SnapshotStatus } from '../common/Constants';
 import { FlowRepository } from '../repository/FlowRepository';
 import { ReaderSearchIndex, ReaderSearchService } from '../core/service/ReaderSearchService';
+import { ReaderImageCache } from '../core/service/ReaderImageCache';
 
 const INITIAL_BLOCKS: number = 200;
 const BLOCK_BATCH: number = 200;
+const IMAGE_PLACEHOLDER_RATIO: number = 1.5;
+
+@ComponentV2
+struct ArticleImageBlock {
+  @Param url: string = '';
+  @Param naturalWidth: number = 0;
+  @Param naturalHeight: number = 0;
+  @Param bookmarkId: string = '';
+  @Param articleUrl: string = '';
+  @Param imagesEnabled: boolean = true;
+  @Event onOpen: (url: string) => void = (url: string) => {};
+  @Local uri: string = '';
+  @Local failed: boolean = false;
+  @Local loading: boolean = false;
+  @Local ratio: number = 0;
+  private ctx: common.Context | undefined = undefined;
+  private disposed: boolean = false;
+
+  aboutToAppear(): void {
+    this.ctx = getContext(this);
+    this.ratio = this.naturalWidth > 0 && this.naturalHeight > 0
+      ? this.naturalWidth / this.naturalHeight
+      : 0;
+    this.checkCached();
+  }
+
+  aboutToDisappear(): void {
+    this.disposed = true;
+  }
+
+  @Monitor('url')
+  onUrlChanged(): void {
+    this.uri = '';
+    this.failed = false;
+    this.loading = false;
+    this.ratio = this.naturalWidth > 0 && this.naturalHeight > 0
+      ? this.naturalWidth / this.naturalHeight
+      : 0;
+    this.checkCached();
+  }
+
+  private ownerId(): string {
+    return this.bookmarkId.length > 0 ? this.bookmarkId : ReaderImageCache.TEMP_OWNER;
+  }
+
+  private checkCached(): void {
+    if (!this.imagesEnabled || this.ctx === undefined || this.url.length === 0) {
+      return;
+    }
+    const cached = ReaderImageCache.cachedPath(this.ctx, this.ownerId(), this.url);
+    if (cached.length > 0) {
+      this.applyPath(cached);
+    }
+  }
+
+  private applyPath(path: string): void {
+    if (this.disposed) {
+      return;
+    }
+    this.uri = ReaderImageCache.fileUri(path);
+    this.loading = false;
+    this.failed = false;
+    if (this.ratio <= 0) {
+      const natural = ReaderImageCache.naturalRatio(path);
+      if (natural > 0) {
+        this.ratio = natural;
+      }
+    }
+  }
+
+  private load(force: boolean = false): void {
+    if (!this.imagesEnabled || this.ctx === undefined || this.url.length === 0 || this.loading) {
+      return;
+    }
+    if (this.failed && !force) {
+      return;
+    }
+    this.loading = true;
+    this.failed = false;
+    ReaderImageCache.request(this.ctx, this.ownerId(), this.articleUrl, this.url,
+      (path: string): void => {
+        this.applyPath(path);
+      },
+      (): void => {
+        if (this.disposed) {
+          return;
+        }
+        this.loading = false;
+        this.failed = true;
+      },
+      force);
+  }
+
+  private blockRatio(): number {
+    return this.ratio > 0 ? this.ratio : IMAGE_PLACEHOLDER_RATIO;
+  }
+
+  build() {
+    Column() {
+      if (!this.imagesEnabled) {
+        Text('图片已隐藏')
+          .fontSize(13)
+          .fontColor($r('app.color.ink_tertiary'))
+          .copyOption(CopyOptions.None)
+      } else if (this.uri.length > 0) {
+        Image(this.uri)
+          .width('100%')
+          .aspectRatio(this.blockRatio())
+          .objectFit(ImageFit.Contain)
+          .borderRadius(4)
+          .draggable(false)
+          .onClick(() => {
+            this.onOpen(this.url);
+          })
+      } else {
+        Column({ space: 6 }) {
+          Text(this.failed ? '图片未能加载' : '图片加载中…')
+            .fontSize(13)
+            .fontColor($r('app.color.ink_tertiary'))
+            .copyOption(CopyOptions.None)
+          if (this.failed) {
+            Text('点按重试')
+              .fontSize(12)
+              .fontColor($r('app.color.ink_tertiary'))
+              .copyOption(CopyOptions.None)
+          }
+        }
+        .width('100%')
+        .height('100%')
+        .justifyContent(FlexAlign.Center)
+      }
+    }
+    .width('100%')
+    .aspectRatio(this.blockRatio())
+    .backgroundColor(this.uri.length > 0 ? Color.Transparent : $r('app.color.surface_alt'))
+    .borderRadius(4)
+    .clip(true)
+    .onClick(() => {
+      if (this.imagesEnabled && this.uri.length === 0) {
+        this.load(true);
+      }
+    })
+    .onVisibleAreaChange([0.0, 0.1], (isVisible: boolean, ratio: number) => {
+      if (isVisible && this.uri.length === 0 && !this.failed) {
+        this.load();
+      }
+    })
+  }
+}
 
 @ComponentV2
 export struct ReaderView {
@@ -635,7 +786,7 @@ export struct ReaderView {
                   ForEach(this.shownBlocks(), (block: ArticleBlock, index: number) => {
                     this.BlockItem(block, index)
                   }, (block: ArticleBlock, index: number) => {
-                    return `${index}:${block.type}:${block.level}:${block.text.length}:${block.text.slice(0, 24)}`;
+                    return `${index}:${block.type}:${block.level}:${block.text.length}:${block.text.slice(0, 24)}:${block.imageUrl}`;
                   })
                   if (this.visibleCount < this.article.blocks.length) {
                     this.LoadMoreItem()
@@ -722,7 +873,7 @@ export struct ReaderView {
             ForEach(this.shownBlocks(), (block: ArticleBlock, index: number) => {
               this.BlockView(block, index)
             }, (block: ArticleBlock, index: number) => {
-              return `${index}:${block.type}:${block.level}:${block.text.length}:${block.text.slice(0, 24)}`;
+              return `${index}:${block.type}:${block.level}:${block.text.length}:${block.text.slice(0, 24)}:${block.imageUrl}`;
             })
             if (this.visibleCount < this.article.blocks.length) {
               this.LoadMoreItem()
@@ -1208,9 +1359,55 @@ export struct ReaderView {
       this.ListBlock(block, index)
     } else if (block.type === ArticleBlockType.CODE) {
       this.CodeBlock(block, index)
+    } else if (block.type === ArticleBlockType.IMAGE) {
+      this.ImageBlock(block, index)
     } else {
       this.ParagraphBlock(block, index)
     }
+  }
+
+  @Builder
+  ImageBlock(block: ArticleBlock, index: number) {
+    Column() {
+      ArticleImageBlock({
+        url: block.imageUrl,
+        naturalWidth: block.imageWidth,
+        naturalHeight: block.imageHeight,
+        bookmarkId: this.bookmarkId,
+        articleUrl: this.bookmark.url,
+        imagesEnabled: this.settings.loadImages,
+        onOpen: (url: string): void => {
+          this.openImagePreview(url);
+        }
+      })
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+    .margin({
+      top: index === 0 ? 0 : this.settings.paragraphSpacing(),
+      bottom: this.settings.paragraphSpacing()
+    })
+  }
+
+  private openImagePreview(url: string): void {
+    const urls: string[] = [];
+    let index = 0;
+    for (let i = 0; i < this.article.blocks.length; i++) {
+      const block = this.article.blocks[i];
+      if (block.type === ArticleBlockType.IMAGE && block.imageUrl.length > 0) {
+        if (block.imageUrl === url) {
+          index = urls.length;
+        }
+        urls.push(block.imageUrl);
+      }
+    }
+    AppState.shared.openImageViewer(
+      urls,
+      index,
+      this.bookmarkId,
+      this.bookmark.url,
+      this.bookmark.title
+    );
   }
 
   @Builder
@@ -1354,12 +1551,18 @@ export struct ReaderView {
   }
 
   private supportsWebExtract(): boolean {
-    const kind = detectPlatform(this.bookmark.url);
-    return kind === PlatformKind.ZHIHU || kind === PlatformKind.WEIBO;
+    return needsVisibleExtract(this.bookmark.url);
   }
 
   private webExtractPlatformName(): string {
-    return detectPlatform(this.bookmark.url) === PlatformKind.WEIBO ? '微博' : '知乎';
+    const kind = detectPlatform(this.bookmark.url);
+    if (kind === PlatformKind.WEIBO) {
+      return '微博';
+    }
+    if (kind === PlatformKind.BILIBILI) {
+      return 'B站动态';
+    }
+    return '知乎';
   }
 
   @Builder

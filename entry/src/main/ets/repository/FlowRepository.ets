@@ -16,6 +16,7 @@ import { FolderDao, buildFolderTree } from '../core/db/FolderDao';
 import { Database } from '../core/db/Database';
 import { MetadataService } from '../core/service/MetadataService';
 import { BilibiliMetadata } from '../core/service/BilibiliMetadata';
+import { PlatformLinkResolver } from '../core/service/PlatformLinkResolver';
 import { SnapshotStore } from '../core/service/SnapshotStore';
 import { BookmarkHtmlParser } from '../core/parser/BookmarkHtmlParser';
 import { FolderSyncRecord } from '../core/sync/FolderSyncRecord';
@@ -33,6 +34,7 @@ import {
   canonicalize,
   detectPlatform,
   folderNameOf,
+  needsVisibleExtract,
   platformKeyOf,
   platformKindTag,
   platformTokenOf
@@ -655,7 +657,11 @@ export class FlowRepository {
     note: string,
     source: number
   ): Promise<SaveOutcome> {
-    const canonical = canonicalize(rawUrl);
+    // The intake already owns short-link expansion (platform-link spec); doing
+    // it here covers every single-link entrance, not just the share sheet.
+    // Expansion is a no-op for non-short links and falls back to the raw value.
+    const expanded = await PlatformLinkResolver.expand(rawUrl);
+    const canonical = canonicalize(expanded);
     const normalized = normalizeUrl(canonical);
     if (normalized.length === 0) {
       throw new Error('Invalid URL');
@@ -787,11 +793,21 @@ export class FlowRepository {
       hilog.info(0x0000, 'flowpage', 'applyMetadata weibo visitor-wall skip url=%{public}s', bookmark.url);
       return MetadataApplyResult.FAILED;
     }
+    const bilibiliVisible = detectPlatform(bookmark.url) === PlatformKind.BILIBILI &&
+      needsVisibleExtract(bookmark.url);
     if (detectPlatform(bookmark.url) === PlatformKind.BILIBILI) {
-      metadata = await BilibiliMetadata.fetch(platformTokenOf(bookmark.url));
+      if (bilibiliVisible) {
+        // Dynamic/opus pages are client-rendered: a raw fetch only yields the
+        // shell, so keep metadata but leave the body to the visible-session
+        // extractor instead of writing a junk snapshot.
+        metadata = await MetadataService.fetch(bookmark.url, false, true);
+      } else {
+        metadata = await BilibiliMetadata.fetch(platformTokenOf(bookmark.url));
+      }
     }
-    const bilibiliHit = metadata.success;
-    if (!bilibiliHit) {
+    const bilibiliHit = metadata.success && detectPlatform(bookmark.url) === PlatformKind.BILIBILI &&
+      !needsVisibleExtract(bookmark.url);
+    if (!bilibiliHit && !bilibiliVisible) {
       metadata = await MetadataService.fetch(bookmark.url, autoSnapshot, true);
     }
     if (!metadata.success) {
@@ -814,6 +830,19 @@ export class FlowRepository {
     }
     if (metadata.coverUrl.length > 0) {
       bookmark.coverUrl = metadata.coverUrl;
+    }
+    // Dynamic/opus rows keep their body for the visible-session extractor;
+    // only title/description metadata is applied here, never a shell snapshot.
+    if (bilibiliVisible) {
+      bookmark.updatedAt = Date.now();
+      bookmark.rev = bookmark.rev + 1;
+      bookmark.dirty = true;
+      bookmark.rebuildSearch();
+      await this.dao.update(bookmark);
+      this.notify();
+      hilog.info(0x0000, 'flowpage',
+        'applyMetadata bilibili visible-extract deferred url=%{public}s', bookmark.url);
+      return MetadataApplyResult.EMPTY;
     }
     // The view endpoint carries no article body, so a B站 row has nothing to
     // snapshot; mark it off instead of writing a misleading FAILED status.

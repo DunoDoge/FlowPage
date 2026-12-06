@@ -7,6 +7,11 @@ const LINK_OPEN: string = '\uE010';
 const LINK_URL_END: string = '\uE011';
 const LINK_CLOSE: string = '\uE012';
 const MAX_LINKS_PER_BLOCK: number = 100;
+const MAX_IMAGES_PER_ARTICLE: number = 100;
+const MIN_IMAGE_EDGE: number = 64;
+const IMAGE_DECOR_TOKENS: string[] = [
+  'emoji', 'emoticon', 'avatar', 'qrcode', 'pixel', 'tracking', 'video', 'player', 'cover'
+];
 const MIN_CONTAINER_SCORE: number = 200;
 // Weibo posts are routinely shorter than a normal article container, and the
 // surrounding nav / hot list / comment frame dwarfs the body ratio, so the
@@ -73,6 +78,7 @@ const WEIBO_POST_ATTR_REG: RegExp = new RegExp(
   'i'
 );
 const TAG_TOKEN_CACHE: Map<string, RegExp> = new Map<string, RegExp>();
+const ATTR_CACHE: Map<string, RegExp> = new Map<string, RegExp>();
 
 const ENTITY_PAIRS: string[][] = [
   ['&nbsp;', ' '],
@@ -138,6 +144,87 @@ class ElementRange {
     range.end = end;
     return range;
   }
+}
+
+function attrValueOf(token: string, name: string): string {
+  let reg = ATTR_CACHE.get(name);
+  if (reg === undefined) {
+    reg = new RegExp('(?:^|\\s)' + name + '\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\'|([^\\s>]+))', 'i');
+    ATTR_CACHE.set(name, reg);
+  }
+  reg.lastIndex = 0;
+  const match = reg.exec(token);
+  if (match === null) {
+    return '';
+  }
+  let value = '';
+  if (typeof match[1] === 'string' && match[1].length > 0) {
+    value = match[1];
+  } else if (typeof match[2] === 'string' && match[2].length > 0) {
+    value = match[2];
+  } else if (typeof match[3] === 'string') {
+    value = match[3];
+  }
+  return decodeEntities(value).trim();
+}
+
+function imageEdgeOf(token: string, name: string): number {
+  const raw = attrValueOf(token, name).toLowerCase().split('px').join('');
+  const value = parseInt(raw, 10);
+  return isNaN(value) || value < 0 ? 0 : value;
+}
+
+function bestSrcsetUrl(srcset: string): string {
+  const candidates = srcset.split(',');
+  let firstUrl = '';
+  let bestUrl = '';
+  let bestWidth = -1;
+  for (let i = 0; i < candidates.length; i++) {
+    const candidate = candidates[i].trim();
+    if (candidate.length === 0) {
+      continue;
+    }
+    let candidateUrl = candidate;
+    let descriptor = '';
+    const space = candidate.indexOf(' ');
+    if (space > 0) {
+      candidateUrl = candidate.substring(0, space).trim();
+      descriptor = candidate.substring(space + 1).trim();
+    }
+    if (candidateUrl.length === 0) {
+      continue;
+    }
+    if (firstUrl.length === 0) {
+      firstUrl = candidateUrl;
+    }
+    if (descriptor.length > 1 && descriptor.charAt(descriptor.length - 1).toLowerCase() === 'w') {
+      const width = parseInt(descriptor.substring(0, descriptor.length - 1), 10);
+      if (!isNaN(width) && width > bestWidth) {
+        bestWidth = width;
+        bestUrl = candidateUrl;
+      }
+    }
+  }
+  return bestUrl.length > 0 ? bestUrl : firstUrl;
+}
+
+function isDecorativeImage(token: string): boolean {
+  const names = `${attrValueOf(token, 'class')} ${attrValueOf(token, 'id')}`.toLowerCase();
+  if (names.trim().length === 0) {
+    return false;
+  }
+  const chunks = names.split(NAME_SPLIT_REG);
+  for (let i = 0; i < chunks.length; i++) {
+    const pieces = chunks[i].split(PIECE_SPLIT_REG);
+    for (let j = 0; j < pieces.length; j++) {
+      for (let k = 0; k < IMAGE_DECOR_TOKENS.length; k++) {
+        if (pieces[j] === IMAGE_DECOR_TOKENS[k]) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
 }
 
 class ArticleRange {
@@ -489,6 +576,13 @@ class BlockScanner {
   private blocks: ArticleBlock[] = [];
   private buffer: string = '';
   private linkOpen: boolean = false;
+  private images: number = 0;
+  private pictureDepth: number = 0;
+  private pictureUrl: string = '';
+  private pictureAlt: string = '';
+  private pictureWidth: number = 0;
+  private pictureHeight: number = 0;
+  private imageUrls: Set<string> = new Set<string>();
   private stack: BlockContext[] = [BlockContext.of('body', ArticleBlockType.PARAGRAPH, 0)];
 
   constructor(source: string, baseUrl: string = '') {
@@ -509,6 +603,8 @@ class BlockScanner {
       }
       match = token.exec(this.source);
     }
+    // A truncated document can end inside <picture>; still emit its image.
+    this.flushPicture();
     this.flush();
     return this.blocks;
   }
@@ -593,6 +689,95 @@ class BlockScanner {
     return KNOWN_TAGS.indexOf(tag) >= 0;
   }
 
+  private emitImage(image: ArticleBlock | undefined): void {
+    if (image === undefined || this.images >= MAX_IMAGES_PER_ARTICLE) {
+      return;
+    }
+    const key = this.imageKeyOf(image.imageUrl);
+    if (image.imageUrl.length === 0 || this.imageUrls.has(key)) {
+      return;
+    }
+    this.imageUrls.add(key);
+    this.blocks.push(image);
+    this.images = this.images + 1;
+  }
+
+  // OSS image services append a transform after '@' (B站: @264w_264h_1e_1c)
+  // and can repeat the same visual as .webp/.avif plus the bare source. Key on
+  // the base address so the reader does not show the same picture three times.
+  private imageKeyOf(url: string): string {
+    const slash = url.lastIndexOf('/');
+    if (slash < 0) {
+      return url;
+    }
+    const at = url.indexOf('@', slash + 1);
+    if (at < 0) {
+      return url;
+    }
+    const query = url.indexOf('?');
+    if (query >= 0 && query < at) {
+      return url;
+    }
+    return url.substring(0, at);
+  }
+
+  // A <picture> offers several format variants of one visual; emit only one
+  // block. The <img> is the rendered fallback and the most compatible format,
+  // so it wins when usable; a valid <source srcset> covers purely responsive
+  // markup whose <img> carries no address.
+  private absorbPicture(image: ArticleBlock | undefined): void {
+    if (image === undefined || image.imageUrl.length === 0) {
+      return;
+    }
+    this.pictureUrl = image.imageUrl;
+    this.pictureAlt = image.imageAlt;
+    this.pictureWidth = image.imageWidth;
+    this.pictureHeight = image.imageHeight;
+  }
+
+  private flushPicture(): void {
+    if (this.pictureUrl.length > 0) {
+      this.emitImage(ArticleBlock.image(this.pictureUrl, this.pictureAlt,
+        this.pictureWidth, this.pictureHeight));
+    }
+    this.pictureUrl = '';
+    this.pictureAlt = '';
+    this.pictureWidth = 0;
+    this.pictureHeight = 0;
+  }
+
+  private imageOf(token: string): ArticleBlock | undefined {    if (this.images >= MAX_IMAGES_PER_ARTICLE || isDecorativeImage(token)) {
+      return undefined;
+    }
+    const width = imageEdgeOf(token, 'width');
+    const height = imageEdgeOf(token, 'height');
+    if ((width > 0 && width < MIN_IMAGE_EDGE) || (height > 0 && height < MIN_IMAGE_EDGE)) {
+      return undefined;
+    }
+    const candidates: string[] = [
+      attrValueOf(token, 'data-src'),
+      attrValueOf(token, 'data-original'),
+      attrValueOf(token, 'data-actualsrc'),
+      bestSrcsetUrl(attrValueOf(token, 'srcset')),
+      attrValueOf(token, 'src')
+    ];
+    let url = '';
+    for (let i = 0; i < candidates.length; i++) {
+      if (candidates[i].length === 0) {
+        continue;
+      }
+      const resolved = resolveHttpUrl(this.baseUrl, candidates[i]);
+      if (resolved.length > 0) {
+        url = resolved;
+        break;
+      }
+    }
+    if (url.length === 0) {
+      return undefined;
+    }
+    return ArticleBlock.image(url, attrValueOf(token, 'alt'), width, height);
+  }
+
   private tagNameOf(token: string): string {
     let start = token.charAt(1) === '/' ? 2 : 1;
     while (start < token.length &&
@@ -640,6 +825,38 @@ class BlockScanner {
       this.buffer = this.buffer + LINE_BREAK_MARKER;
       return;
     }
+    if (tag === 'img') {
+      this.flush();
+      if (this.pictureDepth > 0) {
+        this.absorbPicture(this.imageOf(token));
+      } else {
+        this.emitImage(this.imageOf(token));
+      }
+      return;
+    }
+    if (tag === 'picture') {
+      this.flush();
+      this.pictureDepth = this.pictureDepth + 1;
+      this.pictureUrl = '';
+      this.pictureAlt = '';
+      this.pictureWidth = 0;
+      this.pictureHeight = 0;
+      return;
+    }
+    if (tag === 'source') {
+      if (this.pictureDepth > 0) {
+        const mediaType = attrValueOf(token, 'type').toLowerCase();
+        if (mediaType.indexOf('video') < 0 && mediaType.indexOf('audio') < 0) {
+          // Only the first source is a fallback; the <img> that follows
+          // replaces it when it carries a usable address.
+          const candidate = resolveHttpUrl(this.baseUrl, bestSrcsetUrl(attrValueOf(token, 'srcset')));
+          if (candidate.length > 0 && this.pictureUrl.length === 0) {
+            this.pictureUrl = candidate;
+          }
+        }
+      }
+      return;
+    }
     if (tag === 'hr') {
       this.flush();
       return;
@@ -684,6 +901,13 @@ class BlockScanner {
       if (this.linkOpen) {
         this.buffer = this.buffer + LINK_CLOSE;
         this.linkOpen = false;
+      }
+      return;
+    }
+    if (tag === 'picture') {
+      if (this.pictureDepth > 0) {
+        this.pictureDepth = this.pictureDepth - 1;
+        this.flushPicture();
       }
       return;
     }

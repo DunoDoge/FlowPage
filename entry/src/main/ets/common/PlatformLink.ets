@@ -153,6 +153,27 @@ export function detectPlatform(input: string): PlatformKind {
   return PlatformKind.NONE;
 }
 
+// Body completion through the reading layer's visible Web: Zhihu and Weibo
+// gate every raw HTTP client, and Bilibili dynamic/opus pages render their
+// article and images client-side. Video/bangumi rows stay view-only.
+export function needsVisibleExtract(input: string): boolean {
+  const kind = detectPlatform(input);
+  if (kind === PlatformKind.ZHIHU || kind === PlatformKind.WEIBO) {
+    return true;
+  }
+  if (kind === PlatformKind.BILIBILI) {
+    const parsed = parse(input);
+    if (parsed === undefined) {
+      return false;
+    }
+    const host = parsed.hostname.toLowerCase();
+    const path = parsed.pathname;
+    return host === 't.bilibili.com' || path.indexOf('/opus') === 0 ||
+      path.indexOf('/dynamic') === 0;
+  }
+  return false;
+}
+
 export function isShortLink(input: string): boolean {
   const parsed = parse(input);
   if (parsed === undefined) {
@@ -352,8 +373,20 @@ export function platformKeyOf(input: string): string {
 // platform identity, not the normalized string. Other platforms return false.
 export function samePlatformPage(a: string, b: string): boolean {
   const kind = detectPlatform(a);
-  if (kind !== PlatformKind.ZHIHU && kind !== PlatformKind.WEIBO) {
+  if (kind !== PlatformKind.ZHIHU && kind !== PlatformKind.WEIBO &&
+    kind !== PlatformKind.BILIBILI) {
     return false;
+  }
+  if (detectPlatform(b) !== kind) {
+    return false;
+  }
+  if (kind === PlatformKind.BILIBILI) {
+    // B站 opus/dynamic pages drift between m./www./t. hosts and a short link
+    // cannot be expanded offline; the live URL is whatever the bookmark link
+    // landed on, so a short-link side means the same page by construction.
+    if (isShortLink(a) || isShortLink(b)) {
+      return true;
+    }
   }
   const key = platformKeyOf(a);
   return key.length > 0 && key === platformKeyOf(b);

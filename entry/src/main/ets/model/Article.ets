@@ -3,7 +3,8 @@ export enum ArticleBlockType {
   HEADING = 1,
   QUOTE = 2,
   LIST_ITEM = 3,
-  CODE = 4
+  CODE = 4,
+  IMAGE = 5
 }
 
 export class ArticleLink {
@@ -25,6 +26,10 @@ export class ArticleBlock {
   level: number = 0;
   text: string = '';
   links: ArticleLink[] = [];
+  imageUrl: string = '';
+  imageAlt: string = '';
+  imageWidth: number = 0;
+  imageHeight: number = 0;
 
   static of(type: number, level: number, text: string, links: ArticleLink[] = []): ArticleBlock {
     const block = new ArticleBlock();
@@ -32,6 +37,16 @@ export class ArticleBlock {
     block.level = level;
     block.text = text;
     block.links = links;
+    return block;
+  }
+
+  static image(url: string, alt: string, width: number, height: number): ArticleBlock {
+    const block = new ArticleBlock();
+    block.type = ArticleBlockType.IMAGE;
+    block.imageUrl = url;
+    block.imageAlt = alt;
+    block.imageWidth = width;
+    block.imageHeight = height;
     return block;
   }
 }
@@ -88,7 +103,7 @@ export class ArticleDocument {
     let text = '';
     for (let i = 0; i < this.blocks.length; i++) {
       const block = this.blocks[i];
-      if (block.text.length === 0) {
+      if (block.type === ArticleBlockType.IMAGE || block.text.length === 0) {
         continue;
       }
       text = text.length === 0 ? block.text : `${text}\n\n${block.text}`;
@@ -99,6 +114,9 @@ export class ArticleDocument {
   charCount(): number {
     let total = 0;
     for (let i = 0; i < this.blocks.length; i++) {
+      if (this.blocks[i].type === ArticleBlockType.IMAGE) {
+        continue;
+      }
       total = total + this.blocks[i].text.length;
     }
     return total;

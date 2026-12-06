@@ -11,13 +11,14 @@ import { detectPlatform, PlatformKind, samePlatformPage } from '../common/Platfo
 import { openExternal } from '../common/OpenExternal';
 import { decodeWebHtml } from '../common/WebHtmlCodec';
 import { platformFailure } from '../common/PlatformError';
-import { cleanWeiboPostText, weiboPostTextScript } from '../common/WeiboDom';
+import { weiboPostBodyScript, weiboPostDocument } from '../common/WeiboDom';
 import { documentStartScripts, MAX_WEB_HTML } from '../common/WebDocument';
 import { AVOIDANCE_MARGIN_VP, sunkButtonAvoidance } from '../common/WindowChrome';
 import { ArticleExtractService } from '../core/service/ArticleExtractService';
 import { ArticleCodec } from '../core/service/ArticleCodec';
 import { ArticleDocument } from '../model/Article';
 import { ReaderPageLoader } from '../core/service/ReaderPageLoader';
+import { ReaderImageCache } from '../core/service/ReaderImageCache';
 import { Bookmark } from '../model/Bookmark';
 import { MetadataApplyResult } from '../model/MetadataResult';
 import { ReadingEntry, ReadingMode, ReadingSeed } from '../model/ReadingEntry';
@@ -409,14 +410,14 @@ export struct ReadingShell {
     this.extractFromWeb().catch(() => {});
   }
 
-  private async weiboPostTextFromWeb(): Promise<string> {
+  private async weiboPostBodyFromWeb(): Promise<string> {
     if (!this.webMounted) {
       return '';
     }
     try {
-      const message = await this.webController.runJavaScriptExt(weiboPostTextScript());
+      const message = await this.webController.runJavaScriptExt(weiboPostBodyScript());
       if (message.getType() === webview.JsMessageType.STRING) {
-        return cleanWeiboPostText(message.getString());
+        return message.getString();
       }
     } catch (error) {
       return '';
@@ -434,10 +435,11 @@ export struct ReadingShell {
     const weibo = detectPlatform(entry.url) === PlatformKind.WEIBO;
     // Weibo's page frame must never become the article; read the rendered
     // post container first and refuse to snapshot the shell.
-    let postText = '';
+    let postDocument: ArticleDocument = new ArticleDocument();
     if (weibo) {
-      postText = await this.weiboPostTextFromWeb();
+      postDocument = weiboPostDocument(await this.weiboPostBodyFromWeb());
     }
+    const postText = postDocument.plainText();
     let html = '';
     try {
       const message = await this.webController.runJavaScriptExt(
@@ -468,7 +470,7 @@ export struct ReadingShell {
     outcome.url = baseUrl;
     let article: ArticleDocument = new ArticleDocument();
     if (postText.length > 0) {
-      article = ArticleDocument.fromPlainText(postText);
+      article = postDocument;
     } else if (!weibo) {
       article = await ArticleExtractService.extractAsync(html, entry.title, baseUrl);
     }
@@ -1236,7 +1238,9 @@ export struct ReadingShell {
     Column() {
       ReaderView({
         bookmark: this.currentEntry().bookmark,
-        bookmarkId: this.currentEntry().bookmarkId,
+        bookmarkId: this.currentEntry().transient
+          ? ReaderImageCache.TEMP_OWNER
+          : this.currentEntry().bookmarkId,
         article: this.currentEntry().article,
         compact: this.compact,
         immersive: true,

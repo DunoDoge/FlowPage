@@ -8,6 +8,7 @@ import { AppState } from '../common/AppState';
 import { KeyCode } from '@kit.InputKit';
 import { PageHeader } from '../components/PageHeader';
 import { readTextFileAll } from '../common/FileText';
+import { ReaderSettings } from '../common/ReaderSettings';
 
 const SETTINGS_NAME: string = 'flowpage_settings';
 const AUTO_SNAPSHOT_KEY: string = 'auto_snapshot';
@@ -22,6 +23,7 @@ export struct SettingsPage {
   @Local summary: LibrarySummary = new LibrarySummary();
   @Local themeMode: string = 'system';
   @Local autoSnapshot: boolean = true;
+  @Local loadImages: boolean = true;
   @Local platformFolderAutoCreate: boolean = false;
   @Local importing: boolean = false;
   @Local progressText: string = '';
@@ -117,10 +119,14 @@ export struct SettingsPage {
       this.autoSnapshot = typeof snapshot === 'boolean' ? snapshot : true;
       const platformFolder = store.getSync(PLATFORM_FOLDER_KEY, false);
       this.platformFolderAutoCreate = typeof platformFolder === 'boolean' ? platformFolder : false;
+      const reader = ReaderSettings.shared;
+      reader.load(getContext(this));
+      this.loadImages = reader.loadImages;
     } catch (error) {
       this.themeMode = 'system';
       this.autoSnapshot = true;
       this.platformFolderAutoCreate = false;
+      this.loadImages = true;
     }
   }
 
@@ -163,6 +169,11 @@ export struct SettingsPage {
     } catch (error) {
       AppState.shared.toast('没能保存这个开关');
     }
+  }
+
+  private toggleLoadImages(enabled: boolean): void {
+    this.loadImages = enabled;
+    ReaderSettings.shared.setLoadImages(getContext(this), enabled);
   }
 
   private async pickImportFile(): Promise<void> {
@@ -361,6 +372,25 @@ export struct SettingsPage {
                 .selectedColor($r('app.color.ink'))
                 .onChange((isOn: boolean) => {
                   this.toggleAutoSnapshot(isOn);
+                })
+            }
+            .width('100%')
+            .constraintSize({ minHeight: 44 })
+            Row() {
+              Column({ space: 3 }) {
+                Text('阅读时加载图片')
+                  .fontSize(15)
+                  .fontColor($r('app.color.ink'))
+                Text('从原文下载正文图片并只存本机，可离线查看；关闭后阅读页不显示正文图片。')
+                  .fontSize(11)
+                  .fontColor($r('app.color.ink_tertiary'))
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+              Toggle({ type: ToggleType.Switch, isOn: this.loadImages })
+                .selectedColor($r('app.color.ink'))
+                .onChange((isOn: boolean) => {
+                  this.toggleLoadImages(isOn);
                 })
             }
             .width('100%')

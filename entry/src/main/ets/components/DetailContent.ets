@@ -11,7 +11,7 @@ import { formatFullDate } from '../common/DateUtil';
 import { ShareLink, ShareOut } from '../common/ShareOut';
 import { deepLinkTextOf } from '../common/ShareUtil';
 import { domainOf } from '../common/UrlUtil';
-import { detectPlatform, PlatformKind } from '../common/PlatformLink';
+import { needsVisibleExtract } from '../common/PlatformLink';
 import { openExternal } from '../common/OpenExternal';
 import { FlowRepository } from '../repository/FlowRepository';
 import { ReadingMode, ReadingSeed } from '../model/ReadingEntry';
@@ -283,8 +283,7 @@ export struct DetailContent {
     if (!this.hasBookmark) {
       return false;
     }
-    const kind = detectPlatform(this.bookmark.url);
-    return kind === PlatformKind.ZHIHU || kind === PlatformKind.WEIBO;
+    return needsVisibleExtract(this.bookmark.url);
   }
 
   private async refreshMetadata(): Promise<void> {

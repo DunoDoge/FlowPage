@@ -16,6 +16,33 @@ export class SnapshotStore {
     return `${context.filesDir}/snapshots`;
   }
 
+  private static imagesRootOf(context: common.Context): string {
+    return `${SnapshotStore.dirOf(context)}/images`;
+  }
+
+  static imagesDirFor(context: common.Context, id: string): string {
+    return `${SnapshotStore.imagesRootOf(context)}/${id}`;
+  }
+
+  static ensureImagesDir(context: common.Context, id: string): string {
+    const dir = SnapshotStore.imagesDirFor(context, id);
+    if (!fs.accessSync(dir)) {
+      fs.mkdirSync(dir, true);
+    }
+    return dir;
+  }
+
+  static removeImages(context: common.Context, id: string): void {
+    const dir = SnapshotStore.imagesDirFor(context, id);
+    try {
+      if (fs.accessSync(dir)) {
+        fs.rmdirSync(dir);
+      }
+    } catch (error) {
+      return;
+    }
+  }
+
   static pathFor(context: common.Context, id: string): string {
     return `${SnapshotStore.dirOf(context)}/${id}.txt`;
   }
@@ -80,9 +107,23 @@ export class SnapshotStore {
 
   static removeById(context: common.Context, id: string): void {
     SnapshotStore.remove(SnapshotStore.pathFor(context, id));
+    SnapshotStore.removeImages(context, id);
   }
 
   static clearAll(context: common.Context): number {
+    const removed = SnapshotStore.removeSnapshotFiles(context);
+    const imagesRoot = SnapshotStore.imagesRootOf(context);
+    try {
+      if (fs.accessSync(imagesRoot)) {
+        fs.rmdirSync(imagesRoot);
+      }
+    } catch (error) {
+      return removed;
+    }
+    return removed;
+  }
+
+  private static removeSnapshotFiles(context: common.Context): number {
     const dir = SnapshotStore.dirOf(context);
     let removed = 0;
     try {

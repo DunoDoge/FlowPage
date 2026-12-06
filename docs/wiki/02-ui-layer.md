@@ -73,8 +73,10 @@
 - 打开时按 `bookmarkId` 读取；若是未读且未删除，自动 `setRead(READING)`，停留 30 秒后转 `READ`。
 - 三个页签：正文、摘录、备注。正文由 [ReaderView.ets](../../entry/src/main/ets/components/ReaderView.ets)
   渲染；只要 `snapshotPath` 可读就读取（不要求 `snapshotStatus === DONE`），旧纯文本快照按段落降级。
-- 正文页签内是行内阅读器：按段落/标题/引用/列表/代码块渲染，链接用下划线 + 墨色 `Span` 呈现并可点击；
+- 正文页签内是行内阅读器：按段落/标题/引用/列表/代码块/图片渲染，链接用下划线 + 墨色 `Span` 呈现并可点击；
   支持选中文本“存为摘录”；工具栏提供“字号”和“专注阅读”。
+- **正文图片**：图片块进入视口才下载（并发 3，本地缓存见 data 层），已知原生宽高按比例占位、未知先占位后
+  一次重排；失败占位可点重试；图片不参与文字选择复制。设置「阅读时加载图片」关闭后只显示已隐藏占位。
 - **ReaderView 分窗挂载**：首屏只渲染前 `INITIAL_BLOCKS=200` 块（`visibleCount`），
   `SelectionContainer` 只包住已挂载块，单页节点数与内存随窗口而非全文增长。滚到已渲染内容底部
   （`onScrollEdge(Bottom)`）或点底部「继续阅读 · n/total」时按 `BLOCK_BATCH=200` 追加。
@@ -89,6 +91,10 @@
   （大小写不敏感、块内 containment、不跨块）。
 - “专注阅读”打开 [ReadingShell.ets](../../entry/src/main/ets/components/ReadingShell.ets)（`Index` 根部
   `bindContentCover`，`enableSafeArea=true`）；`ReadingShell` 统一承载阅读栈与内置 Web，`ReaderView` 负责正文排版。
+- 正文图片点击打开全屏查看器（[ImageViewer.ets](../../entry/src/main/ets/components/ImageViewer.ets)，由
+  `Index` 最外层节点的 `bindContentCover` 承载，故能盖住阅读层）：双指/双击缩放、长图滚动、左右切本篇图片
+  （未下载的图按需补下载）、长按保存相册（系统创建对话框，零新权限）或分享单图。关闭只清 `AppState` 意图，
+  阅读层滚动位置不变。
 - 阅读模式点正文链接：http(s) 文档由 `ReaderPageLoader` 原生抓取后 push 临时条目；非文档链接直接进内置浏览器。
   临时页显示「临时阅读」，不写 RDB/阅读位置，底部与菜单提供「收藏这一页」。
 - 顶部返回/系统返回/ESC 逐层回退：先走 Web 历史，再回到已有正文，再弹出条目，最后关闭覆盖层；

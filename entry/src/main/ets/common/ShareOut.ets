@@ -1,5 +1,6 @@
 import { systemShare } from '@kit.ShareKit';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { fileUri } from '@kit.CoreFileKit';
 import { uniformTypeDescriptor } from '@kit.ArkData';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AppState } from './AppState';
@@ -53,6 +54,26 @@ export function buildAggregatedRecord(links: ShareLink[]): systemShare.SharedRec
     content: parts.join(' '),
     title: `${links.length} 条链接`,
     description: ''
+  };
+  return record;
+}
+
+// Single local image rides a file record: utd by extension, uri from the
+// sandbox path (Share Kit grants the receiver temporary read access).
+export function buildImageRecord(path: string, title: string): systemShare.SharedRecord {
+  const lower = path.toLowerCase();
+  let utd: string = uniformTypeDescriptor.UniformDataType.IMAGE;
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) {
+    utd = uniformTypeDescriptor.UniformDataType.JPEG;
+  } else if (lower.endsWith('.png')) {
+    utd = uniformTypeDescriptor.UniformDataType.PNG;
+  } else if (lower.endsWith('.gif')) {
+    utd = uniformTypeDescriptor.UniformDataType.GIF;
+  }
+  const record: systemShare.SharedRecord = {
+    utd: utd,
+    uri: fileUri.getUriFromPath(path),
+    title: title.trim().length > 0 ? title : '图片'
   };
   return record;
 }
@@ -119,6 +140,52 @@ export class ShareOut {
       hilog.warn(0x0000, TAG, `share panel show failed: ${failure.code} ${failure.message}`);
       AppState.shared.toast(LAUNCH_FAILED_TOAST);
     });
+  }
+
+  // Returns false when the panel could not be launched synchronously; the
+  // caller renders its own in-cover hint (the root toast sits under the cover).
+  static shareImage(path: string, title: string, onFail?: () => void): boolean {
+    if (path.length === 0) {
+      return false;
+    }
+    const context = AppState.shared.abilityContext;
+    if (context === undefined) {
+      return false;
+    }
+    ShareOut.dismiss();
+    try {
+      const data = new systemShare.SharedData(buildImageRecord(path, title));
+      const controller = new systemShare.ShareController(data);
+      ShareOut.onPanelDismissed = () => {
+        if (ShareOut.controller === controller) {
+          ShareOut.controller = undefined;
+        }
+      };
+      try {
+        controller.on('dismiss', ShareOut.onPanelDismissed);
+      } catch (error) {
+        // Listener registration must not block the launch itself.
+      }
+      ShareOut.controller = controller;
+      controller.show(context, {
+        previewMode: systemShare.SharePreviewMode.DETAIL,
+        selectionMode: systemShare.SelectionMode.SINGLE
+      }).catch((error: BusinessError) => {
+        if (ShareOut.controller === controller) {
+          ShareOut.controller = undefined;
+        }
+        const failure = platformFailure(error);
+        hilog.warn(0x0000, TAG, `image share panel show failed: ${failure.code} ${failure.message}`);
+        if (onFail !== undefined) {
+          onFail();
+        }
+      });
+      return true;
+    } catch (error) {
+      const failure = platformFailure(error);
+      hilog.warn(0x0000, TAG, `image share data build failed: ${failure.code} ${failure.message}`);
+      return false;
+    }
   }
 
   // API 26 exposes no programmatic panel close; dismissal only unregisters the
