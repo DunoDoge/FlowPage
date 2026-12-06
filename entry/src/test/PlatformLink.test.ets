@@ -10,7 +10,9 @@ import {
   platformKindTag,
   platformOfKindTag,
   platformTokenOf,
-  samePlatformPage
+  samePlatformPage,
+  xhsContentUrl,
+  xhsPageIdentity
 } from '../main/ets/common/PlatformLink';
 
 export default function platformLinkTest() {
@@ -259,6 +261,39 @@ export default function platformLinkTest() {
       expect(appUriOf('https://weibo.com/tv/show/1034:4900000000000000')).assertEqual('');
     });
 
+    it('buildsXhsContentFetchUrl', 0, () => {
+      expect(xhsContentUrl('https://www.xiaohongshu.com/explore/64f0abc123def4567890abcd?xsec_token=CBUU%3D&app_platform=harmony&share_id=1'))
+        .assertEqual('https://www.xiaohongshu.com/discovery/item/64f0abc123def4567890abcd?xsec_token=CBUU%3D');
+      expect(xhsContentUrl('https://www.xiaohongshu.com/discovery/item/64f0abc123def4567890abcd?xsec_token=CBUU%3D&app_platform=android'))
+        .assertEqual('https://www.xiaohongshu.com/discovery/item/64f0abc123def4567890abcd?xsec_token=CBUU%3D');
+      expect(xhsContentUrl('https://www.xiaohongshu.com/explore/64f0abc123def4567890abcd'))
+        .assertEqual('https://www.xiaohongshu.com/discovery/item/64f0abc123def4567890abcd');
+      const profile = 'https://www.xiaohongshu.com/user/profile/abc';
+      expect(xhsContentUrl(profile)).assertEqual(profile);
+      const shortLink = 'https://xhslink.cn/o/5PFkjPznuZa';
+      expect(xhsContentUrl(shortLink)).assertEqual(shortLink);
+      const nonXhs = 'https://example.com/explore/64f0abc123def4567890abcd';
+      expect(xhsContentUrl(nonXhs)).assertEqual(nonXhs);
+    });
+
+    it('buildsXhsPageIdentity', 0, () => {
+      const shortLink = 'https://xhslink.cn/o/5PFkjPznuZa';
+      const noteUrl = 'https://www.xiaohongshu.com/discovery/item/64f0abc123def4567890abcd?xsec_token=abc';
+      const fromShort = xhsPageIdentity(shortLink, noteUrl);
+      expect(fromShort.candidate).assertTrue();
+      expect(fromShort.shortLink).assertTrue();
+      expect(fromShort.noteId).assertEqual('64f0abc123def4567890abcd');
+
+      const shortOnly = xhsPageIdentity(shortLink, shortLink);
+      expect(shortOnly.candidate).assertTrue();
+      expect(shortOnly.shortLink).assertTrue();
+      expect(shortOnly.noteId).assertEqual('');
+
+      const profile = 'https://www.xiaohongshu.com/user/profile/abc';
+      expect(xhsPageIdentity(profile, profile).candidate).assertFalse();
+      expect(xhsPageIdentity(noteUrl, noteUrl).candidate).assertTrue();
+    });
+
     it('matchesSamePlatformPageAcrossUrlDrift', 0, () => {
       // The visible-session extractor compares platform identity, so a live
       // URL carrying share or risk-control params still updates the snapshot.
@@ -270,6 +305,12 @@ export default function platformLinkTest() {
         'https://www.zhihu.com/question/999')).assertFalse();
       expect(samePlatformPage('https://weibo.com/1642591402/NabcdEfGh?from=x',
         'https://weibo.com/1642591402/NabcdEfGh#comment')).assertTrue();
+      expect(samePlatformPage('https://www.xiaohongshu.com/explore/64f0abc123def4567890abcd?xsec_token=a',
+        'https://www.xiaohongshu.com/discovery/item/64f0abc123def4567890abcd?share_id=b')).assertTrue();
+      expect(samePlatformPage('https://www.xiaohongshu.com/explore/64f0abc123def4567890abcd',
+        'https://www.xiaohongshu.com/explore/deadbeef1234567890abcdef')).assertFalse();
+      expect(samePlatformPage('https://xhslink.cn/o/5PFkjPznuZa',
+        'https://www.xiaohongshu.com/discovery/item/64f0abc123def4567890abcd')).assertFalse();
       expect(samePlatformPage('https://example.com/a', 'https://example.com/a')).assertFalse();
     });
   });

@@ -148,7 +148,7 @@ folder 的 `kind`）执行 `ALTER TABLE ... ADD COLUMN`，异常直接忽略（�
 | 方法组 | 行为 |
 |---|---|
 | `saveUrl(rawUrl, title, tags, note, source)` | URL 归一化、按 `url_key` 去重、恢复回收站同 URL、插入、`notify()` |
-| `applyMetadata(id)` | 抓取元数据；标题只在为空或等于域名兜底时覆盖；写正文快照；更新 `snapshotStatus`；`notify()` |
+| `applyMetadata(id)` | 抓取元数据；标题为空/域名兜底时覆盖，小红书另对 `小红书`/` - 小红书` 等泛化标题用 noteData.title 修复；写正文快照；更新 `snapshotStatus`；`notify()` |
 | `setStarred/setArchived/setRead/setTitle/setNote/setExcerpt/setTags`（含 `*Many` 批量版） | 调 DAO 后 `notify()` |
 | `delete/restore/purge/purgeExpired`（含 `*Many`） | 软删除、恢复（`restoreWithFolderChains` 顺带复活文件夹祖先链）、彻底删除（含快照文件清理） |
 | 文件夹组 `folderTree/createFolder/renameFolder/moveFolder/deleteFolderCascade/setBookmarkFolder/countFolderBookmarks` | 树查询与单点写；`deleteFolderCascade` 走 `FolderDao.cascadeSoftDelete` |

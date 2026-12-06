@@ -4,7 +4,9 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { Limits } from '../../common/Constants';
 import { BROWSER_UA, CLIENT_UA } from '../../common/HttpHeaders';
 import { isBlockedPage } from '../../common/BlockedPage';
-import { detectPlatform, PlatformKind } from '../../common/PlatformLink';
+import { detectPlatform, PlatformKind, xhsContentUrl, xhsPageIdentity } from '../../common/PlatformLink';
+import { applyXhsExtraction } from '../../common/XhsNote';
+import { XhsExtractService } from './XhsExtractService';
 import { platformFailure } from '../../common/PlatformError';
 import { resolveHttpUrl } from '../../common/UrlUtil';
 import { MetadataResult } from '../../model/MetadataResult';
@@ -201,6 +203,14 @@ export class MetadataService {
 
   static async fetch(targetUrl: string, includeSnapshot: boolean = true, offThread: boolean = false): Promise<MetadataResult> {
     const result = new MetadataResult();
+    const kind = detectPlatform(targetUrl);
+    const identity = xhsPageIdentity(targetUrl, targetUrl);
+    const xhsNoteId = identity.noteId;
+    const xhsShort = identity.shortLink;
+    const isXhsNote = identity.candidate;
+    // XHS note bodies live in the discovery page's SSR payload. The stored
+    // explore URL is kept untouched; only the content request is normalized.
+    const requestUrl = kind === PlatformKind.XIAOHONGSHU ? xhsContentUrl(targetUrl) : targetUrl;
     const request = http.createHttp();
     try {
       // Zhihu keeps round-1's bare Accept+UA shape: the only wire shape that
@@ -225,7 +235,7 @@ export class MetadataService {
         expectDataType: http.HttpDataType.ARRAY_BUFFER,
         usingCache: false
       };
-      const response = await request.request(targetUrl, options);
+      const response = await request.request(requestUrl, options);
       if (response.responseCode < 200 || response.responseCode >= 400) {
         // 14.2: real-device fork diagnosis needs the rejection code in hilog.
         hilog.warn(
@@ -285,6 +295,31 @@ export class MetadataService {
       if (result.faviconUrl.length === 0) {
         result.faviconUrl = MetadataService.resolve(targetUrl, '/favicon.ico');
       }
+      if (isXhsNote) {
+        const extraction = await XhsExtractService.extractAsync(html, xhsNoteId);
+        const applied = applyXhsExtraction(extraction, result, includeSnapshot);
+        if (!applied) {
+          hilog.warn(
+            0x0000,
+            'flowpage',
+            'xhs note missing url=%{public}s request=%{public}s',
+            targetUrl,
+            requestUrl
+          );
+        } else if (includeSnapshot) {
+          result.article.truncate(Limits.snapshotBytes);
+        }
+        if (xhsShort) {
+          hilog.info(
+            0x0000,
+            'flowpage',
+            'xhs short link parsed url=%{public}s applied=%{public}s',
+            targetUrl,
+            applied ? '1' : '0'
+          );
+        }
+        return MetadataService.finalizeResult(result);
+      }
       let bodyText = '';
       if (includeSnapshot) {
         const base = MetadataService.documentBase(targetUrl, html);
@@ -300,14 +335,8 @@ export class MetadataService {
       if (result.description.length === 0 && bodyText.length > 0) {
         result.description = bodyText.substring(0, 160);
       }
-      result.title = result.title.length > Limits.titleChars
-        ? result.title.substring(0, Limits.titleChars)
-        : result.title;
-      result.description = result.description.length > Limits.descriptionChars
-        ? result.description.substring(0, Limits.descriptionChars)
-        : result.description;
       result.success = true;
-      return result;
+      return MetadataService.finalizeResult(result);
     } catch (error) {
       const failure = platformFailure(error);
       hilog.warn(
@@ -323,6 +352,16 @@ export class MetadataService {
     } finally {
       request.destroy();
     }
+  }
+
+  private static finalizeResult(result: MetadataResult): MetadataResult {
+    result.title = result.title.length > Limits.titleChars
+      ? result.title.substring(0, Limits.titleChars)
+      : result.title;
+    result.description = result.description.length > Limits.descriptionChars
+      ? result.description.substring(0, Limits.descriptionChars)
+      : result.description;
+    return result;
   }
 
   private static decodeBytes(bytes: Uint8Array, header: Object): string {

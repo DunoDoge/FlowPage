@@ -15,6 +15,12 @@ export default function blockedPageTest() {
       expect(isBlockedPage('访问验证 - 某站', '<html></html>')).assertTrue();
     });
 
+    it('flagsXhsSecurityPage', 0, () => {
+      expect(isBlockedPage('小红书', '<html>source=xhs_sec_server</html>')).assertTrue();
+      expect(isBlockedPage('小红书', '<html>当前内容仅支持在小红书 APP 内查看</html>')).assertTrue();
+      expect(isBlockedPage('某篇笔记 - 小红书', '<html><body>正文</body></html>')).assertFalse();
+    });
+
     it('keepsRealPages', 0, () => {
       expect(isBlockedPage('某条微博 - 微博', '<html><body>正文</body></html>')).assertFalse();
       expect(isBlockedPage('', '')).assertFalse();
