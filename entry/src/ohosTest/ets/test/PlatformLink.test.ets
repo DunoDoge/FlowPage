@@ -9,7 +9,8 @@ import {
   platformKeyOf,
   platformKindTag,
   platformOfKindTag,
-  platformTokenOf
+  platformTokenOf,
+  samePlatformPage
 } from '../../../main/ets/common/PlatformLink';
 import { isBlockedPage } from '../../../main/ets/common/BlockedPage';
 
@@ -214,6 +215,17 @@ export default function platformLinkTest() {
       expect(platformOfKindTag('platform:weibo')).assertEqual(PlatformKind.WEIBO);
       expect(appUriOf('https://weibo.com/1642591402/NabcdEfGh'))
         .assertEqual('sinaweibo://detail?mblogid=NabcdEfGh');
+    });
+
+    it('matchesBilibiliVisibleExtractPages', 0, () => {
+      expect(samePlatformPage('https://m.bilibili.com/opus/123?share_source=COPY',
+        'https://www.bilibili.com/opus/123?spm_id_from=x')).assertTrue();
+      expect(samePlatformPage('https://b23.tv/AbCdEf',
+        'https://www.bilibili.com/opus/123')).assertTrue();
+      expect(samePlatformPage('https://www.bilibili.com/opus/123',
+        'https://www.bilibili.com/opus/456')).assertFalse();
+      expect(samePlatformPage('https://www.bilibili.com/video/BV1xx411c7mD',
+        'https://www.bilibili.com/video/BV1xx411c7mD?p=1')).assertTrue();
     });
 
     it('detectsVisitorWalls', 0, () => {

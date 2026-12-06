@@ -4,6 +4,18 @@ import { Pane } from './Constants';
 import { ReadingSeed } from '../model/ReadingEntry';
 import { Bookmark } from '../model/Bookmark';
 
+// Full-screen image viewer intent: one value object instead of five parallel
+// @Trace fields (image list + index + the bookmark context needed to resolve
+// cache paths and share titles).
+@ObservedV2
+export class ImageViewerRequest {
+  @Trace urls: string[] = [];
+  @Trace index: number = 0;
+  @Trace bookmarkId: string = '';
+  @Trace articleUrl: string = '';
+  @Trace title: string = '';
+}
+
 // Toast action button (e.g. undo): explicit class, not a bare object literal.
 export class ToastAction {
   label: string = '';
@@ -71,6 +83,11 @@ export class AppState {
   // nothing.
   @Trace folderPickOpen: boolean = false;
   @Trace folderPickBookmark: Bookmark = new Bookmark();
+  // Full-screen body-image viewer intent: ReaderView publishes the article's
+  // image list and the tapped index; Index mounts the viewer above the reading
+  // cover. Closing only clears the intent and never touches reader scroll.
+  @Trace imageViewerOpen: boolean = false;
+  @Trace imageViewer: ImageViewerRequest = new ImageViewerRequest();
   // Freeform window chrome, wired by EntryAbility from window decor events;
   // the title strip and the three-button avoidance consume them.
   @Trace freeWindow: boolean = false;
@@ -292,5 +309,23 @@ export class AppState {
 
   finishExtract(): void {
     this.extractPendingBookmarkId = '';
+  }
+
+  openImageViewer(urls: string[], index: number, bookmarkId: string, articleUrl: string,
+    title: string): void {
+    if (urls.length === 0) {
+      return;
+    }
+    const safeIndex = Math.max(0, Math.min(index, urls.length - 1));
+    this.imageViewer.urls = urls;
+    this.imageViewer.index = safeIndex;
+    this.imageViewer.bookmarkId = bookmarkId;
+    this.imageViewer.articleUrl = articleUrl;
+    this.imageViewer.title = title;
+    this.imageViewerOpen = true;
+  }
+
+  closeImageViewer(): void {
+    this.imageViewerOpen = false;
   }
 }

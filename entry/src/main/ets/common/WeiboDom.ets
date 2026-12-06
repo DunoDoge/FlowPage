@@ -1,9 +1,17 @@
 // Weibo renders its detail page in JS behind a visitor gate, so the raw HTML
-// is a shell and container guessing from it is unreliable. The text probe runs
-// inside the rendered page to read the post body; the chrome-line filter then
-// runs here on the returned text so nav / hot list / video controls never
-// become article text. When no post container exists the caller must treat the
-// run as failed rather than snapshot the whole page.
+// is a shell and container guessing from it is unreliable. The probe runs
+// inside the rendered page: it picks the post container first, then reads both
+// text and images from that same node, so comment and recommendation frames can
+// never contribute either. The chrome-line filter then runs here on the
+// returned text. When no post container exists the caller must treat the run
+// as failed rather than snapshot the whole page.
+import { ArticleBlock, ArticleDocument } from '../model/Article';
+
+const TEXT_IMAGES_SEPARATOR: string = '\u001F';
+const IMAGE_SEPARATOR: string = '\u001E';
+const MAX_WEIBO_IMAGES: number = 100;
+const ESCAPED_SEPARATOR_MARK: string = '\\u001f';
+const ESCAPED_SEPARATOR_MARK_UPPER: string = '\\u001F';
 const CHROME_EXACT: string[] = [
   '登录', '注册', '推荐', '热门推荐', '热门榜单', '微博热搜', '我的', '热搜',
   '文娱', '社会', '科技', '生活', '体育', 'ACG', '同城', '返回', '公开', '/',
@@ -33,7 +41,12 @@ export function isMeaningfulPostText(text: string): boolean {
   return MEANINGFUL_CHAR_REG.test(text);
 }
 
-export function weiboPostTextScript(): string {
+export class WeiboPostBody {
+  text: string = '';
+  images: string[] = [];
+}
+
+export function weiboPostBodyScript(): string {
   return `(function(){
     var sels=['[node-type="feed_list_content_full"]','[node-type="feed_list_content"]',
       '[class*="detail_wbtext"]','[class*="wbpro-feed-content"]','[class*="WB_text"]',
@@ -42,23 +55,211 @@ export function weiboPostTextScript(): string {
     // innerText needs layout (empty before render); textContent is
     // the reliable fallback. Same-selector longest wins; selectors are ranked
     // so the post container short-circuits before the comment list.
-    function longest(sel){
-      var nodes=document.querySelectorAll(sel),best='';
+    function textOf(n){
+      var t=((n.innerText||'')+'');
+      if(t.trim().length===0)t=((n.textContent||'')+'');
+      return t.trim();
+    }
+    function nodeFor(sel){
+      var nodes=document.querySelectorAll(sel),best=null,bestLen=0;
       for(var j=0;j<nodes.length;j++){
         var n=nodes[j];
-        var t=((n.innerText||'')+'');
-        if(t.trim().length===0)t=((n.textContent||'')+'');
-        t=t.trim();
-        if(ok(t)&&t.length>best.length)best=t;
+        var t=textOf(n);
+        if(ok(t)&&t.length>bestLen){best=n;bestLen=t.length;}
       }
       return best;
     }
+    var node=null;
     for(var i=0;i<sels.length;i++){
-      var v=longest(sels[i]);
-      if(v.length>0)return v;
+      node=nodeFor(sels[i]);
+      if(node)break;
     }
-    return '';
+    if(!node)return '';
+    // Pictures live in a sibling container of the text node (m.weibo.cn:
+    // .woo-picture/.weibo-media; weibo.com: .picture/media-prev), so climb to
+    // the nearest ancestor that owns a picture area and read images there.
+    function isPic(img){
+      var names=((img.getAttribute('class')||'')+' '+(img.getAttribute('id')||'')).toLowerCase();
+      if(/(^|[\\s_-])(emoji|emoticon|avatar|portrait|qrcode|player|video|cover)([\\s_-]|$)/.test(names))return false;
+      var src=((img.getAttribute('src')||'')+' '+((img.getAttribute('data-src')||'')+'')).toLowerCase();
+      return src.indexOf('sinaimg.cn')>=0;
+    }
+    function collect(el){
+      var out=[],seen={};
+      if(!el)return out;
+      var imgs=el.querySelectorAll('img');
+      for(var k=0;k<imgs.length;k++){
+        var img=imgs[k];
+        if(!isPic(img))continue;
+        var src=((img.getAttribute('src')||'')+'').trim();
+        if(src.length===0)src=((img.getAttribute('data-src')||'')+'').trim();
+        if(src.length===0||seen[src])continue;
+        seen[src]=1;
+        out.push(src);
+      }
+      return out;
+    }
+    var images=[],holder=node;
+    var nodeText=textOf(node);
+    for(var d=0;d<4&&holder;d++){
+      if(d>0&&textOf(holder).length>nodeText.length*3+200)break;
+      images=collect(holder);
+      if(images.length>0)break;
+      holder=holder.parentElement;
+    }
+    return textOf(node)+String.fromCharCode(31)+images.join(String.fromCharCode(30));
   })()`;
+}
+
+// runJavaScriptExt hands back a JSON-escaped string: the control-character
+// separators arrive as the literal "\u001F"/"\u001E" text, quotes as \" and
+// newlines as \n. Decode the whole payload only when our marker shows up, so
+// plain page text containing backslashes is left untouched.
+function isBridgeEscaped(raw: string): boolean {
+  return raw.indexOf(ESCAPED_SEPARATOR_MARK) >= 0 || raw.indexOf(ESCAPED_SEPARATOR_MARK_UPPER) >= 0 ||
+    raw.indexOf('\\u001e') >= 0 || raw.indexOf('\\u001E') >= 0;
+}
+
+function bridgeHexAt(input: string, start: number): number {
+  if (start + 4 > input.length) {
+    return -1;
+  }
+  for (let i = 0; i < 4; i++) {
+    const ch = input.charAt(start + i);
+    const isDigit = ch >= '0' && ch <= '9';
+    const isLower = ch >= 'a' && ch <= 'f';
+    const isUpper = ch >= 'A' && ch <= 'F';
+    if (!isDigit && !isLower && !isUpper) {
+      return -1;
+    }
+  }
+  const code = parseInt(input.substring(start, start + 4), 16);
+  return isNaN(code) ? -1 : code;
+}
+
+function unescapeBridge(input: string): string {
+  let plain = '';
+  let index = 0;
+  while (index < input.length) {
+    const ch = input.charAt(index);
+    if (ch !== '\\' || index + 1 >= input.length) {
+      plain = `${plain}${ch}`;
+      index = index + 1;
+      continue;
+    }
+    const next = input.charAt(index + 1);
+    if (next === 'u') {
+      const code = bridgeHexAt(input, index + 2);
+      if (code >= 0) {
+        plain = `${plain}${String.fromCharCode(code)}`;
+        index = index + 6;
+        continue;
+      }
+    }
+    if (next === 'n') {
+      plain = `${plain}\n`;
+      index = index + 2;
+      continue;
+    }
+    if (next === 'r') {
+      plain = `${plain}\r`;
+      index = index + 2;
+      continue;
+    }
+    if (next === 't') {
+      plain = `${plain}\t`;
+      index = index + 2;
+      continue;
+    }
+    if (next === '"' || next === '\\' || next === '/' || next === '\'') {
+      plain = `${plain}${next}`;
+      index = index + 2;
+      continue;
+    }
+    plain = `${plain}${ch}`;
+    index = index + 1;
+  }
+  return plain;
+}
+
+export function parseWeiboPostBody(raw: string): WeiboPostBody {
+  const body = new WeiboPostBody();
+  if (raw.length === 0) {
+    return body;
+  }
+  const decoded = isBridgeEscaped(raw) ? unescapeBridge(raw) : raw;
+  const unwrapped = stripBridgeWrapper(decoded);
+  const separator = unwrapped.indexOf(TEXT_IMAGES_SEPARATOR);
+  body.text = separator >= 0 ? unwrapped.substring(0, separator) : unwrapped;
+  const imagePart = separator >= 0 ? unwrapped.substring(separator + 1) : '';
+  if (imagePart.length === 0) {
+    return body;
+  }
+  const seen = new Set<string>();
+  const parts = imagePart.split(IMAGE_SEPARATOR);
+  for (let i = 0; i < parts.length; i++) {
+    const url = normalizeWeiboImageUrl(trimImagePart(parts[i]));
+    if (url.length === 0 || seen.has(url)) {
+      continue;
+    }
+    seen.add(url);
+    body.images.push(url);
+  }
+  return body;
+}
+
+// The bridge occasionally hands the whole return value back as one JSON string:
+// the post text then starts with the opening quote and the last image carries
+// the closing one. Strip that wrapper before splitting so the final image URL
+// is not poisoned with a trailing quote (all size fallbacks 404 on it).
+function stripBridgeWrapper(input: string): string {
+  if (input.length >= 2 && input.charAt(0) === '"' && input.charAt(input.length - 1) === '"') {
+    return input.substring(1, input.length - 1);
+  }
+  return input;
+}
+
+// A URL part pasted through the bridge should never keep surrounding quotes or
+// line whitespace; a trailing quote made the last Weibo picture unloadable.
+function trimImagePart(input: string): string {
+  let start = 0;
+  let end = input.length;
+  while (start < end && isImagePartEdge(input.charAt(start))) {
+    start = start + 1;
+  }
+  while (end > start && isImagePartEdge(input.charAt(end - 1))) {
+    end = end - 1;
+  }
+  return input.substring(start, end);
+}
+
+function isImagePartEdge(ch: string): boolean {
+  return ch === '"' || ch === '\'' || ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r';
+}
+
+export function normalizeWeiboImageUrl(raw: string): string {
+  let url = raw.trim();
+  if (url.length === 0) {
+    return '';
+  }
+  if (url.substring(0, 2) === '//') {
+    url = `https:${url}`;
+  } else if (url.substring(0, 7).toLowerCase() === 'http://') {
+    url = `https://${url.substring(7)}`;
+  }
+  if (url.indexOf('.gif') >= 0) {
+    return url;
+  }
+  return url.split('/orj360/').join('/mw2000/');
+}
+
+export function weiboPostDocument(raw: string): ArticleDocument {
+  const body = parseWeiboPostBody(raw);
+  const document = ArticleDocument.fromPlainText(cleanWeiboPostText(body.text));
+  for (let i = 0; i < body.images.length && i < MAX_WEIBO_IMAGES; i++) {
+    document.blocks.push(ArticleBlock.image(body.images[i], '', 0, 0));
+  }
+  return document;
 }
 
 export function cleanWeiboPostText(text: string): string {

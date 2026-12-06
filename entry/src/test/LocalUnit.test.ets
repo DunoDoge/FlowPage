@@ -12,7 +12,7 @@ import { ArticleBlock, ArticleBlockType, ArticleDocument } from '../main/ets/mod
 import { ArticleCodec } from '../main/ets/core/service/ArticleCodec';
 import { ArticleExtractor } from '../main/ets/core/parser/ArticleExtractor';
 import { readerProgressRatio } from '../main/ets/common/ReaderProgress';
-import { cleanWeiboPostText, isMeaningfulPostText, weiboPostTextScript } from '../main/ets/common/WeiboDom';
+import { cleanWeiboPostText, isMeaningfulPostText, weiboPostBodyScript } from '../main/ets/common/WeiboDom';
 import { Limits } from '../main/ets/common/Constants';
 
 function joinedSegments(segments: HighlightSegment[]): string {
@@ -185,7 +185,7 @@ export default function localUnitTest() {
       expect(clean.indexOf('Video Player')).assertEqual(-1);
       expect(clean.indexOf('抱歉，该昵称')).assertEqual(-1);
       expect(clean.indexOf('按住画面')).assertEqual(-1);
-      expect(weiboPostTextScript().indexOf('feed_list_content')).assertLargerOrEqual(0);
+      expect(weiboPostBodyScript().indexOf('feed_list_content')).assertLargerOrEqual(0);
     });
 
     it('rejectsQuoteOnlyWeiboPostText', 0, () => {

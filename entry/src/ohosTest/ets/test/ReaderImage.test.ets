@@ -1,0 +1,333 @@
+import { describe, it, expect } from '@ohos/hypium';
+import { ArticleBlock, ArticleBlockType, ArticleDocument } from '../../../main/ets/model/Article';
+import { ArticleExtractor } from '../../../main/ets/core/parser/ArticleExtractor';
+import {
+  normalizeWeiboImageUrl,
+  parseWeiboPostBody,
+  weiboPostDocument
+} from '../../../main/ets/common/WeiboDom';
+import { ReaderImageCache } from '../../../main/ets/core/service/ReaderImageCache';
+import { needsVisibleExtract } from '../../../main/ets/common/PlatformLink';
+
+function imagesOf(document: ArticleDocument): ArticleBlock[] {
+  const images: ArticleBlock[] = [];
+  for (let i = 0; i < document.blocks.length; i++) {
+    if (document.blocks[i].type === ArticleBlockType.IMAGE) {
+      images.push(document.blocks[i]);
+    }
+  }
+  return images;
+}
+
+function paragraphText(chunk: string, times: number): string {
+  let text = '';
+  for (let i = 0; i < times; i++) {
+    text = text + chunk;
+  }
+  return text;
+}
+
+export default function readerImageTest() {
+  describe('ReaderImageTest', () => {
+    it('extractsLazyLoadedImageAddress', 0, () => {
+      const html = '<article><p>图片前正文。</p>' +
+        '<img src="data:image/svg+xml,%3Csvg/%3E" data-src="https://mmbiz.qpic.cn/a.jpg?wx_fmt=jpeg&amp;tp=webp" width="1080" height="608">' +
+        '<p>图片后正文。</p></article>';
+      const document = ArticleExtractor.extract(html, '', 'https://mp.weixin.qq.com/s/abc');
+      expect(document.blocks.length).assertEqual(3);
+      expect(document.blocks[0].type).assertEqual(ArticleBlockType.PARAGRAPH);
+      expect(document.blocks[1].type).assertEqual(ArticleBlockType.IMAGE);
+      expect(document.blocks[1].imageUrl).assertEqual('https://mmbiz.qpic.cn/a.jpg?wx_fmt=jpeg&tp=webp');
+      expect(document.blocks[1].imageWidth).assertEqual(1080);
+      expect(document.blocks[1].imageHeight).assertEqual(608);
+      expect(document.blocks[2].type).assertEqual(ArticleBlockType.PARAGRAPH);
+      expect(document.blocks[2].text).assertEqual('图片后正文。');
+    });
+
+    it('prefersActualSourceOverThumbnail', 0, () => {
+      const html = '<article><p>知乎配图正文。</p>' +
+        '<img src="https://pic1.zhimg.com/a_thumb.jpg" data-actualsrc="https://pic1.zhimg.com/a_720w.jpg">' +
+        '</article>';
+      const document = ArticleExtractor.extract(html);
+      expect(imagesOf(document).length).assertEqual(1);
+      expect(imagesOf(document)[0].imageUrl).assertEqual('https://pic1.zhimg.com/a_720w.jpg');
+    });
+
+    it('picksWidestSrcsetCandidate', 0, () => {
+      const html = '<article><p>响应式配图正文。</p>' +
+        '<img srcset="https://img.example/s.jpg 640w, https://img.example/l.jpg 1280w, https://img.example/m.jpg 960w">' +
+        '</article>';
+      const document = ArticleExtractor.extract(html);
+      expect(imagesOf(document).length).assertEqual(1);
+      expect(imagesOf(document)[0].imageUrl).assertEqual('https://img.example/l.jpg');
+    });
+
+    it('resolvesRelativeImageAddress', 0, () => {
+      const html = '<article><p>相对路径配图。</p><img src="/img/a.png" width="800" height="600"></article>';
+      const document = ArticleExtractor.extract(html, '', 'https://example.com/dir/page');
+      expect(imagesOf(document).length).assertEqual(1);
+      expect(imagesOf(document)[0].imageUrl).assertEqual('https://example.com/img/a.png');
+    });
+
+    it('filtersTrackingEmojiAndNonHttpImages', 0, () => {
+      const html = '<article><p>过滤噪声配图正文。</p>' +
+        '<img src="https://t.example/pixel.gif" width="1" height="1">' +
+        '<img class="weibo-emoji" src="https://e.example/e.png" width="200" height="200">' +
+        '<img src="data:image/png;base64,AAAA">' +
+        '<img src="javascript:void(0)">' +
+        '<img src="https://img.example/kept.jpg" width="800" height="600">' +
+        '</article>';
+      const document = ArticleExtractor.extract(html);
+      const images = imagesOf(document);
+      expect(images.length).assertEqual(1);
+      expect(images[0].imageUrl).assertEqual('https://img.example/kept.jpg');
+    });
+
+    it('filtersVideoCoverImages', 0, () => {
+      const html = '<article><p>视频卡片正文。</p>' +
+        '<img class="video-card-cover" src="https://img.example/cover.jpg" width="800" height="450">' +
+        '<img src="https://img.example/kept.jpg" width="800" height="600"></article>';
+      const document = ArticleExtractor.extract(html);
+      const images = imagesOf(document);
+      expect(images.length).assertEqual(1);
+      expect(images[0].imageUrl).assertEqual('https://img.example/kept.jpg');
+    });
+
+    it('keepsImageQueryParamsUntouched', 0, () => {
+      const html = '<article><p>参数保留正文。</p>' +
+        '<img src="https://mmbiz.qpic.cn/b.jpg?wx_fmt=jpeg&amp;tp=webp&amp;wxfrom=5&amp;wx_lazy=1" width="800" height="600">' +
+        '</article>';
+      const document = ArticleExtractor.extract(html, '', 'https://mp.weixin.qq.com/s/abc');
+      expect(imagesOf(document).length).assertEqual(1);
+      expect(imagesOf(document)[0].imageUrl)
+        .assertEqual('https://mmbiz.qpic.cn/b.jpg?wx_fmt=jpeg&tp=webp&wxfrom=5&wx_lazy=1');
+    });
+
+    it('dropsImageInsideCodeBlock', 0, () => {
+      const html = '<article><p>代码段落正文。</p>' +
+        '<pre>line1<img src="https://img.example/in-code.jpg" width="800" height="600">line2</pre>' +
+        '</article>';
+      const document = ArticleExtractor.extract(html);
+      expect(imagesOf(document).length).assertEqual(0);
+    });
+
+    it('capsImageCountPerArticle', 0, () => {
+      let images = '';
+      for (let i = 0; i < 105; i++) {
+        images = `${images}<img src="https://img.example/${i}.jpg" width="800" height="600">`;
+      }
+      const body = paragraphText('正文内容用于通过容器评分。', 40);
+      const html = `<article><p>${body}</p>${images}</article>`;
+      const document = ArticleExtractor.extract(html);
+      expect(imagesOf(document).length).assertEqual(100);
+    });
+
+    it('keepsImageOrderBetweenParagraphs', 0, () => {
+      const html = '<article><p>第一段。</p><img src="https://img.example/1.jpg" width="800" height="600">' +
+        '<p>第二段。</p><img src="https://img.example/2.jpg" width="800" height="600">' +
+        '<p>第三段。</p></article>';
+      const document = ArticleExtractor.extract(html);
+      const types: number[] = [];
+      for (let i = 0; i < document.blocks.length; i++) {
+        types.push(document.blocks[i].type);
+      }
+      expect(types.length).assertEqual(5);
+      expect(types[0]).assertEqual(ArticleBlockType.PARAGRAPH);
+      expect(types[1]).assertEqual(ArticleBlockType.IMAGE);
+      expect(types[2]).assertEqual(ArticleBlockType.PARAGRAPH);
+      expect(types[3]).assertEqual(ArticleBlockType.IMAGE);
+      expect(types[4]).assertEqual(ArticleBlockType.PARAGRAPH);
+    });
+
+    it('parsesWeiboPostBodyWithImages', 0, () => {
+      const raw = '今天拍到九张照片' + '\u001F' +
+        '//wx1.sinaimg.cn/orj360/a.jpg' + '\u001E' +
+        '//wx2.sinaimg.cn/orj360/b.jpg';
+      const body = parseWeiboPostBody(raw);
+      expect(body.text).assertEqual('今天拍到九张照片');
+      expect(body.images.length).assertEqual(2);
+      expect(body.images[0]).assertEqual('https://wx1.sinaimg.cn/mw2000/a.jpg');
+      expect(body.images[1]).assertEqual('https://wx2.sinaimg.cn/mw2000/b.jpg');
+    });
+
+    it('normalizesWeiboImageAddresses', 0, () => {
+      expect(normalizeWeiboImageUrl('//wx1.sinaimg.cn/orj360/x.jpg'))
+        .assertEqual('https://wx1.sinaimg.cn/mw2000/x.jpg');
+      expect(normalizeWeiboImageUrl('//wx1.sinaimg.cn/orj360/x.gif'))
+        .assertEqual('https://wx1.sinaimg.cn/orj360/x.gif');
+      expect(normalizeWeiboImageUrl('http://wx3.sinaimg.cn/mw690/y.jpg'))
+        .assertEqual('https://wx3.sinaimg.cn/mw690/y.jpg');
+      expect(normalizeWeiboImageUrl('')).assertEqual('');
+    });
+
+    it('dedupesWeiboImagesAndKeepsOrder', 0, () => {
+      const raw = '配图' + '\u001F' +
+        'https://wx1.sinaimg.cn/mw2000/a.jpg' + '\u001E' +
+        'https://wx1.sinaimg.cn/mw2000/a.jpg' + '\u001E' +
+        'https://wx1.sinaimg.cn/mw2000/b.jpg';
+      const body = parseWeiboPostBody(raw);
+      expect(body.images.length).assertEqual(2);
+      expect(body.images[0]).assertEqual('https://wx1.sinaimg.cn/mw2000/a.jpg');
+      expect(body.images[1]).assertEqual('https://wx1.sinaimg.cn/mw2000/b.jpg');
+    });
+
+    it('decodesJsonEscapedWeiboBodyFromBridge', 0, () => {
+      const raw = '事故正文内容。（记者：姜克红）' + '\\u001F' +
+        'https://wx4.sinaimg.cn/orj360/001R0E0aly1ijq8uvwnpkj66dc48w4qw02.jpg' + '\\u001e' +
+        'https://wx2.sinaimg.cn/orj360/001R0E0aly1ijq8uvx85jj66dc48whe002.jpg';
+      const body = parseWeiboPostBody(raw);
+      expect(body.text).assertEqual('事故正文内容。（记者：姜克红）');
+      expect(body.images.length).assertEqual(2);
+      expect(body.images[0])
+        .assertEqual('https://wx4.sinaimg.cn/mw2000/001R0E0aly1ijq8uvwnpkj66dc48w4qw02.jpg');
+    });
+
+    it('decodesEscapedQuotesAndNewlinesInWeiboBody', 0, () => {
+      const raw = '他说\\"你好\\"\\n第二行' + '\\u001F' + 'https://wx1.sinaimg.cn/orj360/a.jpg';
+      const body = parseWeiboPostBody(raw);
+      expect(body.text).assertEqual('他说"你好"\n第二行');
+      expect(body.images.length).assertEqual(1);
+      const document = weiboPostDocument(raw);
+      expect(document.blocks.length).assertEqual(2);
+      expect(document.blocks[0].text).assertEqual('他说"你好" 第二行');
+      expect(document.blocks[1].type).assertEqual(ArticleBlockType.IMAGE);
+    });
+
+    it('stripsBridgeWrapperQuoteFromLastWeiboImage', 0, () => {
+      const raw = '"事故正文内容。' + '\\u001F' +
+        'https://wx4.sinaimg.cn/orj360/a.jpg' + '\\u001e' +
+        'https://wx2.sinaimg.cn/orj360/b.jpg"';
+      const body = parseWeiboPostBody(raw);
+      expect(body.text).assertEqual('事故正文内容。');
+      expect(body.images.length).assertEqual(2);
+      expect(body.images[0]).assertEqual('https://wx4.sinaimg.cn/mw2000/a.jpg');
+      expect(body.images[1]).assertEqual('https://wx2.sinaimg.cn/mw2000/b.jpg');
+    });
+
+    it('trimsStrayQuoteFromLastWeiboImagePart', 0, () => {
+      const raw = '正文' + '\u001F' +
+        'https://wx1.sinaimg.cn/mw2000/a.jpg' + '\u001E' +
+        'https://wx1.sinaimg.cn/mw2000/b.jpg"';
+      const body = parseWeiboPostBody(raw);
+      expect(body.images.length).assertEqual(2);
+      expect(body.images[1]).assertEqual('https://wx1.sinaimg.cn/mw2000/b.jpg');
+    });
+
+    it('buildsWeiboDocumentWithImagesAfterText', 0, () => {
+      const raw = '正文第一段。\n正文第二段。' + '\u001F' +
+        'https://wx1.sinaimg.cn/mw2000/a.jpg' + '\u001E' +
+        'https://wx1.sinaimg.cn/mw2000/b.jpg';
+      const document = weiboPostDocument(raw);
+      expect(document.blocks.length).assertEqual(3);
+      expect(document.blocks[0].type).assertEqual(ArticleBlockType.PARAGRAPH);
+      expect(document.blocks[0].text).assertEqual('正文第一段。 正文第二段。');
+      expect(document.blocks[1].type).assertEqual(ArticleBlockType.IMAGE);
+      expect(document.blocks[1].imageUrl).assertEqual('https://wx1.sinaimg.cn/mw2000/a.jpg');
+      expect(document.blocks[2].type).assertEqual(ArticleBlockType.IMAGE);
+    });
+
+    it('capsWeiboDocumentImages', 0, () => {
+      let raw = '正文' + '\u001F';
+      for (let i = 0; i < 105; i++) {
+        raw = raw + (i === 0 ? '' : '\u001E') + `https://wx1.sinaimg.cn/mw2000/${i}.jpg`;
+      }
+      const document = weiboPostDocument(raw);
+      expect(imagesOf(document).length).assertEqual(100);
+    });
+
+    it('yieldsEmptyDocumentWithoutWeiboPost', 0, () => {
+      expect(parseWeiboPostBody('').images.length).assertEqual(0);
+      expect(weiboPostDocument('').blocks.length).assertEqual(0);
+      expect(weiboPostDocument('登录').blocks.length).assertEqual(0);
+    });
+
+    it('derivesStableImageKeysAndExtensions', 0, () => {
+      const url = 'https://wx1.sinaimg.cn/mw2000/a.jpg';
+      const key = ReaderImageCache.fileKeyOf(url);
+      expect(key.length).assertEqual(16);
+      expect(ReaderImageCache.fileKeyOf(url)).assertEqual(key);
+      expect(ReaderImageCache.fileKeyOf('https://wx1.sinaimg.cn/mw2000/b.jpg') === key).assertFalse();
+      expect(ReaderImageCache.extensionOf('https://mmbiz.qpic.cn/a?wx_fmt=png&tp=webp'))
+        .assertEqual('png');
+      expect(ReaderImageCache.extensionOf('https://a.example/x.GIF')).assertEqual('gif');
+      expect(ReaderImageCache.extensionOf('https://a.example/plain')).assertEqual('jpg');
+      expect(ReaderImageCache.fileUri('/data/x.jpg')).assertEqual('file:///data/x.jpg');
+      expect(ReaderImageCache.fileUri('')).assertEqual('');
+    });
+
+    it('extractsPictureSourcesAndDedupesFallbackImg', 0, () => {
+      const html = '<article><p>图片段落正文。</p><picture>' +
+        '<source type="image/webp" srcset="https://img.example/b.webp 640w, https://img.example/a.webp 1280w">' +
+        '<img src="https://img.example/a.webp" width="800" height="600"></picture></article>';
+      const document = ArticleExtractor.extract(html);
+      const images = imagesOf(document);
+      expect(images.length).assertEqual(1);
+      expect(images[0].imageUrl).assertEqual('https://img.example/a.webp');
+    });
+
+    it('emitsOneImageForMultiFormatPictureGroup', 0, () => {
+      const html = '<article><p>B站动态配图。</p><picture>' +
+        '<source type="image/avif" srcset="https://i0.hdslb.com/a.jpg@264w.avif">' +
+        '<source type="image/webp" srcset="https://i0.hdslb.com/a.jpg@264w.webp">' +
+        '<img src="https://i0.hdslb.com/a.jpg@264w" width="264" height="264"></picture></article>';
+      const document = ArticleExtractor.extract(html);
+      const images = imagesOf(document);
+      expect(images.length).assertEqual(1);
+      expect(images[0].imageUrl).assertEqual('https://i0.hdslb.com/a.jpg@264w');
+      expect(images[0].imageWidth).assertEqual(264);
+    });
+
+    it('fallsBackToPictureSourceWhenImgHasNoAddress', 0, () => {
+      const html = '<article><p>只有 source 的配图。</p><picture>' +
+        '<source type="image/webp" srcset="https://img.example/a.webp 1280w">' +
+        '<img src="data:image/gif;base64,AAAA"></picture></article>';
+      const document = ArticleExtractor.extract(html);
+      const images = imagesOf(document);
+      expect(images.length).assertEqual(1);
+      expect(images[0].imageUrl).assertEqual('https://img.example/a.webp');
+    });
+
+    it('dedupesOssTransformVariantsOfSameImage', 0, () => {
+      const html = '<article><p>同一张图的不同格式。</p>' +
+        '<img src="https://i0.hdslb.com/a.jpg@264w_264h_1e_1c.webp" width="264" height="264">' +
+        '<img src="https://i0.hdslb.com/a.jpg@264w_264h_1e_1c" width="264" height="264">' +
+        '<img src="https://i0.hdslb.com/b.jpg@264w_264h_1e_1c.webp" width="264" height="264"></article>';
+      const document = ArticleExtractor.extract(html);
+      const images = imagesOf(document);
+      expect(images.length).assertEqual(2);
+      expect(images[0].imageUrl).assertEqual('https://i0.hdslb.com/a.jpg@264w_264h_1e_1c.webp');
+      expect(images[1].imageUrl).assertEqual('https://i0.hdslb.com/b.jpg@264w_264h_1e_1c.webp');
+    });
+
+    it('ignoresVideoSourcesOutsidePicture', 0, () => {
+      const html = '<article><p>视频段落正文。</p>' +
+        '<video><source src="https://media.example/clip.mp4" type="video/mp4"></video></article>';
+      const document = ArticleExtractor.extract(html);
+      expect(imagesOf(document).length).assertEqual(0);
+    });
+
+    it('classifiesPlatformsThatNeedVisibleExtract', 0, () => {
+      expect(needsVisibleExtract('https://www.zhihu.com/question/1/answer/2')).assertTrue();
+      expect(needsVisibleExtract('https://m.weibo.cn/detail/5012345678901234')).assertTrue();
+      expect(needsVisibleExtract('https://t.bilibili.com/998877665544332211')).assertTrue();
+      expect(needsVisibleExtract('https://www.bilibili.com/opus/998877665544332211')).assertTrue();
+      expect(needsVisibleExtract('https://www.bilibili.com/dynamic/998877665544332211')).assertTrue();
+      expect(needsVisibleExtract('https://www.bilibili.com/video/BV1xx411c7mD')).assertFalse();
+      expect(needsVisibleExtract('https://mp.weixin.qq.com/s/AbCdEf123')).assertFalse();
+    });
+
+    it('buildsDownloadAndRefererFallbacks', 0, () => {
+      const urls = ReaderImageCache.downloadCandidates('http://wx1.sinaimg.cn/mw2000/a.jpg');
+      expect(urls.length).assertEqual(6);
+      expect(urls[0]).assertEqual('https://wx1.sinaimg.cn/mw2000/a.jpg');
+      expect(urls[1]).assertEqual('http://wx1.sinaimg.cn/mw2000/a.jpg');
+      expect(urls[2]).assertEqual('https://wx1.sinaimg.cn/large/a.jpg');
+      expect(urls[3]).assertEqual('http://wx1.sinaimg.cn/large/a.jpg');
+      expect(urls[4]).assertEqual('https://wx1.sinaimg.cn/orj360/a.jpg');
+      const referers = ReaderImageCache.refererCandidates('https://www.xiaohongshu.com/explore/abc?xsec_token=t');
+      expect(referers.length).assertEqual(3);
+      expect(referers[1]).assertEqual('https://www.xiaohongshu.com/');
+      expect(referers[2]).assertEqual('');
+    });
+  });
+}

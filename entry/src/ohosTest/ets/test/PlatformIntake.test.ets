@@ -347,7 +347,7 @@ export default function platformIntakeTest() {
         '',
         BookmarkSource.SHARE
       );
-      expect(outcome.bookmark.title).assertEqual('');
+      expect(outcome.bookmark.title).assertEqual('weibo.com');
     });
 
     it('dedupesWeiboLegacyShareParameterRow', 0, async () => {

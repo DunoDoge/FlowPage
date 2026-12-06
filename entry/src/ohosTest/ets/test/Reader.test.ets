@@ -373,13 +373,43 @@ export default function readerTest() {
       expect(document.blocks[1].links.length).assertEqual(1);
     });
 
+    it('excludesImageBlocksFromTextMetrics', 0, () => {
+      const document = new ArticleDocument();
+      document.blocks = [
+        ArticleBlock.of(ArticleBlockType.PARAGRAPH, 0, '前段'),
+        ArticleBlock.image('https://img.example/a.jpg', '图示', 1200, 800),
+        ArticleBlock.of(ArticleBlockType.PARAGRAPH, 0, '后段')
+      ];
+      expect(document.charCount()).assertEqual(4);
+      expect(document.plainText()).assertEqual('前段\n\n后段');
+      expect(document.blocks[1].type).assertEqual(ArticleBlockType.IMAGE);
+      expect(document.blocks[1].imageUrl).assertEqual('https://img.example/a.jpg');
+      expect(document.blocks[1].imageAlt).assertEqual('图示');
+      expect(document.blocks[1].imageWidth).assertEqual(1200);
+      expect(document.blocks[1].imageHeight).assertEqual(800);
+    });
+
+    it('keepsImageBlocksInsideTruncatedWindow', 0, () => {
+      const document = new ArticleDocument();
+      document.blocks = [
+        ArticleBlock.of(ArticleBlockType.PARAGRAPH, 0, 'abcdef'),
+        ArticleBlock.image('https://img.example/a.jpg', '', 0, 0),
+        ArticleBlock.of(ArticleBlockType.PARAGRAPH, 0, 'ghijkl')
+      ];
+      document.truncate(10);
+      expect(document.blocks.length).assertEqual(3);
+      expect(document.blocks[1].type).assertEqual(ArticleBlockType.IMAGE);
+      expect(document.blocks[2].text).assertEqual('ghij');
+      expect(document.charCount()).assertEqual(10);
+    });
+
     it('roundTripsLinksThroughSnapshotCodec', 0, () => {
       const document = new ArticleDocument();
       const block = ArticleBlock.of(ArticleBlockType.PARAGRAPH, 0, '看这里。');
       block.links = [ArticleLink.of(1, 3, 'https://example.com/a?x=1&y=2')];
       document.blocks = [block];
       const encoded = ArticleCodec.encode(document);
-      expect(encoded.indexOf('FLOWPAGE-ARTICLE-2')).assertEqual(0);
+      expect(encoded.indexOf('FLOWPAGE-ARTICLE-3')).assertEqual(0);
       const decoded = ArticleCodec.decode(encoded);
       expect(decoded.blocks.length).assertEqual(1);
       expect(decoded.blocks[0].text).assertEqual('看这里。');
@@ -394,6 +424,46 @@ export default function readerTest() {
       expect(decoded.blocks.length).assertEqual(1);
       expect(decoded.blocks[0].text).assertEqual('旧正文');
       expect(decoded.blocks[0].links.length).assertEqual(0);
+    });
+
+    it('roundTripsImageBlocksThroughSnapshots', 0, () => {
+      const document = new ArticleDocument();
+      const paragraph = ArticleBlock.of(ArticleBlockType.PARAGRAPH, 0, '看图');
+      paragraph.links = [ArticleLink.of(0, 2, 'https://example.com/a?x=1')];
+      document.blocks = [
+        paragraph,
+        ArticleBlock.image('https://mmbiz.qpic.cn/a.jpg?wx_fmt=jpeg&tp=webp', '示意图', 1080, 608),
+        ArticleBlock.of(ArticleBlockType.PARAGRAPH, 0, '结束')
+      ];
+      const encoded = ArticleCodec.encode(document);
+      expect(encoded.indexOf('FLOWPAGE-ARTICLE-3')).assertEqual(0);
+      const decoded = ArticleCodec.decode(encoded);
+      expect(decoded.blocks.length).assertEqual(3);
+      expect(decoded.blocks[1].type).assertEqual(ArticleBlockType.IMAGE);
+      expect(decoded.blocks[1].imageUrl).assertEqual('https://mmbiz.qpic.cn/a.jpg?wx_fmt=jpeg&tp=webp');
+      expect(decoded.blocks[1].imageAlt).assertEqual('示意图');
+      expect(decoded.blocks[1].imageWidth).assertEqual(1080);
+      expect(decoded.blocks[1].imageHeight).assertEqual(608);
+      expect(decoded.blocks[0].links.length).assertEqual(1);
+    });
+
+    it('decodesV3ImageRowsTolerantly', 0, () => {
+      const decoded = ArticleCodec.decode(
+        'FLOWPAGE-ARTICLE-3\nimg\t\talt\t10\t20\nimg\thttps://a.example/x.jpg\np\t正文');
+      expect(decoded.blocks.length).assertEqual(2);
+      expect(decoded.blocks[0].type).assertEqual(ArticleBlockType.IMAGE);
+      expect(decoded.blocks[0].imageAlt).assertEqual('');
+      expect(decoded.blocks[0].imageWidth).assertEqual(0);
+      expect(decoded.blocks[1].text).assertEqual('正文');
+    });
+
+    it('decodesV2SnapshotWithLinksAndNoImages', 0, () => {
+      const decoded = ArticleCodec.decode(
+        'FLOWPAGE-ARTICLE-2\np\t看这里\t1,3,https%3A%2F%2Fexample.com%2Fa');
+      expect(decoded.blocks.length).assertEqual(1);
+      expect(decoded.blocks[0].text).assertEqual('看这里');
+      expect(decoded.blocks[0].links.length).assertEqual(1);
+      expect(decoded.blocks[0].links[0].url).assertEqual('https://example.com/a');
     });
 
     it('clampsLinksWhenTruncating', 0, () => {

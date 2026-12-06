@@ -9,6 +9,15 @@ import { SnapshotStore } from '../../../main/ets/core/service/SnapshotStore';
 import { BookmarkSource } from '../../../main/ets/common/Constants';
 import { fileIo as fs } from '@kit.CoreFileKit';
 
+function writeImageFixture(context: common.Context, id: string): string {
+  const dir = SnapshotStore.ensureImagesDir(context, id);
+  const file = fs.openSync(`${dir}/fixture.jpg`,
+    fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+  fs.writeSync(file.fd, 'image-bytes');
+  fs.closeSync(file);
+  return dir;
+}
+
 export default function snapshotTest() {
   describe('SnapshotTest', () => {
     let context: common.Context | undefined = undefined;
@@ -43,6 +52,8 @@ export default function snapshotTest() {
       await dao.insert(second);
       await dao.insertConflict(first.id, '{"title":"甲"}', '{"title":"甲2"}', 'lww-remote-wins');
       expect(await dao.countConflicts()).assertEqual(1);
+      const imageDir = writeImageFixture(context, first.id);
+      expect(fs.accessSync(imageDir)).assertTrue();
 
       await FlowRepository.get().clearAll();
 
@@ -51,6 +62,7 @@ export default function snapshotTest() {
       expect(SnapshotStore.count(context)).assertEqual(0);
       expect(fs.accessSync(pathOne)).assertFalse();
       expect(fs.accessSync(pathTwo)).assertFalse();
+      expect(fs.accessSync(imageDir)).assertFalse();
     });
 
     it('purgeExpiredRemovesSnapshotFile', 0, async () => {
@@ -66,11 +78,13 @@ export default function snapshotTest() {
       bookmark.snapshotPath = path;
       await dao.insert(bookmark);
       expect(fs.accessSync(path)).assertTrue();
+      const imageDir = writeImageFixture(context, bookmark.id);
 
       const removed = await FlowRepository.get().purgeExpired();
 
       expect(removed).assertLargerOrEqual(1);
       expect(fs.accessSync(path)).assertFalse();
+      expect(fs.accessSync(imageDir)).assertFalse();
       expect((await dao.findById(bookmark.id)) === undefined).assertTrue();
       const tombstone = await dao.findTombstone(bookmark.id);
       expect(tombstone === undefined).assertFalse();
@@ -86,10 +100,12 @@ export default function snapshotTest() {
       const path = SnapshotStore.save(context, bookmark.id, '正文');
       bookmark.snapshotPath = path;
       await dao.insert(bookmark);
+      const imageDir = writeImageFixture(context, bookmark.id);
 
       await FlowRepository.get().purge(bookmark.id);
 
       expect(fs.accessSync(path)).assertFalse();
+      expect(fs.accessSync(imageDir)).assertFalse();
       expect((await dao.findById(bookmark.id)) === undefined).assertTrue();
     });
 
@@ -105,10 +121,12 @@ export default function snapshotTest() {
       await dao.insert(bookmark);
       await dao.purgeLocal(bookmark.id);
       expect(fs.accessSync(path)).assertTrue();
+      const imageDir = writeImageFixture(context, bookmark.id);
 
       await FlowRepository.get().purgeFromRemote(bookmark.id);
 
       expect(fs.accessSync(path)).assertFalse();
+      expect(fs.accessSync(imageDir)).assertFalse();
       expect((await dao.findById(bookmark.id)) === undefined).assertTrue();
     });
   });

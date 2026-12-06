@@ -2,13 +2,22 @@ import { ArticleBlock, ArticleBlockType, ArticleDocument, ArticleLink } from '..
 
 const HEADER_V1: string = 'FLOWPAGE-ARTICLE-1';
 const HEADER_V2: string = 'FLOWPAGE-ARTICLE-2';
+const HEADER_V3: string = 'FLOWPAGE-ARTICLE-3';
 const MAX_LINKS_PER_BLOCK: number = 100;
 
 export class ArticleCodec {
   static encode(document: ArticleDocument): string {
-    const lines: string[] = [HEADER_V2];
+    const lines: string[] = [HEADER_V3];
     for (let i = 0; i < document.blocks.length; i++) {
       const block = document.blocks[i];
+      if (block.type === ArticleBlockType.IMAGE) {
+        if (block.imageUrl.length === 0) {
+          continue;
+        }
+        lines.push(`img\t${ArticleCodec.escape(block.imageUrl)}\t${ArticleCodec.escape(block.imageAlt)}` +
+          `\t${block.imageWidth}\t${block.imageHeight}`);
+        continue;
+      }
       if (block.text.length === 0) {
         continue;
       }
@@ -25,7 +34,8 @@ export class ArticleCodec {
     const lines = normalized.split('\n');
     const isV1 = lines[0] === HEADER_V1;
     const isV2 = lines[0] === HEADER_V2;
-    if (!isV1 && !isV2) {
+    const isV3 = lines[0] === HEADER_V3;
+    if (!isV1 && !isV2 && !isV3) {
       return ArticleDocument.fromPlainText(normalized);
     }
     const blocks: ArticleBlock[] = [];
@@ -34,19 +44,22 @@ export class ArticleCodec {
       if (line.length === 0) {
         continue;
       }
-      const tab = line.indexOf('\t');
-      if (tab <= 0) {
+      const fields = line.split('\t');
+      if (fields.length < 2) {
         continue;
       }
-      const code = line.substring(0, tab);
-      let content = line.substring(tab + 1);
-      let linkField = '';
-      if (isV2) {
-        const secondTab = content.indexOf('\t');
-        if (secondTab >= 0) {
-          linkField = content.substring(secondTab + 1);
-          content = content.substring(0, secondTab);
+      const code = fields[0];
+      if (isV3 && code === 'img') {
+        const image = ArticleCodec.decodeImage(fields);
+        if (image !== undefined) {
+          blocks.push(image);
         }
+        continue;
+      }
+      let content = fields[1];
+      let linkField = '';
+      if ((isV2 || isV3) && fields.length > 2) {
+        linkField = fields[2];
       }
       const unescaped = ArticleCodec.unescape(content);
       if (unescaped.length === 0) {
@@ -59,6 +72,22 @@ export class ArticleCodec {
     const document = new ArticleDocument();
     document.blocks = blocks;
     return document;
+  }
+
+  private static decodeImage(fields: string[]): ArticleBlock | undefined {
+    const url = ArticleCodec.unescape(fields[1]);
+    if (url.length === 0) {
+      return undefined;
+    }
+    const alt = fields.length > 2 ? ArticleCodec.unescape(fields[2]) : '';
+    const width = fields.length > 3 ? parseInt(fields[3], 10) : 0;
+    const height = fields.length > 4 ? parseInt(fields[4], 10) : 0;
+    return ArticleBlock.image(
+      url,
+      alt,
+      isNaN(width) || width < 0 ? 0 : width,
+      isNaN(height) || height < 0 ? 0 : height
+    );
   }
 
   private static encodeLinks(links: ArticleLink[]): string {

@@ -21,6 +21,7 @@ import { SyncPage } from './SyncPage';
 import { SettingsPage } from './SettingsPage';
 import { ReadingShell } from '../components/ReadingShell';
 import { FolderPickerPage } from '../components/FolderPickerPage';
+import { ImageViewer } from '../components/ImageViewer';
 
 
 // Drawer / docked rail motion. The drawer stays mounted and animates by
@@ -382,7 +383,8 @@ struct Index {
   }
 
   build() {
-    Column() {
+    Stack() {
+      Column() {
       // Persistent shell: the strip toggles as a child instead of swapping
       // root branches, so floating/fullscreen/maximize switches never
       // rebuild the Stack subtree (scroll, keyword, drawer state survive).
@@ -482,6 +484,30 @@ struct Index {
       },
       onDisappear: () => {
         this.appState.folderPickOpen = false;
+      }
+    })
+    }
+    .width('100%')
+    .height('100%')
+    // Outermost layer: the body-image viewer must sit above the reading cover,
+    // so it binds here rather than on either inner node.
+    .bindContentCover(this.appState.imageViewerOpen, this.ImageViewerCover(), {
+      enableSafeArea: true,
+      onWillDismiss: (action: DismissContentCoverAction) => {
+        action.dismiss();
+      },
+      onDisappear: () => {
+        this.appState.closeImageViewer();
+      }
+    })
+  }
+
+  @Builder
+  ImageViewerCover() {
+    ImageViewer({
+      request: this.appState.imageViewer,
+      onClose: () => {
+        this.appState.closeImageViewer();
       }
     })
   }

@@ -37,16 +37,19 @@ setTags/fillTags` 已处理；标签改名/合并/删除也在同一事务内按
 
 - `ArticleBlock.links: ArticleLink[]` 保存块内链接区间 `{start, end, url}`，偏移以 `block.text` 的字符下标计；
   `url` 是已解析的绝对 http(s) 地址。
-- 快照 `FLOWPAGE-ARTICLE-2` 的第三字段保存 `start,end,encodeURIComponent(url)`，多条用 `;` 连接；
-  解码校验区间与长度，非法条目丢弃。`FLOWPAGE-ARTICLE-1` 仍可读，链接为空。
-- `ArticleDocument.truncate()` 截断块文本时同步裁剪链接，避免偏移越界。
+- 快照 `FLOWPAGE-ARTICLE-3` 的文本块第三字段保存 `start,end,encodeURIComponent(url)`，多条用 `;` 连接；
+  解码校验区间与长度，非法条目丢弃。`img` 行为图片块：地址、替代文本、原生宽高。`FLOWPAGE-ARTICLE-1/2`
+  仍可读，链接为空、没有图片。
+- `ArticleDocument.truncate()` 截断块文本时同步裁剪链接，避免偏移越界；图片块不计字符额度。
+- 正文图片懒下载到 `filesDir/snapshots/images/<bookmarkId>/`，文件名是 URL 的同步稳定哈希 + 扩展名，
+  随快照生命周期清理；图片本身不参与同步。
 
 ### 抽取线程模型与上限
 
 - `ArticleExtractor.extract()` 是纯函数（正则全部模块级复用），既可在 UI 线程同步调用，也可在 taskpool 里跑。
 - 阅读页链路走 worker：[ArticleExtractTask.ets](../../entry/src/main/ets/core/parser/ArticleExtractTask.ets) 是
   `@Concurrent` 入口，只接收 `html / title / baseUrl` 三个 string，返回 `ArticleCodec.encode()` 的
-  `FLOWPAGE-ARTICLE-2` 字符串；[ArticleExtractService.ets](../../entry/src/main/ets/core/service/ArticleExtractService.ets)
+  `FLOWPAGE-ARTICLE-3` 字符串；[ArticleExtractService.ets](../../entry/src/main/ets/core/service/ArticleExtractService.ets)
   在主线程 `ArticleCodec.decode()` 成 `ArticleDocument`。`ArticleDocument`/`ArticleBlock` 不是 Sendable，
   **不要**把模型对象传给 taskpool。
 - 超时 4 s；taskpool 初始化失败、超时或返回异常时回退主线程同步抽取（保证功能不丢）。
@@ -194,7 +197,8 @@ folder 的 `kind`）执行 `ALTER TABLE ... ADD COLUMN`，异常直接忽略（�
 
 | 位置 | 内容 |
 |---|---|
-| `filesDir/snapshots/<id>.txt` | 正文结构化快照（`FLOWPAGE-ARTICLE-2`，含块类型/文本/链接区间），上限 200 KiB（按字符截断）；不参与同步 |
+| `filesDir/snapshots/<id>.txt` | 正文结构化快照（`FLOWPAGE-ARTICLE-3`，含块类型/文本/链接区间/图片块），上限 200 KiB（按字符截断）；不参与同步 |
+| `filesDir/snapshots/images/<id>/` | 正文图片本地缓存（阅读时懒下载），随书签快照一并删除；不参与同步 |
 | RDB `flowpage.db` | 书签、文件夹、标签、冲突、墓碑、同步状态表 |
 | preferences `flowpage_settings` | `theme_mode`、`reading_size` |
 | preferences `flowpage_sync` | `webdav_config`（含加密密码与服务器指纹）、`last_sync`、旧版兼容键 |
@@ -205,8 +209,8 @@ folder 的 `kind`）执行 `ALTER TABLE ... ADD COLUMN`，异常直接忽略（�
 
 ### 生命周期约定
 
-- `clearAll()` 定位为「只清本机」：清 bookmark/tag/folder/bookmark_tag/conflict，并删除 `snapshots/` 下全部
-  `.txt`；云端数据保留，下一次同步会重新下载。tombstone 有意保留，避免清空前已排队的彻底删除
+- `clearAll()` 定位为「只清本机」：清 bookmark/tag/folder/bookmark_tag/conflict，并删除 `snapshots/` 下的
+  `.txt` 与 `images/` 图片目录；云端数据保留，下一次同步会重新下载。tombstone 有意保留，避免清空前已排队的彻底删除
   失去云端传播。设置页文案已注明。
 - `purge()`、`purgeExpired()`、`purgeFromRemote()`、`clearAll()` 都由 `FlowRepository` 删除快照，
   DAO 不承担文件副作用；`purgeFromRemote()` 即使数据库行已丢失，也会按 `<id>.txt` 清掉孤立文件。
