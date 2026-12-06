@@ -65,6 +65,10 @@ export class ReaderTocEntry {
   }
 }
 
+export function normalizeNewlines(text: string): string {
+  return text.split('\r\n').join('\n').split('\r').join('\n');
+}
+
 export class ArticleDocument {
   blocks: ArticleBlock[] = [];
 
@@ -79,7 +83,7 @@ export class ArticleDocument {
     if (text.length === 0) {
       return document;
     }
-    const normalized = text.split('\r\n').join('\n').split('\r').join('\n');
+    const normalized = normalizeNewlines(text);
     const lines = normalized.split('\n');
     let buffer = '';
     for (let i = 0; i < lines.length; i++) {

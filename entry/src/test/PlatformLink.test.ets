@@ -5,6 +5,7 @@ import {
   canonicalize,
   detectPlatform,
   folderNameOf,
+  isBilibiliOpusUrl,
   isShortLink,
   platformKeyOf,
   platformKindTag,
@@ -23,6 +24,15 @@ export default function platformLinkTest() {
       expect(detectPlatform('https://m.bilibili.com/video/BV1xx411c7mD')).assertEqual(PlatformKind.BILIBILI);
       expect(isShortLink('https://b23.tv/abcd123')).assertTrue();
       expect(isShortLink('https://www.bilibili.com/video/BV1xx411c7mD')).assertFalse();
+    });
+
+    it('detectsBilibiliOpusUrls', 0, () => {
+      expect(isBilibiliOpusUrl('https://www.bilibili.com/opus/1275976374287335448')).assertTrue();
+      expect(isBilibiliOpusUrl('https://m.bilibili.com/opus/1275976374287335448')).assertTrue();
+      expect(isBilibiliOpusUrl('https://www.bilibili.com/video/BV1xx411c7mD')).assertFalse();
+      expect(isBilibiliOpusUrl('https://t.bilibili.com/1275976374287335448')).assertFalse();
+      expect(isBilibiliOpusUrl('https://www.bilibili.com/opusfoo/123')).assertFalse();
+      expect(isBilibiliOpusUrl('https://example.com/opus/123')).assertFalse();
     });
 
     it('detectsZhihuAnswerAndArticle', 0, () => {
@@ -312,6 +322,14 @@ export default function platformLinkTest() {
       expect(samePlatformPage('https://xhslink.cn/o/5PFkjPznuZa',
         'https://www.xiaohongshu.com/discovery/item/64f0abc123def4567890abcd')).assertFalse();
       expect(samePlatformPage('https://example.com/a', 'https://example.com/a')).assertFalse();
+      expect(platformKeyOf('https://www.bilibili.com/opus/123'))
+        .assertEqual('bilibili:/opus/123');
+      expect(samePlatformPage('https://m.bilibili.com/opus/123?share_source=COPY',
+        'https://www.bilibili.com/opus/123?spm_id_from=x')).assertTrue();
+      expect(samePlatformPage('https://b23.tv/AbCdEf',
+        'https://www.bilibili.com/opus/123')).assertTrue();
+      expect(samePlatformPage('https://www.bilibili.com/opus/123',
+        'https://www.bilibili.com/opus/456')).assertFalse();
     });
   });
 }

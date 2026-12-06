@@ -7,15 +7,17 @@ import { WebExtractPlanner } from '../common/WebExtractPlanner';
 import { BookmarkSource, ReadState } from '../common/Constants';
 import { ShareLink, ShareOut } from '../common/ShareOut';
 import { domainOf, isSameUrl, normalizeUrl } from '../common/UrlUtil';
-import { detectPlatform, PlatformKind, samePlatformPage, xhsPageIdentity } from '../common/PlatformLink';
+import { detectPlatform, isBilibiliOpusUrl, PlatformKind, samePlatformPage, xhsPageIdentity } from '../common/PlatformLink';
 import { openExternal } from '../common/OpenExternal';
 import { decodeWebHtml } from '../common/WebHtmlCodec';
 import { platformFailure } from '../common/PlatformError';
 import { weiboPostBodyScript, weiboPostDocument } from '../common/WeiboDom';
+import { bilibiliOpusStateScript } from '../common/BilibiliOpus';
 import { documentStartScripts, MAX_WEB_HTML } from '../common/WebDocument';
 import { AVOIDANCE_MARGIN_VP, sunkButtonAvoidance } from '../common/WindowChrome';
 import { ArticleExtractService } from '../core/service/ArticleExtractService';
 import { XhsExtractService } from '../core/service/XhsExtractService';
+import { BilibiliOpusExtractService } from '../core/service/BilibiliOpusExtractService';
 import { ArticleCodec } from '../core/service/ArticleCodec';
 import { ArticleDocument } from '../model/Article';
 import { ReaderPageLoader } from '../core/service/ReaderPageLoader';
@@ -427,6 +429,29 @@ export struct ReadingShell {
     return '';
   }
 
+  private async bilibiliOpusDetailFromWeb(): Promise<string> {
+    if (!this.webMounted) {
+      return '';
+    }
+    try {
+      const message = await this.webController.runJavaScriptExt(bilibiliOpusStateScript());
+      if (message.getType() === webview.JsMessageType.STRING) {
+        const raw = message.getString();
+        if (raw.length === 0) {
+          return '';
+        }
+        try {
+          return decodeURIComponent(raw);
+        } catch (error) {
+          return '';
+        }
+      }
+    } catch (error) {
+      return '';
+    }
+    return '';
+  }
+
   private async gatherArticle(): Promise<WebExtractOutcome> {
     const outcome = new WebExtractOutcome();
     const entry = this.currentEntry();
@@ -457,9 +482,6 @@ export struct ReadingShell {
     if (this.disposed) {
       return outcome;
     }
-    if (postText.length === 0 && (html.length === 0 || html.length > MAX_WEB_HTML)) {
-      return outcome;
-    }
     let baseUrl = entry.url;
     try {
       const live = this.webController.getUrl();
@@ -471,6 +493,13 @@ export struct ReadingShell {
     }
     outcome.url = baseUrl;
     const primaryUrl = entry.bookmark.url.length > 0 ? entry.bookmark.url : entry.url;
+    const bilibiliOpus = isBilibiliOpusUrl(primaryUrl);
+    // Opus reads the live global, not the DOM body, so a large page must not
+    // trip the generic HTML size guard before the state probe runs.
+    if (postText.length === 0 && !bilibiliOpus &&
+      (html.length === 0 || html.length > MAX_WEB_HTML)) {
+      return outcome;
+    }
     const identity = xhsPageIdentity(primaryUrl, baseUrl);
     if (identity.candidate) {
       const extraction = await XhsExtractService.extractAsync(html, identity.noteId);
@@ -484,6 +513,23 @@ export struct ReadingShell {
         samePlatformPage(entry.bookmark.url, baseUrl);
       outcome.ready = true;
       return outcome;
+    }
+    // B站 opus: the SSR script removes itself from the DOM, so read the live
+    // global. The body is structured; skip the generic HTML container scan.
+    if (bilibiliOpus) {
+      const detailRaw = await this.bilibiliOpusDetailFromWeb();
+      if (detailRaw.length > 0) {
+        const extraction = await BilibiliOpusExtractService.extractAsync(detailRaw);
+        if (extraction !== undefined && extraction.article.blocks.length > 0) {
+          outcome.article = extraction.article;
+          // Title rules stay out of scope: keep entry.title on write-back.
+          outcome.sourceLength = detailRaw.length;
+          outcome.urlMatches = isSameUrl(entry.bookmark.url, baseUrl) ||
+            samePlatformPage(entry.bookmark.url, baseUrl);
+          outcome.ready = true;
+          return outcome;
+        }
+      }
     }
     let article: ArticleDocument = new ArticleDocument();
     if (postText.length > 0) {

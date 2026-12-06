@@ -6,12 +6,11 @@
 // returned text. When no post container exists the caller must treat the run
 // as failed rather than snapshot the whole page.
 import { ArticleBlock, ArticleDocument } from '../model/Article';
+import { decodeBridgeIfEscaped } from './WebBridge';
 
 const TEXT_IMAGES_SEPARATOR: string = '\u001F';
 const IMAGE_SEPARATOR: string = '\u001E';
 const MAX_WEIBO_IMAGES: number = 100;
-const ESCAPED_SEPARATOR_MARK: string = '\\u001f';
-const ESCAPED_SEPARATOR_MARK_UPPER: string = '\\u001F';
 const CHROME_EXACT: string[] = [
   '登录', '注册', '推荐', '热门推荐', '热门榜单', '微博热搜', '我的', '热搜',
   '文娱', '社会', '科技', '生活', '体育', 'ACG', '同城', '返回', '公开', '/',
@@ -113,81 +112,13 @@ export function weiboPostBodyScript(): string {
 
 // runJavaScriptExt hands back a JSON-escaped string: the control-character
 // separators arrive as the literal "\u001F"/"\u001E" text, quotes as \" and
-// newlines as \n. Decode the whole payload only when our marker shows up, so
-// plain page text containing backslashes is left untouched.
-function isBridgeEscaped(raw: string): boolean {
-  return raw.indexOf(ESCAPED_SEPARATOR_MARK) >= 0 || raw.indexOf(ESCAPED_SEPARATOR_MARK_UPPER) >= 0 ||
-    raw.indexOf('\\u001e') >= 0 || raw.indexOf('\\u001E') >= 0;
-}
-
-function bridgeHexAt(input: string, start: number): number {
-  if (start + 4 > input.length) {
-    return -1;
-  }
-  for (let i = 0; i < 4; i++) {
-    const ch = input.charAt(start + i);
-    const isDigit = ch >= '0' && ch <= '9';
-    const isLower = ch >= 'a' && ch <= 'f';
-    const isUpper = ch >= 'A' && ch <= 'F';
-    if (!isDigit && !isLower && !isUpper) {
-      return -1;
-    }
-  }
-  const code = parseInt(input.substring(start, start + 4), 16);
-  return isNaN(code) ? -1 : code;
-}
-
-function unescapeBridge(input: string): string {
-  let plain = '';
-  let index = 0;
-  while (index < input.length) {
-    const ch = input.charAt(index);
-    if (ch !== '\\' || index + 1 >= input.length) {
-      plain = `${plain}${ch}`;
-      index = index + 1;
-      continue;
-    }
-    const next = input.charAt(index + 1);
-    if (next === 'u') {
-      const code = bridgeHexAt(input, index + 2);
-      if (code >= 0) {
-        plain = `${plain}${String.fromCharCode(code)}`;
-        index = index + 6;
-        continue;
-      }
-    }
-    if (next === 'n') {
-      plain = `${plain}\n`;
-      index = index + 2;
-      continue;
-    }
-    if (next === 'r') {
-      plain = `${plain}\r`;
-      index = index + 2;
-      continue;
-    }
-    if (next === 't') {
-      plain = `${plain}\t`;
-      index = index + 2;
-      continue;
-    }
-    if (next === '"' || next === '\\' || next === '/' || next === '\'') {
-      plain = `${plain}${next}`;
-      index = index + 2;
-      continue;
-    }
-    plain = `${plain}${ch}`;
-    index = index + 1;
-  }
-  return plain;
-}
-
+// newlines as \n. The shared bridge decoder handles that one level.
 export function parseWeiboPostBody(raw: string): WeiboPostBody {
   const body = new WeiboPostBody();
   if (raw.length === 0) {
     return body;
   }
-  const decoded = isBridgeEscaped(raw) ? unescapeBridge(raw) : raw;
+  const decoded = decodeBridgeIfEscaped(raw);
   const unwrapped = stripBridgeWrapper(decoded);
   const separator = unwrapped.indexOf(TEXT_IMAGES_SEPARATOR);
   body.text = separator >= 0 ? unwrapped.substring(0, separator) : unwrapped;

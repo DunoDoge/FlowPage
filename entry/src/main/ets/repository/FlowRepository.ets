@@ -29,12 +29,14 @@ import { cardLineOf, cardTitleOf } from '../common/CardFormat';
 import { domainOf, normalizeUrl } from '../common/UrlUtil';
 import { isBlockedPage } from '../common/BlockedPage';
 import { canReplaceMetadataTitle } from '../common/XhsNote';
+import { shouldWriteBilibiliOpusSnapshot } from '../common/BilibiliOpus';
 import { CardPublisher } from '../core/service/CardPublisher';
 import {
   PlatformKind,
   canonicalize,
   detectPlatform,
   folderNameOf,
+  isBilibiliOpusUrl,
   needsVisibleExtract,
   platformKeyOf,
   platformKindTag,
@@ -796,12 +798,12 @@ export class FlowRepository {
     }
     const bilibiliVisible = detectPlatform(bookmark.url) === PlatformKind.BILIBILI &&
       needsVisibleExtract(bookmark.url);
+    // Opus pages are SSR, so the body can be fetched and parsed now. Legacy
+    // dynamics (t.bilibili.com) stay shell-only and keep the deferred path.
+    const bilibiliOpus = bilibiliVisible && isBilibiliOpusUrl(bookmark.url);
     if (detectPlatform(bookmark.url) === PlatformKind.BILIBILI) {
       if (bilibiliVisible) {
-        // Dynamic/opus pages are client-rendered: a raw fetch only yields the
-        // shell, so keep metadata but leave the body to the visible-session
-        // extractor instead of writing a junk snapshot.
-        metadata = await MetadataService.fetch(bookmark.url, false, true);
+        metadata = await MetadataService.fetch(bookmark.url, bilibiliOpus ? autoSnapshot : false, true);
       } else {
         metadata = await BilibiliMetadata.fetch(platformTokenOf(bookmark.url));
       }
@@ -832,9 +834,11 @@ export class FlowRepository {
     if (metadata.coverUrl.length > 0) {
       bookmark.coverUrl = metadata.coverUrl;
     }
-    // Dynamic/opus rows keep their body for the visible-session extractor;
-    // only title/description metadata is applied here, never a shell snapshot.
-    if (bilibiliVisible) {
+    // Legacy dynamics still hand the body to the visible-session extractor.
+    // An opus row whose SSR body parsed now falls through to the normal
+    // snapshot write below instead of deferring.
+    if (bilibiliVisible &&
+      !shouldWriteBilibiliOpusSnapshot(bilibiliOpus, autoSnapshot, metadata.article.blocks.length > 0)) {
       bookmark.updatedAt = Date.now();
       bookmark.rev = bookmark.rev + 1;
       bookmark.dirty = true;
