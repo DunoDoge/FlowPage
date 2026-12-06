@@ -2,12 +2,16 @@
 // "Sina Visitor System" gate is the common case: the response looks like a
 // success to the generic fetcher, so without this check the wall title
 // overwrites the bookmark and the wall page is snapshotted as the article.
-// The marker list stays deliberately small to avoid rejecting real pages.
+// XHS's security page is the same shape: the note page redirects to a 200
+// shell whose only content is "open in the app". The marker list stays
+// deliberately small to avoid rejecting real pages.
 const BLOCKED_TITLE_MARKERS: string[] = ['sina visitor system', '访问验证', '安全验证'];
 const BLOCKED_HTML_MARKERS: string[] = [
   'sina visitor system',
   'passport.weibo.com/visitor',
-  'visitor/genvisitor'
+  'visitor/genvisitor',
+  'xhs_sec_server',
+  '当前内容仅支持在小红书 app 内查看'
 ];
 
 export function isBlockedPage(title: string, html: string): boolean {

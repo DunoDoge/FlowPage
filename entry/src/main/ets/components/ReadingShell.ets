@@ -7,7 +7,7 @@ import { WebExtractPlanner } from '../common/WebExtractPlanner';
 import { BookmarkSource, ReadState } from '../common/Constants';
 import { ShareLink, ShareOut } from '../common/ShareOut';
 import { domainOf, isSameUrl, normalizeUrl } from '../common/UrlUtil';
-import { detectPlatform, PlatformKind, samePlatformPage } from '../common/PlatformLink';
+import { detectPlatform, PlatformKind, samePlatformPage, xhsPageIdentity } from '../common/PlatformLink';
 import { openExternal } from '../common/OpenExternal';
 import { decodeWebHtml } from '../common/WebHtmlCodec';
 import { platformFailure } from '../common/PlatformError';
@@ -15,6 +15,7 @@ import { weiboPostBodyScript, weiboPostDocument } from '../common/WeiboDom';
 import { documentStartScripts, MAX_WEB_HTML } from '../common/WebDocument';
 import { AVOIDANCE_MARGIN_VP, sunkButtonAvoidance } from '../common/WindowChrome';
 import { ArticleExtractService } from '../core/service/ArticleExtractService';
+import { XhsExtractService } from '../core/service/XhsExtractService';
 import { ArticleCodec } from '../core/service/ArticleCodec';
 import { ArticleDocument } from '../model/Article';
 import { ReaderPageLoader } from '../core/service/ReaderPageLoader';
@@ -32,6 +33,7 @@ const MAX_STACK: number = 20;
 class WebExtractOutcome {
   ready: boolean = false;
   article: ArticleDocument = new ArticleDocument();
+  title: string = '';
   sourceLength: number = 0;
   urlMatches: boolean = false;
   url: string = '';
@@ -468,6 +470,21 @@ export struct ReadingShell {
       baseUrl = entry.url;
     }
     outcome.url = baseUrl;
+    const primaryUrl = entry.bookmark.url.length > 0 ? entry.bookmark.url : entry.url;
+    const identity = xhsPageIdentity(primaryUrl, baseUrl);
+    if (identity.candidate) {
+      const extraction = await XhsExtractService.extractAsync(html, identity.noteId);
+      if (extraction === undefined) {
+        return outcome;
+      }
+      outcome.article = extraction.article;
+      outcome.title = extraction.title;
+      outcome.sourceLength = html.length;
+      outcome.urlMatches = isSameUrl(entry.bookmark.url, baseUrl) ||
+        samePlatformPage(entry.bookmark.url, baseUrl);
+      outcome.ready = true;
+      return outcome;
+    }
     let article: ArticleDocument = new ArticleDocument();
     if (postText.length > 0) {
       article = postDocument;
@@ -495,7 +512,8 @@ export struct ReadingShell {
 
   private async writeOutcome(entry: ReadingEntry, outcome: WebExtractOutcome): Promise<boolean> {
     if (!entry.transient && entry.bookmarkId.length > 0 && outcome.urlMatches) {
-      const wrote = await FlowRepository.get().applyWebExtract(entry.bookmarkId, outcome.article, entry.title);
+      const title = outcome.title.length > 0 ? outcome.title : entry.title;
+      const wrote = await FlowRepository.get().applyWebExtract(entry.bookmarkId, outcome.article, title);
       if (this.disposed) {
         return false;
       }
@@ -535,8 +553,9 @@ export struct ReadingShell {
   // manual "阅读" fallback) instead of writing a mismatched snapshot.
   private pushTransientReader(entry: ReadingEntry, outcome: WebExtractOutcome): boolean {
     const liveEntry = this.createTransientEntry(outcome.url, ReadingMode.READER);
-    liveEntry.title = entry.title;
-    liveEntry.bookmark.title = entry.title;
+    const title = outcome.title.length > 0 ? outcome.title : entry.title;
+    liveEntry.title = title;
+    liveEntry.bookmark.title = title;
     liveEntry.article = outcome.article;
     liveEntry.articleUrl = outcome.url;
     if (!this.pushEntry(liveEntry)) {

@@ -28,6 +28,7 @@ import { ArticleSignature } from '../common/ArticleSignature';
 import { cardLineOf, cardTitleOf } from '../common/CardFormat';
 import { domainOf, normalizeUrl } from '../common/UrlUtil';
 import { isBlockedPage } from '../common/BlockedPage';
+import { canReplaceMetadataTitle } from '../common/XhsNote';
 import { CardPublisher } from '../core/service/CardPublisher';
 import {
   PlatformKind,
@@ -816,7 +817,7 @@ export class FlowRepository {
     }
     const currentTitle = bookmark.title.trim();
     const fallback = domainOf(bookmark.url);
-    if (metadata.title.length > 0 && (currentTitle.length === 0 || currentTitle === fallback)) {
+    if (metadata.title.length > 0 && canReplaceMetadataTitle(bookmark.url, currentTitle, fallback)) {
       bookmark.title = metadata.title;
     }
     if (metadata.description.length > 0) {
@@ -912,7 +913,7 @@ export class FlowRepository {
       // Rows captured before the visitor-wall guard still carry the wall
       // title; a successful re-extract is the natural point to restore it.
       bookmark.title = fallback;
-    } else if (title.length > 0 && (currentTitle.length === 0 || currentTitle === fallback)) {
+    } else if (title.length > 0 && canReplaceMetadataTitle(bookmark.url, currentTitle, fallback)) {
       bookmark.title = title;
     }
     if (ArticleSignature.differs(previous, article)) {

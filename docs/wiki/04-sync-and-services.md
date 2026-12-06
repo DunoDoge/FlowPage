@@ -193,8 +193,13 @@ id、parentId、name、position、kind、createdAt、updatedAt、rev；同样不
   （`Limits.snapshotBytes`）。
   标题截 200 字符、描述截 400 字符。
 - `checkLink(url)`：HEAD，405/403 时 GET 兜底；2xx/3xx 可用（1），404/410/5xx 可能失效（2），其余未知（0）。
+- 小红书走专用 SSR 解析（`common/XhsNote.ets` + `core/service/XhsExtractService.ets`，taskpool + 同步回退）：
+  从 `"data":{"noteData":{…}}` 取 `title`/`desc`/`imageList`，正文 = `desc` 清洗 + 图片块；抓取地址
+  `discovery/item/<id>?xsec_token=…`（`explore` 仅落库/打开），`xhslink` 短链用 GET 跟随后解析首个 noteData；
+  无 noteData/安全页不写快照；自动抓取与阅读层「阅读」都不再走通用 `ArticleExtractor`。
 - `FlowRepository.applyMetadata()` 只在标题为空或等于域名兜底时用抓取标题覆盖，避免覆盖用户手改标题；
-  结构化快照落盘后 `snapshotStatus=DONE`；抓取失败保留原快照状态，不覆盖已有正文。
+  小红书另对 `小红书`/` - 小红书` 等泛化标题用 `noteData.title` 修复。结构化快照落盘后
+  `snapshotStatus=DONE`；抓取失败保留原快照状态，不覆盖已有正文。
 - 设置页「自动保存正文快照」关闭后（preferences `flowpage_settings.auto_snapshot=false`），
   `MetadataService.fetch(url, false)` 仍抓取标题/摘要，但不返回正文；没有可读旧快照时写 `OFF`，
   已有可读快照保持 `DONE`，仍可阅读。

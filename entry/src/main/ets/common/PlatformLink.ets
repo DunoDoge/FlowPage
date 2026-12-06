@@ -206,6 +206,32 @@ function keptQuery(parsed: url.URL, keepParams: string[]): string {
   return pairs.length > 0 ? `?${pairs.join('&')}` : '';
 }
 
+// XHS note bodies only ship in the SSR payload of the discovery page. The
+// explore path stays the stored/open URL, but a raw mobile fetch of it lands
+// on the security page; request discovery with only the note token instead.
+// app_platform is deliberately dropped: the Android variant returns the
+// security page even with a valid token.
+export function xhsContentUrl(input: string): string {
+  const kind = detectPlatform(input);
+  if (kind !== PlatformKind.XIAOHONGSHU) {
+    return input;
+  }
+  const parsed = parse(input);
+  if (parsed === undefined) {
+    return input;
+  }
+  const path = parsed.pathname;
+  const explore = RE_XHS_EXPLORE.exec(path);
+  const discovery = RE_XHS_DISCOVERY.exec(path);
+  const noteId = explore !== null ? explore[1] : (discovery !== null ? discovery[1] : '');
+  if (noteId.length === 0) {
+    return input;
+  }
+  const token = queryParam(parsed, 'xsec_token');
+  const query = token.length > 0 ? `?xsec_token=${encodeURIComponent(token)}` : '';
+  return `https://www.xiaohongshu.com/discovery/item/${noteId}${query}`;
+}
+
 // Non-platform links pass through untouched so their existing url_key (and
 // therefore their historical dedupe behavior) is preserved.
 export function canonicalize(input: string): string {
@@ -374,7 +400,7 @@ export function platformKeyOf(input: string): string {
 export function samePlatformPage(a: string, b: string): boolean {
   const kind = detectPlatform(a);
   if (kind !== PlatformKind.ZHIHU && kind !== PlatformKind.WEIBO &&
-    kind !== PlatformKind.BILIBILI) {
+    kind !== PlatformKind.BILIBILI && kind !== PlatformKind.XIAOHONGSHU) {
     return false;
   }
   if (detectPlatform(b) !== kind) {
@@ -493,6 +519,26 @@ export function platformTokenOf(input: string): string {
     return question[1];
   }
   return '';
+}
+
+export class XhsPageIdentity {
+  noteId: string = '';
+  shortLink: boolean = false;
+  candidate: boolean = false;
+}
+
+// One place decides whether a URL pair is an XHS note candidate. The primary
+// URL is the bookmark; the fallback is the live Web URL, which is where a
+// short link reveals its note id after the GET redirect.
+export function xhsPageIdentity(primaryUrl: string, fallbackUrl: string): XhsPageIdentity {
+  const identity = new XhsPageIdentity();
+  identity.shortLink = isShortLink(primaryUrl) || isShortLink(fallbackUrl);
+  const primaryToken = platformTokenOf(primaryUrl);
+  identity.noteId = primaryToken.length > 0 ? primaryToken : platformTokenOf(fallbackUrl);
+  const xhsPage = detectPlatform(primaryUrl) === PlatformKind.XIAOHONGSHU ||
+    detectPlatform(fallbackUrl) === PlatformKind.XIAOHONGSHU;
+  identity.candidate = xhsPage && (identity.noteId.length > 0 || identity.shortLink);
+  return identity;
 }
 
 export function folderNameOf(kind: PlatformKind): string {
