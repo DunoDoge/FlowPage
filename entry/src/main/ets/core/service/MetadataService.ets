@@ -4,9 +4,11 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { Limits } from '../../common/Constants';
 import { BROWSER_UA, CLIENT_UA } from '../../common/HttpHeaders';
 import { isBlockedPage } from '../../common/BlockedPage';
-import { detectPlatform, PlatformKind, xhsContentUrl, xhsPageIdentity } from '../../common/PlatformLink';
+import { detectPlatform, isBilibiliOpusUrl, PlatformKind, xhsContentUrl, xhsPageIdentity } from '../../common/PlatformLink';
 import { applyXhsExtraction } from '../../common/XhsNote';
+import { applyBilibiliOpusExtraction } from '../../common/BilibiliOpus';
 import { XhsExtractService } from './XhsExtractService';
+import { BilibiliOpusExtractService } from './BilibiliOpusExtractService';
 import { platformFailure } from '../../common/PlatformError';
 import { resolveHttpUrl } from '../../common/UrlUtil';
 import { MetadataResult } from '../../model/MetadataResult';
@@ -294,6 +296,25 @@ export class MetadataService {
       result.faviconUrl = MetadataService.resolve(targetUrl, icon);
       if (result.faviconUrl.length === 0) {
         result.faviconUrl = MetadataService.resolve(targetUrl, '/favicon.ico');
+      }
+      if (isBilibiliOpusUrl(targetUrl)) {
+        // Opus pages are SSR on both the www and m hosts; a plain fetch already
+        // carries the CONTENT module. A shell (t.bilibili.com) yields no
+        // paragraphs, so the row stays deferred to the visible extractor.
+        const extraction = await BilibiliOpusExtractService.extractAsync(html);
+        if (!applyBilibiliOpusExtraction(extraction, result, includeSnapshot)) {
+          hilog.warn(
+            0x0000,
+            'flowpage',
+            'bilibili opus missing url=%{public}s',
+            targetUrl
+          );
+          return result;
+        }
+        if (includeSnapshot) {
+          result.article.truncate(Limits.snapshotBytes);
+        }
+        return MetadataService.finalizeResult(result);
       }
       if (isXhsNote) {
         const extraction = await XhsExtractService.extractAsync(html, xhsNoteId);

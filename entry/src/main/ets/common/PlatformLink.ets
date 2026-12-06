@@ -174,6 +174,20 @@ export function needsVisibleExtract(input: string): boolean {
   return false;
 }
 
+// Opus pages are SSR under both the desktop and mobile hosts, so their body
+// can be parsed from a plain fetch; t.bilibili.com dynamics stay a shell.
+export function isBilibiliOpusUrl(input: string): boolean {
+  if (detectPlatform(input) !== PlatformKind.BILIBILI) {
+    return false;
+  }
+  const parsed = parse(input);
+  if (parsed === undefined) {
+    return false;
+  }
+  const path = parsed.pathname;
+  return path === '/opus' || path.indexOf('/opus/') === 0;
+}
+
 export function isShortLink(input: string): boolean {
   const parsed = parse(input);
   if (parsed === undefined) {
