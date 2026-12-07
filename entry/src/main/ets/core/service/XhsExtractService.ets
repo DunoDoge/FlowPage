@@ -8,24 +8,26 @@ const TASK_TIMEOUT_MS: number = 4000;
 const TITLE_SEPARATOR: string = '\u001F';
 
 export class XhsExtractService {
-  static async extractAsync(html: string, noteId: string): Promise<XhsExtraction | undefined> {
+  static async extractAsync(html: string, noteId: string, pageUrl: string = ''):
+    Promise<XhsExtraction | undefined> {
     try {
-      const task = new taskpool.Task(extractXhsTask, html, noteId);
+      const task = new taskpool.Task(extractXhsTask, html, noteId, pageUrl);
       const encoded = await TaskRunner.runString(task, TASK_TIMEOUT_MS);
       return XhsExtractService.decode(encoded);
     } catch (error) {
       // A cancelled task may still be running; the synchronous fallback keeps
       // the extraction usable without blocking the normal path.
     }
-    return XhsExtractService.extractSync(html, noteId);
+    return XhsExtractService.extractSync(html, noteId, pageUrl);
   }
 
-  private static extractSync(html: string, noteId: string): XhsExtraction | undefined {
+  private static extractSync(html: string, noteId: string, pageUrl: string):
+    XhsExtraction | undefined {
     const note = parseXhsNote(html, noteId);
     if (note === undefined) {
       return undefined;
     }
-    const article = xhsNoteDocument(note);
+    const article = xhsNoteDocument(note, pageUrl);
     if (article.blocks.length === 0) {
       return undefined;
     }

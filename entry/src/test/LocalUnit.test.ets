@@ -109,6 +109,216 @@ export default function localUnitTest() {
       expect(legacy.blocks[1].text).assertEqual('第二段');
     });
 
+    it('excludesVideoBlocksFromTextMetrics', 0, () => {
+      const document = new ArticleDocument();
+      document.blocks = [
+        ArticleBlock.of(ArticleBlockType.PARAGRAPH, 0, '前段'),
+        ArticleBlock.video('platform:bilibili',
+          'https://player.bilibili.com/player.html?bvid=BV1xx411c7mD&page=2',
+          'BV1xx411c7mD', 'https://i0.hdslb.com/bfs/archive/cover.jpg', '视频标题', 315),
+        ArticleBlock.of(ArticleBlockType.PARAGRAPH, 0, '后段')
+      ];
+      expect(document.charCount()).assertEqual(4);
+      expect(document.plainText()).assertEqual('前段\n\n后段');
+      expect(document.blocks[1].type).assertEqual(ArticleBlockType.VIDEO);
+      expect(document.blocks[1].videoPlatform).assertEqual('platform:bilibili');
+      expect(document.blocks[1].videoVid).assertEqual('BV1xx411c7mD');
+      expect(document.blocks[1].videoCover).assertEqual('https://i0.hdslb.com/bfs/archive/cover.jpg');
+      expect(document.blocks[1].videoTitle).assertEqual('视频标题');
+      expect(document.blocks[1].videoDuration).assertEqual(315);
+    });
+
+    it('keepsVideoBlocksInsideTruncatedWindow', 0, () => {
+      const document = new ArticleDocument();
+      document.blocks = [
+        ArticleBlock.of(ArticleBlockType.PARAGRAPH, 0, 'abcdef'),
+        ArticleBlock.video('platform:bilibili',
+          'https://player.bilibili.com/player.html?bvid=BV1xx411c7mD',
+          'BV1xx411c7mD', '', '标题', 0),
+        ArticleBlock.of(ArticleBlockType.PARAGRAPH, 0, 'ghijkl')
+      ];
+      document.truncate(8);
+      expect(document.blocks.length).assertEqual(3);
+      expect(document.blocks[1].type).assertEqual(ArticleBlockType.VIDEO);
+      expect(document.blocks[2].text).assertEqual('gh');
+      expect(document.charCount()).assertEqual(8);
+    });
+
+    it('roundTripsVideoBlocksThroughCodecV4', 0, () => {
+      const document = new ArticleDocument();
+      document.blocks = [
+        ArticleBlock.of(ArticleBlockType.PARAGRAPH, 0, '前段'),
+        ArticleBlock.video('platform:bilibili',
+          'https://player.bilibili.com/player.html?bvid=BV1xx411c7mD&page=2',
+          'BV1xx411c7mD', 'https://i0.hdslb.com/bfs/archive/cover.jpg', '标题\t含制表', 315,
+          '简介第一行\n简介\t第二行\\path'),
+        ArticleBlock.image('https://example.com/a.png', '替代', 640, 480),
+        ArticleBlock.of(ArticleBlockType.PARAGRAPH, 0, '后段')
+      ];
+      const encoded = ArticleCodec.encode(document);
+      expect(encoded.indexOf('FLOWPAGE-ARTICLE-4')).assertEqual(0);
+      const decoded = ArticleCodec.decode(encoded);
+      expect(decoded.blocks.length).assertEqual(4);
+      expect(decoded.blocks[0].text).assertEqual('前段');
+      expect(decoded.blocks[1].type).assertEqual(ArticleBlockType.VIDEO);
+      expect(decoded.blocks[1].videoPlatform).assertEqual('platform:bilibili');
+      expect(decoded.blocks[1].videoPageUrl)
+        .assertEqual('https://player.bilibili.com/player.html?bvid=BV1xx411c7mD&page=2');
+      expect(decoded.blocks[1].videoVid).assertEqual('BV1xx411c7mD');
+      expect(decoded.blocks[1].videoCover).assertEqual('https://i0.hdslb.com/bfs/archive/cover.jpg');
+      expect(decoded.blocks[1].videoTitle).assertEqual('标题\t含制表');
+      expect(decoded.blocks[1].videoDuration).assertEqual(315);
+      expect(decoded.blocks[1].videoDesc).assertEqual('简介第一行\n简介\t第二行\\path');
+      expect(decoded.blocks[2].type).assertEqual(ArticleBlockType.IMAGE);
+      expect(decoded.blocks[3].text).assertEqual('后段');
+      const dropped = ArticleCodec.decode(
+        'FLOWPAGE-ARTICLE-4\nvideo\tplatform:bilibili\t\tBV1xx\tcover\ttitle\t10\np\t正文');
+      expect(dropped.blocks.length).assertEqual(1);
+      expect(dropped.blocks[0].text).assertEqual('正文');
+    });
+
+    it('readsLegacySevenFieldVideoLinesWithEmptyDesc', 0, () => {
+      const decoded = ArticleCodec.decode(
+        'FLOWPAGE-ARTICLE-4\nvideo\tplatform:bilibili\t' +
+        'https://player.bilibili.com/player.html?bvid=BV1xx411c7mD\tBV1xx411c7mD\t' +
+        'https://i0.hdslb.com/bfs/archive/cover.jpg\t视频标题\t315\np\t正文');
+      expect(decoded.blocks.length).assertEqual(2);
+      expect(decoded.blocks[0].type).assertEqual(ArticleBlockType.VIDEO);
+      expect(decoded.blocks[0].videoTitle).assertEqual('视频标题');
+      expect(decoded.blocks[0].videoDuration).assertEqual(315);
+      expect(decoded.blocks[0].videoDesc).assertEqual('');
+      expect(decoded.blocks[1].text).assertEqual('正文');
+    });
+
+    it('readsLegacyV3SnapshotWithoutVideoRows', 0, () => {
+      const decoded = ArticleCodec.decode(
+        'FLOWPAGE-ARTICLE-3\np\t第一段\nimg\thttps://example.com/a.png\t替代\t100\t80\nq\t引用');
+      expect(decoded.blocks.length).assertEqual(3);
+      expect(decoded.blocks[1].type).assertEqual(ArticleBlockType.IMAGE);
+      expect(decoded.blocks[2].type).assertEqual(ArticleBlockType.QUOTE);
+      expect(decoded.plainText()).assertEqual('第一段\n\n引用');
+    });
+
+    it('extractsVideoBlocksFromEmbedIframesWithoutContentLeak', 0, () => {
+      const html = '<article><p>前文</p>' +
+        '<iframe src="https://player.bilibili.com/player.html?bvid=BV1GJ411x7h7&page=2&autoplay=0" ' +
+        'scrolling="no">您的浏览器不支持 iframe 标签</iframe>' +
+        '<iframe src="https://player.bilibili.com/player.html?bvid=BV1GJ411x7h7&page=2&danmaku=0">重复嵌入</iframe>' +
+        '<p>后文</p>' +
+        '<iframe src="https://weibo.com/tv/show/1034:4900000000000000?from=feed">weibo fallback</iframe>' +
+        '</article>';
+      const document = ArticleExtractor.extract(html);
+      expect(document.blocks.length).assertEqual(4);
+      expect(document.blocks[0].type).assertEqual(ArticleBlockType.PARAGRAPH);
+      expect(document.blocks[0].text).assertEqual('前文');
+      expect(document.blocks[1].type).assertEqual(ArticleBlockType.VIDEO);
+      expect(document.blocks[1].videoPlatform).assertEqual('platform:bilibili');
+      expect(document.blocks[1].videoVid).assertEqual('BV1GJ411x7h7');
+      expect(document.blocks[1].videoPageUrl)
+        .assertEqual('https://player.bilibili.com/player.html?bvid=BV1GJ411x7h7&page=2');
+      expect(document.blocks[2].type).assertEqual(ArticleBlockType.PARAGRAPH);
+      expect(document.blocks[2].text).assertEqual('后文');
+      expect(document.blocks[3].type).assertEqual(ArticleBlockType.VIDEO);
+      expect(document.blocks[3].videoPlatform).assertEqual('platform:weibo');
+      expect(document.blocks[3].videoVid).assertEqual('1034:4900000000000000');
+      expect(document.blocks[3].videoPageUrl)
+        .assertEqual('https://weibo.com/tv/show/1034:4900000000000000');
+      const plain = document.plainText();
+      expect(plain.indexOf('iframe 标签')).assertEqual(-1);
+      expect(plain.indexOf('重复嵌入')).assertEqual(-1);
+      expect(plain.indexOf('weibo fallback')).assertEqual(-1);
+      expect(plain).assertEqual('前文\n\n后文');
+    });
+
+    it('extractsWeChatVideoPosterAndIframeCards', 0, () => {
+      const html = '<div class="rich_media_content" id="js_content"><p>视频正文。</p>' +
+        '<img class="img_video_iframe" src="https://inews.gtimg.com/poster/640" ' +
+        'data-src="https://v.qq.com/iframe/player.html?vid=n0681fdc6ij&amp;auto=0">' +
+        '<iframe class="video_iframe" data-src="https://v.qq.com/txp/iframe/player.html?vid=m3552f8gxet&auto=0" ' +
+        'data-cover="https://inews.gtimg.com/cover/640">wechat fallback</iframe></div>';
+      const document = ArticleExtractor.extract(html);
+      expect(document.blocks.length).assertEqual(3);
+      expect(document.blocks[0].type).assertEqual(ArticleBlockType.PARAGRAPH);
+      expect(document.blocks[1].type).assertEqual(ArticleBlockType.VIDEO);
+      expect(document.blocks[1].videoPlatform).assertEqual('');
+      expect(document.blocks[1].videoVid).assertEqual('n0681fdc6ij');
+      expect(document.blocks[1].videoPageUrl)
+        .assertEqual('https://v.qq.com/iframe/player.html?vid=n0681fdc6ij&auto=0');
+      expect(document.blocks[1].videoCover).assertEqual('https://inews.gtimg.com/poster/640');
+      expect(document.blocks[2].type).assertEqual(ArticleBlockType.VIDEO);
+      expect(document.blocks[2].videoVid).assertEqual('m3552f8gxet');
+      expect(document.blocks[2].videoPageUrl)
+        .assertEqual('https://v.qq.com/txp/iframe/player.html?vid=m3552f8gxet&auto=0');
+      expect(document.blocks[2].videoCover).assertEqual('https://inews.gtimg.com/cover/640');
+      const plain = document.plainText();
+      expect(plain).assertEqual('视频正文。');
+      expect(plain.indexOf('wechat fallback')).assertEqual(-1);
+      for (let i = 0; i < document.blocks.length; i++) {
+        expect(document.blocks[i].type === ArticleBlockType.IMAGE).assertFalse();
+      }
+    });
+
+    it('discardsUnplayableMediaAndSkipsFallbackText', 0, () => {
+      const html = '<article><p>开头。</p>' +
+        '<iframe src="https://player.bilibili.com/player.html?cid=12345">cid fallback</iframe>' +
+        '<iframe src="https://maps.example.com/embed?x=1">map fallback</iframe>' +
+        '<video src="https://example.com/clip.mp4" poster="https://example.com/poster.jpg">video fallback</video>' +
+        '<p>结尾。</p></article>';
+      const document = ArticleExtractor.extract(html);
+      expect(document.blocks.length).assertEqual(2);
+      expect(document.blocks[0].text).assertEqual('开头。');
+      expect(document.blocks[1].text).assertEqual('结尾。');
+      const plain = document.plainText();
+      expect(plain.indexOf('fallback')).assertEqual(-1);
+      expect(plain.indexOf('poster.jpg')).assertEqual(-1);
+      for (let i = 0; i < document.blocks.length; i++) {
+        const type = document.blocks[i].type;
+        expect(type === ArticleBlockType.VIDEO || type === ArticleBlockType.IMAGE).assertFalse();
+      }
+    });
+
+    it('promotesBareVideoOnDouyinSharePageWithPosterAndDuration', 0, () => {
+      const html = '<article><p>看这个视频</p>' +
+        '<video poster="https://p3.douyinpic.com/img/tos-cn-i-0000/cover.jpeg" duration="61.4" ' +
+        'src="https://aweme.snssdk.com/obj/video.mp4">video fallback</video></article>';
+      const document = ArticleExtractor.extract(html, '',
+        'https://www.iesdouyin.com/share/video/7301234567890123456/');
+      expect(document.blocks.length).assertEqual(2);
+      expect(document.blocks[0].type).assertEqual(ArticleBlockType.PARAGRAPH);
+      expect(document.blocks[0].text).assertEqual('看这个视频');
+      expect(document.blocks[1].type).assertEqual(ArticleBlockType.VIDEO);
+      expect(document.blocks[1].videoPlatform).assertEqual('platform:douyin');
+      expect(document.blocks[1].videoVid).assertEqual('7301234567890123456');
+      expect(document.blocks[1].videoPageUrl)
+        .assertEqual('https://www.iesdouyin.com/share/video/7301234567890123456/');
+      expect(document.blocks[1].videoCover).assertEqual('https://p3.douyinpic.com/img/tos-cn-i-0000/cover.jpeg');
+      expect(document.blocks[1].videoDuration).assertEqual(61);
+      expect(document.plainText()).assertEqual('看这个视频');
+    });
+
+    it('promotesBareVideoOnWeiboTvPageWithoutCover', 0, () => {
+      const html = '<article><video src="https://f.us.sinaimg.cn/clip.mp4">loading</video></article>';
+      const document = ArticleExtractor.extract(html, '',
+        'https://weibo.com/tv/show/1034:4900000000000000?from=feed');
+      expect(document.blocks.length).assertEqual(1);
+      expect(document.blocks[0].type).assertEqual(ArticleBlockType.VIDEO);
+      expect(document.blocks[0].videoPlatform).assertEqual('platform:weibo');
+      expect(document.blocks[0].videoVid).assertEqual('1034:4900000000000000');
+      expect(document.blocks[0].videoPageUrl)
+        .assertEqual('https://weibo.com/tv/show/1034:4900000000000000');
+      expect(document.blocks[0].videoCover).assertEqual('');
+      expect(document.blocks[0].videoDuration).assertEqual(0);
+    });
+
+    it('keepsBareVideoDroppedOnNonVideoPages', 0, () => {
+      const html = '<article><p>正文段落。</p>' +
+        '<video src="https://example.com/clip.mp4">fallback</video></article>';
+      const document = ArticleExtractor.extract(html, '', 'https://mp.weixin.qq.com/s/AbCdEf123');
+      expect(document.blocks.length).assertEqual(1);
+      expect(document.blocks[0].type).assertEqual(ArticleBlockType.PARAGRAPH);
+      expect(document.blocks[0].text).assertEqual('正文段落。');
+    });
+
     it('extractsArticleBlocksAndDropsChrome', 0, () => {
       const html = '<html><head><title>标题</title></head><body>' +
         '<nav>导航</nav><article><h1>分布式事务详解</h1>' +

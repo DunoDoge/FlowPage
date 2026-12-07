@@ -1,6 +1,7 @@
 import { Want } from '@kit.AbilityKit';
 import { AppState } from './AppState';
-import { appUriOf } from './PlatformLink';
+import { appUriOf, platformKindTag, PlatformKind } from './PlatformLink';
+import { ArticleBlock } from '../model/Article';
 
 // Scheme-first external open shared by the detail pane and the reading layer:
 // platform links try their native app first, then fall back to the https
@@ -32,4 +33,19 @@ export function openExternal(url: string): void {
   context.startAbility(want).catch(() => {
     AppState.shared.toast('没有找到可打开它的应用');
   });
+}
+
+// Video card dispatch: bilibili embeds play in the in-app overlay (the
+// AppState video intent Index mounts as its fourth cover); every other
+// platform or unknown video goes scheme-first to the platform app, then
+// https, exactly like any other external open.
+export function openVideoBlock(block: ArticleBlock): void {
+  if (block.videoPageUrl.length === 0) {
+    return;
+  }
+  if (block.videoPlatform === platformKindTag(PlatformKind.BILIBILI)) {
+    AppState.shared.openVideo(block.videoPageUrl, block.videoTitle);
+    return;
+  }
+  openExternal(block.videoPageUrl);
 }

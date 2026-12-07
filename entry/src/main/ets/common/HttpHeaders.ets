@@ -29,3 +29,10 @@ export const BROWSER_UA: string =
 // real-device A/B across the two UA rounds. Do not point zhihu fetches at
 // BROWSER_UA; keep the exact proven string.
 export const CLIENT_UA: string = 'Mozilla/5.0 (Phone; HarmonyOS) FlowPage/1.0';
+
+// Desktop Chrome UA for the in-app player overlay: player.bilibili.com
+// redirects UA carrying mobile identifiers to the mobile web shell, and the
+// embed player has no mobile layout worth taking. No Mobile/Android tokens.
+export const DESKTOP_UA: string =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) ' +
+  'Chrome/131.0.0.0 Safari/537.36';

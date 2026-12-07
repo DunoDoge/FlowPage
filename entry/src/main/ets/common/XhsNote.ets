@@ -1,6 +1,6 @@
 import { ArticleBlock, ArticleBlockType, ArticleDocument } from '../model/Article';
 import { MetadataResult } from '../model/MetadataResult';
-import { detectPlatform, PlatformKind } from './PlatformLink';
+import { detectPlatform, platformKindTag, PlatformKind } from './PlatformLink';
 
 const MAX_IMAGES: number = 100;
 const NOTE_MARKER = new RegExp('"data"\\s*:\\s*\\{"noteData"\\s*:\\s*\\{', 'g');
@@ -16,12 +16,15 @@ const RE_TOP_URL = new RegExp('"url"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"\\s*,\\s*"tr
 const RE_ANY_URL = new RegExp('"url"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"', 'g');
 const RE_TOPIC_TOKEN = new RegExp('#[^#\\s\\[\\]]+\\[话题\\]#', 'g');
 const RE_TOPIC_MARKER = new RegExp('\\[话题\\]#', 'g');
+// noteData marks video notes with a type field; image notes carry no video.
+const RE_VIDEO_NOTE = new RegExp('"type"\\s*:\\s*"video"');
 
 export class XhsNoteData {
   title: string = '';
   desc: string = '';
   noteId: string = '';
   images: string[] = [];
+  video: boolean = false;
 }
 
 export class XhsExtraction {
@@ -334,6 +337,7 @@ export function parseXhsNote(html: string, expectedNoteId: string): XhsNoteData 
         note.title = unescapeJson(firstString(RE_TITLE, noteBody)).trim();
         note.desc = unescapeJson(firstString(RE_DESC, noteBody));
         note.images = parseImages(noteBody);
+        note.video = RE_VIDEO_NOTE.test(noteBody);
         return note;
       }
       NOTE_MARKER.lastIndex = end + 1;
@@ -345,8 +349,21 @@ export function parseXhsNote(html: string, expectedNoteId: string): XhsNoteData 
   return undefined;
 }
 
-export function xhsNoteDocument(note: XhsNoteData): ArticleDocument {
+export function xhsNoteDocument(note: XhsNoteData, pageUrl: string = ''): ArticleDocument {
   const document = ArticleDocument.fromPlainText(cleanDesc(note.desc, note.title));
+  if (note.video) {
+    // A video note's imageList holds cover frames only; the playable content
+    // is the note itself. One video card, no image blocks. Prefer the source
+    // URL as the play page: it carries the xsec_token access parameter, and
+    // the token-less rebuilt explore URL degrades to the login wall
+    // (appUriOf derives the native uri from either form).
+    const playPage = pageUrl.length > 0 ? pageUrl :
+      `https://www.xiaohongshu.com/explore/${note.noteId}`;
+    document.blocks.push(ArticleBlock.video(platformKindTag(PlatformKind.XIAOHONGSHU),
+      playPage, note.noteId,
+      note.images.length > 0 ? note.images[0] : '', note.title, 0));
+    return document;
+  }
   for (let i = 0; i < note.images.length && i < MAX_IMAGES; i++) {
     document.blocks.push(ArticleBlock.image(note.images[i], '', 0, 0));
   }

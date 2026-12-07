@@ -1,7 +1,7 @@
 import { KeyCode } from '@kit.InputKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { MetadataService } from '../core/service/MetadataService';
-import { ArticleDocument } from '../model/Article';
+import { ArticleBlock, ArticleDocument } from '../model/Article';
 import { MetadataApplyResult } from '../model/MetadataResult';
 import { Bookmark } from '../model/Bookmark';
 import { FolderNode } from '../model/Folder';
@@ -12,7 +12,7 @@ import { ShareLink, ShareOut } from '../common/ShareOut';
 import { deepLinkTextOf } from '../common/ShareUtil';
 import { domainOf } from '../common/UrlUtil';
 import { needsVisibleExtract } from '../common/PlatformLink';
-import { openExternal } from '../common/OpenExternal';
+import { openExternal, openVideoBlock } from '../common/OpenExternal';
 import { FlowRepository } from '../repository/FlowRepository';
 import { ReadingMode, ReadingSeed } from '../model/ReadingEntry';
 import { ReaderView } from './ReaderView';
@@ -791,6 +791,9 @@ export struct DetailContent {
           },
           onOpenLink: (url: string) => {
             this.openReadingLink(url);
+          },
+          onOpenVideo: (block: ArticleBlock) => {
+            openVideoBlock(block);
           },
           onRetry: () => {
             this.refreshMetadata();

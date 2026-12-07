@@ -4,7 +4,8 @@ export enum ArticleBlockType {
   QUOTE = 2,
   LIST_ITEM = 3,
   CODE = 4,
-  IMAGE = 5
+  IMAGE = 5,
+  VIDEO = 6
 }
 
 export class ArticleLink {
@@ -30,6 +31,13 @@ export class ArticleBlock {
   imageAlt: string = '';
   imageWidth: number = 0;
   imageHeight: number = 0;
+  videoPlatform: string = '';
+  videoPageUrl: string = '';
+  videoVid: string = '';
+  videoCover: string = '';
+  videoTitle: string = '';
+  videoDuration: number = 0;
+  videoDesc: string = '';
 
   static of(type: number, level: number, text: string, links: ArticleLink[] = []): ArticleBlock {
     const block = new ArticleBlock();
@@ -47,6 +55,20 @@ export class ArticleBlock {
     block.imageAlt = alt;
     block.imageWidth = width;
     block.imageHeight = height;
+    return block;
+  }
+
+  static video(platform: string, pageUrl: string, vid: string, cover: string, title: string,
+    duration: number, desc: string = ''): ArticleBlock {
+    const block = new ArticleBlock();
+    block.type = ArticleBlockType.VIDEO;
+    block.videoPlatform = platform;
+    block.videoPageUrl = pageUrl;
+    block.videoVid = vid;
+    block.videoCover = cover;
+    block.videoTitle = title;
+    block.videoDuration = duration;
+    block.videoDesc = desc;
     return block;
   }
 }
@@ -107,7 +129,8 @@ export class ArticleDocument {
     let text = '';
     for (let i = 0; i < this.blocks.length; i++) {
       const block = this.blocks[i];
-      if (block.type === ArticleBlockType.IMAGE || block.text.length === 0) {
+      if (block.type === ArticleBlockType.IMAGE || block.type === ArticleBlockType.VIDEO ||
+        block.text.length === 0) {
         continue;
       }
       text = text.length === 0 ? block.text : `${text}\n\n${block.text}`;
@@ -118,7 +141,8 @@ export class ArticleDocument {
   charCount(): number {
     let total = 0;
     for (let i = 0; i < this.blocks.length; i++) {
-      if (this.blocks[i].type === ArticleBlockType.IMAGE) {
+      if (this.blocks[i].type === ArticleBlockType.IMAGE ||
+        this.blocks[i].type === ArticleBlockType.VIDEO) {
         continue;
       }
       total = total + this.blocks[i].text.length;
@@ -137,6 +161,11 @@ export class ArticleDocument {
       const remaining = maxChars - total;
       if (remaining <= 0) {
         break;
+      }
+      // Media blocks ride along in document order without spending text budget.
+      if (block.type === ArticleBlockType.IMAGE || block.type === ArticleBlockType.VIDEO) {
+        kept.push(block);
+        continue;
       }
       if (block.text.length <= remaining) {
         kept.push(block);

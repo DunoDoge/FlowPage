@@ -5,12 +5,14 @@
 // toolbar (收起/查看大图/向左旋转/向右旋转) is not part of this data at all.
 import { ArticleBlock, ArticleBlockType, ArticleDocument, normalizeNewlines } from '../model/Article';
 import { MetadataResult } from '../model/MetadataResult';
+import { PlatformKind, bilibiliEmbedPlayerUrl, platformKindTag } from './PlatformLink';
 import { decodeBridgeString } from './WebBridge';
 
 const MAX_IMAGES: number = 100;
 const CONTENT_MARKER: string = '"module_type":"MODULE_TYPE_CONTENT"';
 const PARAGRAPHS_MARKER: string = '"paragraphs":[';
 const TITLE_MARKER: string = '"module_type":"MODULE_TYPE_TITLE"';
+const VIDEO_MARKER: string = '"module_type":"MODULE_TYPE_VIDEO"';
 const BLANK_BREAK: RegExp = new RegExp('\\n{2,}');
 
 export class BilibiliOpusExtraction {
@@ -21,6 +23,7 @@ export class BilibiliOpusExtraction {
 class OpusAccumulator {
   blocks: ArticleBlock[] = [];
   seenImages: Set<string> = new Set<string>();
+  seenVideos: Set<string> = new Set<string>();
   imageCount: number = 0;
   title: string = '';
 }
@@ -360,11 +363,47 @@ function appendTitle(scope: string, acc: OpusAccumulator): void {
   }
 }
 
+// MODULE_TYPE_VIDEO references the archived video; the current opus shape
+// nests the archive object inside module_content, the legacy dynamic shape
+// keeps the fields flat. Whichever carries a bvid/aid wins.
+function appendVideo(scope: string, acc: OpusAccumulator): boolean {
+  let cursor = 0;
+  let found = false;
+  while (true) {
+    const markerIndex = scope.indexOf(VIDEO_MARKER, cursor);
+    if (markerIndex < 0) {
+      break;
+    }
+    const moduleContent = objectAfterKey(scope, 'module_content', markerIndex);
+    if (moduleContent.length > 0) {
+      const archive = objectAfterKey(moduleContent, 'archive', 0);
+      const source = archive.length > 0 ? archive : moduleContent;
+      const bvid = stringField(source, 'bvid', 0);
+      const aid = intField(source, 'aid', 0);
+      const vid = bvid.length > 0 ? bvid : (aid > 0 ? `av${aid}` : '');
+      if (vid.length > 0 && !acc.seenVideos.has(vid)) {
+        acc.seenVideos.add(vid);
+        acc.blocks.push(ArticleBlock.video(platformKindTag(PlatformKind.BILIBILI),
+          bilibiliEmbedPlayerUrl(vid, 1), vid,
+          normalizeImageUrl(stringField(source, 'cover', 0)),
+          stringField(source, 'title', 0),
+          intField(source, 'duration', 0),
+          stringField(source, 'desc', 0).trim()));
+        found = true;
+      }
+    }
+    cursor = markerIndex + VIDEO_MARKER.length;
+  }
+  return found;
+}
+
 function parseScope(scope: string): BilibiliOpusExtraction | undefined {
   const acc = new OpusAccumulator();
-  const found = appendContent(scope, acc);
+  // Feed order: the video card precedes the text paragraphs.
+  const videoFound = appendVideo(scope, acc);
+  const contentFound = appendContent(scope, acc);
   appendTitle(scope, acc);
-  if (!found || acc.blocks.length === 0) {
+  if ((!contentFound && !videoFound) || acc.blocks.length === 0) {
     return undefined;
   }
   const extraction = new BilibiliOpusExtraction();

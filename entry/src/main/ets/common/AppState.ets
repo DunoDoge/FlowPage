@@ -29,6 +29,17 @@ export class ToastAction {
   }
 }
 
+// Full-screen player overlay intent: the embed play page the overlay Web
+// loads. title is retained alongside (reader-video decision 12) even though
+// the overlay top bar renders the close button only. Only bilibili embeds
+// reach the overlay — openVideoBlock routes every other platform to
+// openExternal.
+@ObservedV2
+export class VideoViewerRequest {
+  @Trace pageUrl: string = '';
+  @Trace title: string = '';
+}
+
 @ObservedV2
 export class AppState {
   private static instance: AppState | undefined = undefined;
@@ -88,6 +99,11 @@ export class AppState {
   // cover. Closing only clears the intent and never touches reader scroll.
   @Trace imageViewerOpen: boolean = false;
   @Trace imageViewer: ImageViewerRequest = new ImageViewerRequest();
+  // Full-screen B站 player overlay intent: the video block's embed play page.
+  // openVideoBlock routes only bilibili here; every other platform goes to
+  // openExternal.
+  @Trace videoViewerOpen: boolean = false;
+  @Trace videoViewer: VideoViewerRequest = new VideoViewerRequest();
   // Freeform window chrome, wired by EntryAbility from window decor events;
   // the title strip and the three-button avoidance consume them.
   @Trace freeWindow: boolean = false;
@@ -327,5 +343,18 @@ export class AppState {
 
   closeImageViewer(): void {
     this.imageViewerOpen = false;
+  }
+
+  openVideo(pageUrl: string, title: string): void {
+    if (pageUrl.length === 0) {
+      return;
+    }
+    this.videoViewer.pageUrl = pageUrl;
+    this.videoViewer.title = title;
+    this.videoViewerOpen = true;
+  }
+
+  closeVideo(): void {
+    this.videoViewerOpen = false;
   }
 }

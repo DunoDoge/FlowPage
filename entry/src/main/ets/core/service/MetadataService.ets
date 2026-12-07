@@ -317,7 +317,7 @@ export class MetadataService {
         return MetadataService.finalizeResult(result);
       }
       if (isXhsNote) {
-        const extraction = await XhsExtractService.extractAsync(html, xhsNoteId);
+        const extraction = await XhsExtractService.extractAsync(html, xhsNoteId, targetUrl);
         const applied = applyXhsExtraction(extraction, result, includeSnapshot);
         if (!applied) {
           hilog.warn(

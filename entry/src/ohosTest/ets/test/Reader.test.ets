@@ -409,7 +409,7 @@ export default function readerTest() {
       block.links = [ArticleLink.of(1, 3, 'https://example.com/a?x=1&y=2')];
       document.blocks = [block];
       const encoded = ArticleCodec.encode(document);
-      expect(encoded.indexOf('FLOWPAGE-ARTICLE-3')).assertEqual(0);
+      expect(encoded.indexOf('FLOWPAGE-ARTICLE-4')).assertEqual(0);
       const decoded = ArticleCodec.decode(encoded);
       expect(decoded.blocks.length).assertEqual(1);
       expect(decoded.blocks[0].text).assertEqual('看这里。');
@@ -436,7 +436,7 @@ export default function readerTest() {
         ArticleBlock.of(ArticleBlockType.PARAGRAPH, 0, '结束')
       ];
       const encoded = ArticleCodec.encode(document);
-      expect(encoded.indexOf('FLOWPAGE-ARTICLE-3')).assertEqual(0);
+      expect(encoded.indexOf('FLOWPAGE-ARTICLE-4')).assertEqual(0);
       const decoded = ArticleCodec.decode(encoded);
       expect(decoded.blocks.length).assertEqual(3);
       expect(decoded.blocks[1].type).assertEqual(ArticleBlockType.IMAGE);
