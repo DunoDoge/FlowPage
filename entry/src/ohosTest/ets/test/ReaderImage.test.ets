@@ -241,6 +241,63 @@ export default function readerImageTest() {
       expect(weiboPostDocument('登录').blocks.length).assertEqual(0);
     });
 
+    it('parsesWeiboVideoTailWithPosterAndDuration', 0, () => {
+      const raw = '视频首发\n看完记得点赞' + '\u001F' +
+        'https://wx1.sinaimg.cn/orj360/a.jpg' + '\u001F' +
+        '//wx2.sinaimg.cn/orj360/poster.jpg' + '\u001F' + '95.6';
+      const body = parseWeiboPostBody(raw);
+      expect(body.hasVideo).assertTrue();
+      expect(body.videoPoster).assertEqual('https://wx2.sinaimg.cn/mw2000/poster.jpg');
+      expect(body.videoDuration).assertEqual(96);
+      expect(body.images.length).assertEqual(1);
+      expect(body.images[0]).assertEqual('https://wx1.sinaimg.cn/mw2000/a.jpg');
+    });
+
+    it('keepsLegacyTwoSegmentBodyWithoutVideo', 0, () => {
+      const body = parseWeiboPostBody('纯图文微博' + '\u001F' + 'https://wx1.sinaimg.cn/orj360/a.jpg');
+      expect(body.hasVideo).assertFalse();
+      expect(body.videoPoster).assertEqual('');
+      expect(body.videoDuration).assertEqual(0);
+    });
+
+    it('decodesEscapedWeiboVideoTailFromBridge', 0, () => {
+      const raw = '视频正文' + '\\u001F' + '\\u001F' +
+        '//wx1.sinaimg.cn/orj360/poster.jpg' + '\\u001F' + '61';
+      const body = parseWeiboPostBody(raw);
+      expect(body.hasVideo).assertTrue();
+      expect(body.videoPoster).assertEqual('https://wx1.sinaimg.cn/mw2000/poster.jpg');
+      expect(body.videoDuration).assertEqual(61);
+    });
+
+    it('appendsWeiboVideoBlockWithPlayPage', 0, () => {
+      const raw = '视频首发\n第二行' + '\u001F' + '\u001F' +
+        '//wx2.sinaimg.cn/orj360/poster.jpg' + '\u001F' + '95';
+      const document = weiboPostDocument(raw, 'https://weibo.com/1642591402/NabcdEfGh');
+      expect(document.blocks.length).assertEqual(2);
+      expect(document.blocks[0].type).assertEqual(ArticleBlockType.PARAGRAPH);
+      expect(document.blocks[1].type).assertEqual(ArticleBlockType.VIDEO);
+      expect(document.blocks[1].videoPlatform).assertEqual('platform:weibo');
+      expect(document.blocks[1].videoPageUrl).assertEqual('https://weibo.com/1642591402/NabcdEfGh');
+      expect(document.blocks[1].videoVid).assertEqual('');
+      expect(document.blocks[1].videoCover).assertEqual('https://wx2.sinaimg.cn/mw2000/poster.jpg');
+      expect(document.blocks[1].videoTitle).assertEqual('视频首发');
+      expect(document.blocks[1].videoDuration).assertEqual(95);
+    });
+
+    it('keepsVideoOnlyWeiboPostPlayableWithoutPageUrl', 0, () => {
+      const raw = '\u001F\u001F//wx2.sinaimg.cn/orj360/poster.jpg\u001F61';
+      const body = parseWeiboPostBody(raw);
+      expect(body.hasVideo).assertTrue();
+      // Without a play page the card cannot open, so no video block.
+      const bare = weiboPostDocument(raw);
+      expect(bare.blocks.length).assertEqual(0);
+      const withPage = weiboPostDocument(raw, 'https://weibo.com/tv/show/1034:4900000000000000');
+      expect(withPage.blocks.length).assertEqual(1);
+      expect(withPage.blocks[0].type).assertEqual(ArticleBlockType.VIDEO);
+      expect(withPage.blocks[0].videoTitle).assertEqual('');
+      expect(withPage.blocks[0].videoCover).assertEqual('https://wx2.sinaimg.cn/mw2000/poster.jpg');
+    });
+
     it('derivesStableImageKeysAndExtensions', 0, () => {
       const url = 'https://wx1.sinaimg.cn/mw2000/a.jpg';
       const key = ReaderImageCache.fileKeyOf(url);

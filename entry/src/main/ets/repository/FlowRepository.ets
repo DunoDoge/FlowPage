@@ -849,19 +849,9 @@ export class FlowRepository {
         'applyMetadata bilibili visible-extract deferred url=%{public}s', bookmark.url);
       return MetadataApplyResult.EMPTY;
     }
-    // The view endpoint carries no article body, so a B站 row has nothing to
-    // snapshot; mark it off instead of writing a misleading FAILED status.
-    if (bilibiliHit) {
-      bookmark.snapshotStatus = SnapshotStatus.OFF;
-      bookmark.updatedAt = Date.now();
-      bookmark.rev = bookmark.rev + 1;
-      bookmark.dirty = true;
-      bookmark.rebuildSearch();
-      await this.dao.update(bookmark);
-      this.notify();
-      hilog.info(0x0000, 'flowpage', 'applyMetadata bilibili view-only url=%{public}s', bookmark.url);
-      return MetadataApplyResult.EMPTY;
-    }
+    // A view-endpoint hit now carries a video block as its article body, so a
+    // B站 video row flows through the normal snapshot write below (the reader
+    // renders the video card) instead of being marked OFF.
     const hadSnapshot = SnapshotStore.isReadable(bookmark.snapshotPath);
     const outcome = classifyMetadataWrite(
       true,

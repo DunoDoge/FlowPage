@@ -15,7 +15,7 @@ import { ReaderSettings } from '../common/ReaderSettings';
 import { readerBlockProgress, readerProgressRatio } from '../common/ReaderProgress';
 import { formatFullDate } from '../common/DateUtil';
 import { domainOf } from '../common/UrlUtil';
-import { detectPlatform, needsVisibleExtract, PlatformKind } from '../common/PlatformLink';
+import { detectPlatform, folderNameOf, needsVisibleExtract, platformOfKindTag, PlatformKind } from '../common/PlatformLink';
 import { ArticleBlock, ArticleBlockType, ArticleDocument, ReaderTocEntry } from '../model/Article';
 import { Bookmark } from '../model/Bookmark';
 import { ReadState, SnapshotStatus } from '../common/Constants';
@@ -26,6 +26,21 @@ import { ReaderImageCache } from '../core/service/ReaderImageCache';
 const INITIAL_BLOCKS: number = 200;
 const BLOCK_BATCH: number = 200;
 const IMAGE_PLACEHOLDER_RATIO: number = 1.5;
+const VIDEO_MEDIA_RATIO: number = 16 / 9;
+// Collapsed description clips at 3 lines; expanded is effectively unbounded.
+const DESC_COLLAPSED_LINES: number = 3;
+const DESC_EXPANDED_LINES: number = 10000;
+
+function formatVideoDuration(seconds: number): string {
+  if (seconds <= 0) {
+    return '';
+  }
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds - hours * 3600) / 60);
+  const rest = seconds - hours * 3600 - minutes * 60;
+  const twoDigits = (value: number): string => value < 10 ? `0${value}` : `${value}`;
+  return hours > 0 ? `${hours}:${twoDigits(minutes)}:${twoDigits(rest)}` : `${minutes}:${twoDigits(rest)}`;
+}
 
 @ComponentV2
 struct ArticleImageBlock {
@@ -175,6 +190,273 @@ struct ArticleImageBlock {
   }
 }
 
+// The video card is a control, not article text: cover (via the image cache,
+// covers need the same Referer handling as pictures), platform badge,
+// duration chip, centered play affordance, and a title-only placeholder when
+// the cover is missing. Tapping always raises the play intent — a failed
+// cover never blocks playback.
+@ComponentV2
+struct ArticleVideoBlock {
+  @Param cover: string = '';
+  @Param title: string = '';
+  @Param platform: string = '';
+  @Param duration: number = 0;
+  @Param desc: string = '';
+  @Param bookmarkId: string = '';
+  @Param articleUrl: string = '';
+  @Param imagesEnabled: boolean = true;
+  @Event onOpen: () => void = () => {};
+  @Local uri: string = '';
+  @Local failed: boolean = false;
+  @Local loading: boolean = false;
+  @Local descExpanded: boolean = false;
+  @Local descTruncated: boolean = false;
+  private ctx: common.Context | undefined = undefined;
+  private disposed: boolean = false;
+  private descWidth: number = 0;
+
+  aboutToAppear(): void {
+    this.ctx = getContext(this);
+    this.checkCached();
+  }
+
+  aboutToDisappear(): void {
+    this.disposed = true;
+  }
+
+  @Monitor('cover')
+  onCoverChanged(): void {
+    this.uri = '';
+    this.failed = false;
+    this.loading = false;
+    this.checkCached();
+  }
+
+  @Monitor('desc')
+  onDescChanged(): void {
+    this.descExpanded = false;
+    this.remeasureDesc();
+  }
+
+  private lengthValue(value: Length | undefined): number {
+    if (typeof value === 'number') {
+      return value;
+    }
+    if (typeof value === 'string' && value.length > 0) {
+      const parsed: number = parseFloat(value);
+      return isNaN(parsed) ? 0 : parsed;
+    }
+    return 0;
+  }
+
+  // Toggle visibility needs truncation, which the SDK does not expose as a text
+  // event: compare full-text height against maxLines-clipped height at the same
+  // constraint width. Both measure results share the px unit, so the delta
+  // comparison cancels it without a density conversion.
+  private remeasureDesc(): void {
+    const text: string = this.desc.trim();
+    if (text.length === 0 || this.descWidth <= 0) {
+      this.descTruncated = false;
+      return;
+    }
+    const utils = this.getUIContext().getMeasureUtils();
+    const full: SizeOptions = utils.measureTextSize({
+      textContent: text,
+      fontSize: 12,
+      lineHeight: 18,
+      constraintWidth: this.descWidth
+    });
+    const clipped: SizeOptions = utils.measureTextSize({
+      textContent: text,
+      fontSize: 12,
+      lineHeight: 18,
+      constraintWidth: this.descWidth,
+      maxLines: DESC_COLLAPSED_LINES,
+      overflow: TextOverflow.Ellipsis
+    });
+    const truncated: boolean =
+      this.lengthValue(full.height) > this.lengthValue(clipped.height) + 0.5;
+    if (!truncated) {
+      this.descExpanded = false;
+    }
+    this.descTruncated = truncated;
+  }
+
+  private ownerId(): string {
+    return this.bookmarkId.length > 0 ? this.bookmarkId : ReaderImageCache.TEMP_OWNER;
+  }
+
+  private coverWanted(): boolean {
+    return this.imagesEnabled && this.cover.length > 0;
+  }
+
+  private checkCached(): void {
+    if (!this.coverWanted() || this.ctx === undefined) {
+      return;
+    }
+    const cached = ReaderImageCache.cachedPath(this.ctx, this.ownerId(), this.cover);
+    if (cached.length > 0) {
+      this.uri = ReaderImageCache.fileUri(cached);
+    }
+  }
+
+  private load(force: boolean = false): void {
+    if (!this.coverWanted() || this.ctx === undefined || this.loading) {
+      return;
+    }
+    if (this.failed && !force) {
+      return;
+    }
+    this.loading = true;
+    this.failed = false;
+    ReaderImageCache.request(this.ctx, this.ownerId(), this.articleUrl, this.cover,
+      (path: string): void => {
+        if (this.disposed) {
+          return;
+        }
+        this.uri = ReaderImageCache.fileUri(path);
+        this.loading = false;
+      },
+      (): void => {
+        if (this.disposed) {
+          return;
+        }
+        this.loading = false;
+        this.failed = true;
+      },
+      force);
+  }
+
+  private platformLabel(): string {
+    const kind = platformOfKindTag(this.platform);
+    return kind === PlatformKind.NONE ? '' : folderNameOf(kind);
+  }
+
+  @Builder
+  PlayAffordance() {
+    Column() {
+      SymbolGlyph($r('sys.symbol.play_fill'))
+        .fontSize(22)
+        .fontColor([$r('app.color.inverse_ink')])
+    }
+    .width(48)
+    .height(48)
+    .borderRadius(24)
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
+    .backgroundColor($r('app.color.viewer_scrim'))
+  }
+
+  build() {
+    Column() {
+      Stack({ alignContent: Alignment.BottomEnd }) {
+        Stack({ alignContent: Alignment.TopStart }) {
+          Stack({ alignContent: Alignment.Center }) {
+            if (this.uri.length > 0) {
+              Image(this.uri)
+                .width('100%')
+                .height('100%')
+                .objectFit(ImageFit.Cover)
+                .draggable(false)
+              this.PlayAffordance()
+            } else {
+              Column({ space: 10 }) {
+                this.PlayAffordance()
+                Text(this.title.length > 0 ? this.title : '视频')
+                  .fontSize(14)
+                  .fontColor($r('app.color.ink_secondary'))
+                  .maxLines(2)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .textAlign(TextAlign.Center)
+                  .padding({ left: 24, right: 24 })
+                  .copyOption(CopyOptions.None)
+              }
+              .justifyContent(FlexAlign.Center)
+            }
+          }
+          .width('100%')
+          .height('100%')
+          if (this.platformLabel().length > 0) {
+            Text(this.platformLabel())
+              .fontSize(11)
+              .fontColor($r('app.color.inverse_ink'))
+              .backgroundColor($r('app.color.viewer_scrim'))
+              .borderRadius(999)
+              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+              .margin(8)
+              .copyOption(CopyOptions.None)
+          }
+        }
+        .width('100%')
+        .height('100%')
+        if (formatVideoDuration(this.duration).length > 0) {
+          Text(formatVideoDuration(this.duration))
+            .fontSize(11)
+            .fontColor($r('app.color.inverse_ink'))
+            .backgroundColor($r('app.color.viewer_scrim'))
+            .borderRadius(999)
+            .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+            .margin(8)
+            .copyOption(CopyOptions.None)
+        }
+      }
+      .width('100%')
+      .aspectRatio(VIDEO_MEDIA_RATIO)
+      .backgroundColor($r('app.color.surface_alt'))
+      .borderRadius(8)
+      .clip(true)
+      .onClick(() => {
+        this.onOpen();
+      })
+      if (this.desc.trim().length > 0) {
+        Column({ space: 2 }) {
+          Text(this.desc.trim())
+            .fontSize(12)
+            .lineHeight(18)
+            .fontColor($r('app.color.ink_secondary'))
+            .maxLines(this.descExpanded ? DESC_EXPANDED_LINES : DESC_COLLAPSED_LINES)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .copyOption(CopyOptions.None)
+          if (this.descTruncated || this.descExpanded) {
+            Row({ space: 2 }) {
+              Text(this.descExpanded ? '收起' : '展开')
+                .fontSize(12)
+                .fontColor($r('app.color.ink_tertiary'))
+              SymbolGlyph(this.descExpanded ? $r('sys.symbol.chevron_up') : $r('sys.symbol.chevron_down'))
+                .fontSize(12)
+                .fontColor([$r('app.color.ink_tertiary')])
+            }
+            .alignItems(VerticalAlign.Center)
+            .height(30)
+            .onClick(() => {
+              this.descExpanded = !this.descExpanded;
+            })
+          }
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+        .margin({ top: 6 })
+        .onAreaChange((oldArea: Area, newArea: Area) => {
+          const width: number = this.lengthValue(newArea.width);
+          // Height changes from expand/collapse must not re-trigger the
+          // measurement; only a real width change does.
+          if (width > 0 && Math.abs(width - this.descWidth) > 0.5) {
+            this.descWidth = width;
+            this.remeasureDesc();
+          }
+        })
+      }
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+    .onVisibleAreaChange([0.0, 0.1], (isVisible: boolean, ratio: number) => {
+      if (isVisible && this.uri.length === 0 && !this.failed) {
+        this.load();
+      }
+    })
+  }
+}
+
 @ComponentV2
 export struct ReaderView {
   @Param bookmark: Bookmark = new Bookmark();
@@ -193,6 +475,7 @@ export struct ReaderView {
   @Event onReadComplete: () => void = () => {};
   @Event onExcerptSaved: (excerpt: string) => void = (excerpt: string) => {};
   @Event onOpenLink: (url: string) => void = (url: string) => {};
+  @Event onOpenVideo: (block: ArticleBlock) => void = (block: ArticleBlock) => {};
   @Event onOpenBrowser: () => void = () => {};
   @Event onSavePage: () => void = () => {};
   @Event onPositionChanged: (index: number) => void = (index: number) => {};
@@ -786,7 +1069,9 @@ export struct ReaderView {
                   ForEach(this.shownBlocks(), (block: ArticleBlock, index: number) => {
                     this.BlockItem(block, index)
                   }, (block: ArticleBlock, index: number) => {
-                    return `${index}:${block.type}:${block.level}:${block.text.length}:${block.text.slice(0, 24)}:${block.imageUrl}`;
+                    // Keys must cover every mutable field the row renders:
+                    // video badge, duration chip and description included.
+                    return `${index}:${block.type}:${block.level}:${block.text.length}:${block.text.slice(0, 24)}:${block.imageUrl}:${block.videoCover}:${block.videoPlatform}:${block.videoPageUrl}:${block.videoTitle}:${block.videoDuration}:${block.videoDesc.length}:${block.videoDesc.slice(0, 24)}`;
                   })
                   if (this.visibleCount < this.article.blocks.length) {
                     this.LoadMoreItem()
@@ -873,7 +1158,9 @@ export struct ReaderView {
             ForEach(this.shownBlocks(), (block: ArticleBlock, index: number) => {
               this.BlockView(block, index)
             }, (block: ArticleBlock, index: number) => {
-              return `${index}:${block.type}:${block.level}:${block.text.length}:${block.text.slice(0, 24)}:${block.imageUrl}`;
+              // Same key coverage as the immersive list — badge, duration and
+              // description render here too.
+              return `${index}:${block.type}:${block.level}:${block.text.length}:${block.text.slice(0, 24)}:${block.imageUrl}:${block.videoCover}:${block.videoPlatform}:${block.videoPageUrl}:${block.videoTitle}:${block.videoDuration}:${block.videoDesc.length}:${block.videoDesc.slice(0, 24)}`;
             })
             if (this.visibleCount < this.article.blocks.length) {
               this.LoadMoreItem()
@@ -1361,9 +1648,36 @@ export struct ReaderView {
       this.CodeBlock(block, index)
     } else if (block.type === ArticleBlockType.IMAGE) {
       this.ImageBlock(block, index)
+    } else if (block.type === ArticleBlockType.VIDEO) {
+      this.VideoBlock(block, index)
     } else {
       this.ParagraphBlock(block, index)
     }
+  }
+
+  @Builder
+  VideoBlock(block: ArticleBlock, index: number) {
+    Column() {
+      ArticleVideoBlock({
+        cover: block.videoCover,
+        title: block.videoTitle,
+        platform: block.videoPlatform,
+        duration: block.videoDuration,
+        desc: block.videoDesc,
+        bookmarkId: this.bookmarkId,
+        articleUrl: this.bookmark.url,
+        imagesEnabled: this.settings.loadImages,
+        onOpen: (): void => {
+          this.onOpenVideo(block);
+        }
+      })
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+    .margin({
+      top: index === 0 ? 0 : this.settings.paragraphSpacing(),
+      bottom: this.settings.paragraphSpacing()
+    })
   }
 
   @Builder

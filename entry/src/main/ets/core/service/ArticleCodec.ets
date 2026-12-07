@@ -3,11 +3,12 @@ import { ArticleBlock, ArticleBlockType, ArticleDocument, ArticleLink } from '..
 const HEADER_V1: string = 'FLOWPAGE-ARTICLE-1';
 const HEADER_V2: string = 'FLOWPAGE-ARTICLE-2';
 const HEADER_V3: string = 'FLOWPAGE-ARTICLE-3';
+const HEADER_V4: string = 'FLOWPAGE-ARTICLE-4';
 const MAX_LINKS_PER_BLOCK: number = 100;
 
 export class ArticleCodec {
   static encode(document: ArticleDocument): string {
-    const lines: string[] = [HEADER_V3];
+    const lines: string[] = [HEADER_V4];
     for (let i = 0; i < document.blocks.length; i++) {
       const block = document.blocks[i];
       if (block.type === ArticleBlockType.IMAGE) {
@@ -16,6 +17,16 @@ export class ArticleCodec {
         }
         lines.push(`img\t${ArticleCodec.escape(block.imageUrl)}\t${ArticleCodec.escape(block.imageAlt)}` +
           `\t${block.imageWidth}\t${block.imageHeight}`);
+        continue;
+      }
+      if (block.type === ArticleBlockType.VIDEO) {
+        if (block.videoPageUrl.length === 0) {
+          continue;
+        }
+        lines.push(`video\t${ArticleCodec.escape(block.videoPlatform)}` +
+          `\t${ArticleCodec.escape(block.videoPageUrl)}\t${ArticleCodec.escape(block.videoVid)}` +
+          `\t${ArticleCodec.escape(block.videoCover)}\t${ArticleCodec.escape(block.videoTitle)}` +
+          `\t${block.videoDuration}\t${ArticleCodec.escape(block.videoDesc)}`);
         continue;
       }
       if (block.text.length === 0) {
@@ -35,7 +46,8 @@ export class ArticleCodec {
     const isV1 = lines[0] === HEADER_V1;
     const isV2 = lines[0] === HEADER_V2;
     const isV3 = lines[0] === HEADER_V3;
-    if (!isV1 && !isV2 && !isV3) {
+    const isV4 = lines[0] === HEADER_V4;
+    if (!isV1 && !isV2 && !isV3 && !isV4) {
       return ArticleDocument.fromPlainText(normalized);
     }
     const blocks: ArticleBlock[] = [];
@@ -49,16 +61,23 @@ export class ArticleCodec {
         continue;
       }
       const code = fields[0];
-      if (isV3 && code === 'img') {
+      if ((isV3 || isV4) && code === 'img') {
         const image = ArticleCodec.decodeImage(fields);
         if (image !== undefined) {
           blocks.push(image);
         }
         continue;
       }
+      if (isV4 && code === 'video') {
+        const video = ArticleCodec.decodeVideo(fields);
+        if (video !== undefined) {
+          blocks.push(video);
+        }
+        continue;
+      }
       let content = fields[1];
       let linkField = '';
-      if ((isV2 || isV3) && fields.length > 2) {
+      if ((isV2 || isV3 || isV4) && fields.length > 2) {
         linkField = fields[2];
       }
       const unescaped = ArticleCodec.unescape(content);
@@ -87,6 +106,29 @@ export class ArticleCodec {
       alt,
       isNaN(width) || width < 0 ? 0 : width,
       isNaN(height) || height < 0 ? 0 : height
+    );
+  }
+
+  // Field-count tolerant: legacy 7-field video lines decode with empty desc.
+  private static decodeVideo(fields: string[]): ArticleBlock | undefined {
+    const platform = fields.length > 1 ? ArticleCodec.unescape(fields[1]) : '';
+    const pageUrl = fields.length > 2 ? ArticleCodec.unescape(fields[2]) : '';
+    if (pageUrl.length === 0) {
+      return undefined;
+    }
+    const vid = fields.length > 3 ? ArticleCodec.unescape(fields[3]) : '';
+    const cover = fields.length > 4 ? ArticleCodec.unescape(fields[4]) : '';
+    const title = fields.length > 5 ? ArticleCodec.unescape(fields[5]) : '';
+    const duration = fields.length > 6 ? parseInt(fields[6], 10) : 0;
+    const desc = fields.length > 7 ? ArticleCodec.unescape(fields[7]) : '';
+    return ArticleBlock.video(
+      platform,
+      pageUrl,
+      vid,
+      cover,
+      title,
+      isNaN(duration) || duration < 0 ? 0 : duration,
+      desc
     );
   }
 

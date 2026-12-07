@@ -1,6 +1,7 @@
 import { ArticleBlock, ArticleBlockType, ArticleDocument, ArticleLink } from '../../model/Article';
 import { Limits } from '../../common/Constants';
 import { resolveHttpUrl } from '../../common/UrlUtil';
+import { platformKindTag, platformVideoOf } from '../../common/PlatformLink';
 
 const LINE_BREAK_MARKER: string = '\uE000';
 const LINK_OPEN: string = '\uE010';
@@ -8,6 +9,12 @@ const LINK_URL_END: string = '\uE011';
 const LINK_CLOSE: string = '\uE012';
 const MAX_LINKS_PER_BLOCK: number = 100;
 const MAX_IMAGES_PER_ARTICLE: number = 100;
+const MAX_VIDEOS_PER_ARTICLE: number = 100;
+// WeChat articles embed Tencent video players under v.qq.com (two path
+// shapes); the iframe / poster-<img> wrappers are the only video carriers
+// there, so they are recognized by host rather than by platform kind.
+const RE_QQ_VIDEO_PAGE: RegExp = new RegExp('^https?://v\\.qq\\.com/(?:txp/)?iframe/player\\.html', 'i');
+const RE_QQ_VIDEO_VID: RegExp = new RegExp('[?&]vid=([^&]+)', 'i');
 const MIN_IMAGE_EDGE: number = 64;
 const IMAGE_DECOR_TOKENS: string[] = [
   'emoji', 'emoticon', 'avatar', 'qrcode', 'pixel', 'tracking', 'video', 'player', 'cover'
@@ -225,6 +232,25 @@ function isDecorativeImage(token: string): boolean {
     }
   }
   return false;
+}
+
+function isQqVideoPlayer(pageUrl: string): boolean {
+  return RE_QQ_VIDEO_PAGE.test(pageUrl);
+}
+
+function qqVideoIdOf(pageUrl: string): string {
+  const match = RE_QQ_VIDEO_VID.exec(pageUrl);
+  return match === null ? '' : match[1];
+}
+
+// The duration attribute is a decimal string ("61.4"); garbage clamps to 0.
+function videoDurationOf(token: string): number {
+  const raw = attrValueOf(token, 'duration');
+  if (raw.length === 0) {
+    return 0;
+  }
+  const value = parseFloat(raw);
+  return isNaN(value) || value < 0 ? 0 : Math.round(value);
 }
 
 class ArticleRange {
@@ -517,7 +543,7 @@ function stripSiteSuffix(text: string): string {
 // text-bearing tag (nav/form/textarea...) on a sloppy unclosed tag would
 // eat real content.
 const CODE_NOISE_TAGS: string[] = [
-  'head', 'script', 'style', 'noscript', 'svg', 'iframe', 'template', 'canvas'
+  'head', 'script', 'style', 'noscript', 'svg', 'iframe', 'template', 'canvas', 'video'
 ];
 
 class CodeNoisePatternTable {
@@ -583,6 +609,10 @@ class BlockScanner {
   private pictureWidth: number = 0;
   private pictureHeight: number = 0;
   private imageUrls: Set<string> = new Set<string>();
+  private iframeDepth: number = 0;
+  private videoDepth: number = 0;
+  private videos: number = 0;
+  private videoKeys: Set<string> = new Set<string>();
   private stack: BlockContext[] = [BlockContext.of('body', ArticleBlockType.PARAGRAPH, 0)];
 
   constructor(source: string, baseUrl: string = '') {
@@ -598,7 +628,7 @@ class BlockScanner {
       const piece = match[0];
       if (piece.length > 1 && piece.charAt(0) === '<') {
         this.handleTag(piece);
-      } else {
+      } else if (this.iframeDepth === 0 && this.videoDepth === 0) {
         this.buffer = this.buffer + piece;
       }
       match = token.exec(this.source);
@@ -657,6 +687,16 @@ class BlockScanner {
       return;
     }
     const tag = this.tagNameOf(token);
+    // Inside <iframe>/<video> only the container's own nesting matters: the
+    // fallback text and inner poster <img> must never leak as content.
+    if (this.iframeDepth > 0) {
+      this.trackSkipTag('iframe', tag, token);
+      return;
+    }
+    if (this.videoDepth > 0) {
+      this.trackSkipTag('video', tag, token);
+      return;
+    }
     if (tag.length === 0 || !this.isKnownTag(tag)) {
       this.buffer = this.buffer + token;
       return;
@@ -665,6 +705,27 @@ class BlockScanner {
       this.handleClose(tag);
     } else {
       this.handleOpen(tag, token);
+    }
+  }
+
+  private trackSkipTag(owner: string, tag: string, token: string): void {
+    if (tag !== owner) {
+      return;
+    }
+    if (token.substring(0, 2) === '</') {
+      if (owner === 'iframe') {
+        this.iframeDepth = this.iframeDepth - 1;
+      } else {
+        this.videoDepth = this.videoDepth - 1;
+      }
+      return;
+    }
+    if (!token.endsWith('/>')) {
+      if (owner === 'iframe') {
+        this.iframeDepth = this.iframeDepth + 1;
+      } else {
+        this.videoDepth = this.videoDepth + 1;
+      }
     }
   }
 
@@ -700,6 +761,77 @@ class BlockScanner {
     this.imageUrls.add(key);
     this.blocks.push(image);
     this.images = this.images + 1;
+  }
+
+  private emitVideo(video: ArticleBlock | undefined): void {
+    if (video === undefined || this.videos >= MAX_VIDEOS_PER_ARTICLE) {
+      return;
+    }
+    const key = `${video.videoPageUrl}|${video.videoVid}`;
+    if (this.videoKeys.has(key)) {
+      return;
+    }
+    this.videoKeys.add(key);
+    this.blocks.push(video);
+    this.videos = this.videos + 1;
+  }
+
+  // A derivable play page makes the media a video block: a recognized
+  // platform video URL, or WeChat's Tencent player (kept as an
+  // unknown-platform card). Anything else is dropped.
+  private videoOfPlayPage(pageUrl: string, cover: string): ArticleBlock | undefined {
+    const recognized = platformVideoOf(pageUrl);
+    if (recognized !== undefined) {
+      return ArticleBlock.video(platformKindTag(recognized.kind), recognized.playPageUrl,
+        recognized.vid, cover, '', 0);
+    }
+    if (isQqVideoPlayer(pageUrl)) {
+      return ArticleBlock.video('', pageUrl, qqVideoIdOf(pageUrl), cover, '', 0);
+    }
+    return undefined;
+  }
+
+  // An <iframe> is a video when its play page is derivable: a recognized
+  // platform video URL, or WeChat's Tencent player (kept as unknown-platform
+  // card). Anything else is dropped but its content still skipped.
+  private videoOfIframe(token: string): ArticleBlock | undefined {
+    const src = resolveHttpUrl(this.baseUrl, attrValueOf(token, 'src'));
+    const dataSrc = resolveHttpUrl(this.baseUrl, attrValueOf(token, 'data-src'));
+    const pageUrl = src.length > 0 ? src : dataSrc;
+    if (pageUrl.length === 0) {
+      return undefined;
+    }
+    return this.videoOfPlayPage(pageUrl, resolveHttpUrl(this.baseUrl, attrValueOf(token, 'data-cover')));
+  }
+
+  // A bare <video> is the player itself. When the hosting page is a platform
+  // video page (douyin share, weibo tv, bilibili watch), the page URL is the
+  // play page and the element's poster/duration attributes are the card
+  // fields. Anywhere else (media file embeds) it stays dropped.
+  private videoOfBareVideo(token: string): ArticleBlock | undefined {
+    const recognized = platformVideoOf(this.baseUrl);
+    if (recognized === undefined) {
+      return undefined;
+    }
+    const cover = resolveHttpUrl(this.baseUrl, attrValueOf(token, 'poster'));
+    return ArticleBlock.video(platformKindTag(recognized.kind), recognized.playPageUrl,
+      recognized.vid, cover, '', videoDurationOf(token));
+  }
+
+  // WeChat's poster <img> whose data-src points at a player page. Normal
+  // lazy-load images (data-src is an image URL) fall straight through.
+  private videoOfPosterImage(token: string): ArticleBlock | undefined {
+    const dataSrc = attrValueOf(token, 'data-src');
+    if (dataSrc.length === 0) {
+      return undefined;
+    }
+    const pageUrl = resolveHttpUrl(this.baseUrl, dataSrc);
+    if (pageUrl.length === 0) {
+      return undefined;
+    }
+    const cover = resolveHttpUrl(this.baseUrl, attrValueOf(token, 'data-cover'));
+    const poster = resolveHttpUrl(this.baseUrl, attrValueOf(token, 'src'));
+    return this.videoOfPlayPage(pageUrl, cover.length > 0 ? cover : poster);
   }
 
   // OSS image services append a transform after '@' (B站: @264w_264h_1e_1c)
@@ -827,10 +959,36 @@ class BlockScanner {
     }
     if (tag === 'img') {
       this.flush();
+      // WeChat renders embedded video as a poster <img> whose data-src is the
+      // player page: it becomes a video card, never a picture.
+      const posterVideo = this.videoOfPosterImage(token);
+      if (posterVideo !== undefined) {
+        this.emitVideo(posterVideo);
+        return;
+      }
       if (this.pictureDepth > 0) {
         this.absorbPicture(this.imageOf(token));
       } else {
         this.emitImage(this.imageOf(token));
+      }
+      return;
+    }
+    if (tag === 'iframe') {
+      this.flush();
+      this.emitVideo(this.videoOfIframe(token));
+      if (!token.endsWith('/>')) {
+        this.iframeDepth = this.iframeDepth + 1;
+      }
+      return;
+    }
+    if (tag === 'video') {
+      // A bare <video> carries a media file, not a play page: it becomes a
+      // video card only when the page itself is the play page (see
+      // videoOfBareVideo); its fallback text is skipped via videoDepth.
+      this.flush();
+      this.emitVideo(this.videoOfBareVideo(token));
+      if (!token.endsWith('/>')) {
+        this.videoDepth = this.videoDepth + 1;
       }
       return;
     }
@@ -1031,8 +1189,11 @@ export class ArticleExtractor {
   private static removeNoise(html: string): string {
     let source = html;
     source = source.replace(new RegExp('<!--[\\s\\S]*?-->', 'g'), ' ');
+    // No 'iframe' here: video embeds must reach BlockScanner to become video
+    // blocks, and their fallback content is skipped there via iframeDepth.
+    // Truncated iframes are still cut by cutUnterminatedNoise below.
     const tags: string[] = [
-      'head', 'script', 'style', 'noscript', 'svg', 'iframe', 'template', 'canvas',
+      'head', 'script', 'style', 'noscript', 'svg', 'template', 'canvas',
       'nav', 'aside', 'form', 'button', 'select', 'textarea'
     ];
     for (let i = 0; i < tags.length; i++) {

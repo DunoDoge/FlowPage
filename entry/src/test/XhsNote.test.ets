@@ -49,6 +49,14 @@ const MIXED_IMAGES_HTML: string =
   '"url":"http:\\u002F\\u002Fc!h5_1080jpg","traceId":""},' +
   '{"url":"http:\\u002F\\u002Fci.xiaohongshu.com\\u002Fabc!nd_dft_wlteh_webp_3","width":1080,"height":1440}' +
   ']}}}</script></body></html>';
+const VIDEO_NOTE_HTML: string =
+  '<html><body><script>{"data":{"noteData":{"type":"video","title":"我的第一个Vlog",' +
+  '"desc":"拍摄于海边","noteId":"6vid0000000000000000abc12","imageList":[' +
+  '{"height":100,"width":100,"url":"http:\\u002F\\u002Fsns-webpic-qc.xhscdn.com\\u002Fposter!h5_1080jpg","traceId":""}' +
+  ']}}}</script></body></html>';
+const VIDEO_NO_FRAME_HTML: string =
+  '<html><body><script>{"data":{"noteData":{"type":"video","title":"无封面视频",' +
+  '"desc":"","noteId":"6vid0000000000000000abc13"}}}</script></body></html>';
 
 export default function xhsNoteTest() {
   describe('XhsNoteTest', () => {
@@ -227,6 +235,78 @@ export default function xhsNoteTest() {
       expect(extraction.article.blocks.length).assertEqual(2);
       expect(xhsExtractionFromHtml(SECURITY_HTML, NOTE_ID) === undefined).assertTrue();
       expect(xhsExtractionFromHtml(EMPTY_HTML, 'id-empty') === undefined).assertTrue();
+    });
+
+    it('buildsVideoNoteCardWithCoverFrame', 0, () => {
+      const note = parseXhsNote(VIDEO_NOTE_HTML, '6vid0000000000000000abc12');
+      expect(note !== undefined).assertTrue();
+      if (note === undefined) {
+        return;
+      }
+      expect(note.video).assertTrue();
+      expect(note.images.length).assertEqual(1);
+      const document = xhsNoteDocument(note);
+      expect(document.blocks.length).assertEqual(2);
+      expect(document.blocks[0].type).assertEqual(ArticleBlockType.PARAGRAPH);
+      expect(document.blocks[0].text).assertEqual('拍摄于海边');
+      expect(document.blocks[1].type).assertEqual(ArticleBlockType.VIDEO);
+      expect(document.blocks[1].videoPlatform).assertEqual('platform:xiaohongshu');
+      expect(document.blocks[1].videoPageUrl)
+        .assertEqual('https://www.xiaohongshu.com/explore/6vid0000000000000000abc12');
+      expect(document.blocks[1].videoVid).assertEqual('6vid0000000000000000abc12');
+      expect(document.blocks[1].videoCover)
+        .assertEqual('https://sns-webpic-qc.xhscdn.com/poster!h5_1080jpg');
+      expect(document.blocks[1].videoTitle).assertEqual('我的第一个Vlog');
+      expect(document.blocks[1].videoDuration).assertEqual(0);
+      for (let i = 0; i < document.blocks.length; i++) {
+        expect(document.blocks[i].type === ArticleBlockType.IMAGE).assertFalse();
+      }
+    });
+
+    it('prefersSourcePageUrlAsVideoPlayPage', 0, () => {
+      const note = parseXhsNote(VIDEO_NOTE_HTML, '6vid0000000000000000abc12');
+      expect(note !== undefined).assertTrue();
+      if (note === undefined) {
+        return;
+      }
+      // The source URL keeps the xsec_token the https fallback needs; the
+      // rebuilt canonical explore URL would degrade to the login wall.
+      const source: string =
+        'https://www.xiaohongshu.com/discovery/item/6vid0000000000000000abc12' +
+        '?app_platform=xhs&xsec_token=abc123';
+      const document = xhsNoteDocument(note, source);
+      expect(document.blocks[1].type).assertEqual(ArticleBlockType.VIDEO);
+      expect(document.blocks[1].videoPageUrl).assertEqual(source);
+    });
+
+    it('buildsVideoNoteCardWithoutCoverFrame', 0, () => {
+      const note = parseXhsNote(VIDEO_NO_FRAME_HTML, '6vid0000000000000000abc13');
+      expect(note !== undefined).assertTrue();
+      if (note === undefined) {
+        return;
+      }
+      expect(note.video).assertTrue();
+      expect(note.images.length).assertEqual(0);
+      const document = xhsNoteDocument(note);
+      expect(document.blocks.length).assertEqual(1);
+      expect(document.blocks[0].type).assertEqual(ArticleBlockType.VIDEO);
+      expect(document.blocks[0].videoCover).assertEqual('');
+      expect(document.blocks[0].videoTitle).assertEqual('无封面视频');
+      const extraction = xhsExtractionFromHtml(VIDEO_NO_FRAME_HTML, '6vid0000000000000000abc13');
+      expect(extraction !== undefined).assertTrue();
+    });
+
+    it('keepsImageNotesMarkedAsNonVideo', 0, () => {
+      const note = parseXhsNote(NOTE_HTML, NOTE_ID);
+      expect(note !== undefined).assertTrue();
+      if (note === undefined) {
+        return;
+      }
+      expect(note.video).assertFalse();
+      const document = xhsNoteDocument(note);
+      expect(document.blocks.length).assertEqual(2);
+      expect(document.blocks[0].type).assertEqual(ArticleBlockType.PARAGRAPH);
+      expect(document.blocks[1].type).assertEqual(ArticleBlockType.IMAGE);
     });
   });
 }

@@ -63,6 +63,8 @@ const RE_WEIBO_TV = new RegExp('^/tv/show/([0-9]+:[0-9A-Za-z]+)/?$');
 // every Weibo video would collapse onto the same /tv/show url_key.
 const RE_WEIBO_TV_QUERY = new RegExp('^/tv/show/?$');
 const RE_WEIBO_VIDEO_SHOW = new RegExp('^/show/?$');
+const RE_AV_ID = new RegExp('^av([0-9]+)$', 'i');
+const RE_NUMERIC = new RegExp('^[0-9]+$');
 
 // B站 content pages keep only positional parameters; every other query pair on
 // a share link is noise (spm_id_from / vd_source / share_medium ...). Zhihu
@@ -533,6 +535,107 @@ export function platformTokenOf(input: string): string {
     return question[1];
   }
   return '';
+}
+
+// A platform video page: the identity a video block needs. B站's play page is
+// the official embed player (the in-app overlay target); other platforms
+// backfill their own page URL as the play page.
+export class PlatformVideo {
+  kind: PlatformKind = PlatformKind.NONE;
+  vid: string = '';
+  page: number = 1;
+  playPageUrl: string = '';
+}
+
+// Canonical B站 embed player URL. View-time knobs (autoplay, danmaku) are
+// deliberately absent: snapshots must not bake player UX into stored data.
+export function bilibiliEmbedPlayerUrl(vid: string, page: number): string {
+  const trimmed = vid.trim();
+  const pagePart = page > 1 ? `&page=${page}` : '';
+  const av = RE_AV_ID.exec(trimmed);
+  if (av !== null) {
+    return `https://player.bilibili.com/player.html?aid=${av[1]}${pagePart}`;
+  }
+  return `https://player.bilibili.com/player.html?bvid=${trimmed}${pagePart}`;
+}
+
+function positivePage(text: string): number {
+  const value = parseInt(text, 10);
+  return !isNaN(value) && value > 1 ? value : 1;
+}
+
+// Recognizes a platform video page URL. The B站 embed form
+// (player.bilibili.com/player.html?bvid=…/aid=…) maps to the same identity as
+// the video page so iframes and bookmarks converge. Non-video pages return
+// undefined.
+export function platformVideoOf(input: string): PlatformVideo | undefined {
+  const parsed = parse(input);
+  if (parsed === undefined) {
+    return undefined;
+  }
+  const kind = detectPlatform(input);
+  const path = parsed.pathname;
+  if (kind === PlatformKind.BILIBILI) {
+    const video = RE_VIDEO.exec(path);
+    if (video !== null) {
+      const page = positivePage(queryParam(parsed, 'p'));
+      const result = new PlatformVideo();
+      result.kind = PlatformKind.BILIBILI;
+      result.vid = video[1];
+      result.page = page;
+      result.playPageUrl = bilibiliEmbedPlayerUrl(video[1], page);
+      return result;
+    }
+    if (parsed.hostname.toLowerCase() === 'player.bilibili.com' && path === '/player.html') {
+      const bvid = queryParam(parsed, 'bvid');
+      const aid = queryParam(parsed, 'aid');
+      const vid = bvid.length > 0 ? bvid : (RE_NUMERIC.test(aid) ? `av${aid}` : '');
+      if (vid.length === 0) {
+        return undefined;
+      }
+      const page = positivePage(queryParam(parsed, 'page'));
+      const result = new PlatformVideo();
+      result.kind = PlatformKind.BILIBILI;
+      result.vid = vid;
+      result.page = page;
+      result.playPageUrl = bilibiliEmbedPlayerUrl(vid, page);
+      return result;
+    }
+    return undefined;
+  }
+  if (kind === PlatformKind.WEIBO) {
+    const host = parsed.hostname.toLowerCase();
+    let fid = '';
+    const tv = RE_WEIBO_TV.exec(path);
+    if (tv !== null) {
+      fid = tv[1];
+    } else if (RE_WEIBO_TV_QUERY.test(path) ||
+      (host === 'video.weibo.com' && RE_WEIBO_VIDEO_SHOW.test(path))) {
+      fid = queryParam(parsed, 'fid');
+    }
+    if (fid.length === 0) {
+      return undefined;
+    }
+    const result = new PlatformVideo();
+    result.kind = PlatformKind.WEIBO;
+    result.vid = fid;
+    result.playPageUrl = canonicalize(input);
+    return result;
+  }
+  if (kind === PlatformKind.DOUYIN) {
+    const direct = RE_DOUYIN_DIRECT.exec(path);
+    const share = RE_DOUYIN_SHARE.exec(path);
+    const id = direct !== null ? direct[1] : (share !== null ? share[1] : '');
+    if (id.length === 0) {
+      return undefined;
+    }
+    const result = new PlatformVideo();
+    result.kind = PlatformKind.DOUYIN;
+    result.vid = id;
+    result.playPageUrl = canonicalize(input);
+    return result;
+  }
+  return undefined;
 }
 
 export class XhsPageIdentity {

@@ -2,6 +2,7 @@ import { describe, it, expect } from '@ohos/hypium';
 import {
   PlatformKind,
   appUriOf,
+  bilibiliEmbedPlayerUrl,
   canonicalize,
   detectPlatform,
   folderNameOf,
@@ -11,6 +12,7 @@ import {
   platformKindTag,
   platformOfKindTag,
   platformTokenOf,
+  platformVideoOf,
   samePlatformPage,
   xhsContentUrl,
   xhsPageIdentity
@@ -330,6 +332,99 @@ export default function platformLinkTest() {
         'https://www.bilibili.com/opus/123')).assertTrue();
       expect(samePlatformPage('https://www.bilibili.com/opus/123',
         'https://www.bilibili.com/opus/456')).assertFalse();
+    });
+
+    it('recognizesBilibiliVideoPagesAndBuildsEmbedUrls', 0, () => {
+      const bv = platformVideoOf('https://www.bilibili.com/video/BV1GJ411x7h7?spm_id_from=333');
+      expect(bv === undefined).assertFalse();
+      if (bv !== undefined) {
+        expect(bv.kind).assertEqual(PlatformKind.BILIBILI);
+        expect(bv.vid).assertEqual('BV1GJ411x7h7');
+        expect(bv.page).assertEqual(1);
+        expect(bv.playPageUrl).assertEqual('https://player.bilibili.com/player.html?bvid=BV1GJ411x7h7');
+      }
+      const part = platformVideoOf('https://www.bilibili.com/video/BV1GJ411x7h7?p=3');
+      expect(part === undefined).assertFalse();
+      if (part !== undefined) {
+        expect(part.vid).assertEqual('BV1GJ411x7h7');
+        expect(part.page).assertEqual(3);
+        expect(part.playPageUrl).assertEqual('https://player.bilibili.com/player.html?bvid=BV1GJ411x7h7&page=3');
+      }
+      const av = platformVideoOf('https://www.bilibili.com/video/av170001');
+      expect(av === undefined).assertFalse();
+      if (av !== undefined) {
+        expect(av.vid).assertEqual('av170001');
+        expect(av.playPageUrl).assertEqual('https://player.bilibili.com/player.html?aid=170001');
+      }
+      const embed = platformVideoOf(
+        'https://player.bilibili.com/player.html?bvid=BV1GJ411x7h7&page=2&autoplay=0&danmaku=1');
+      expect(embed === undefined).assertFalse();
+      if (embed !== undefined) {
+        expect(embed.kind).assertEqual(PlatformKind.BILIBILI);
+        expect(embed.vid).assertEqual('BV1GJ411x7h7');
+        expect(embed.page).assertEqual(2);
+        expect(embed.playPageUrl).assertEqual('https://player.bilibili.com/player.html?bvid=BV1GJ411x7h7&page=2');
+      }
+      const aidEmbed = platformVideoOf('https://player.bilibili.com/player.html?aid=170001&page=2');
+      expect(aidEmbed === undefined).assertFalse();
+      if (aidEmbed !== undefined) {
+        expect(aidEmbed.vid).assertEqual('av170001');
+        expect(aidEmbed.playPageUrl).assertEqual('https://player.bilibili.com/player.html?aid=170001&page=2');
+      }
+      expect(bilibiliEmbedPlayerUrl('av170001', 1))
+        .assertEqual('https://player.bilibili.com/player.html?aid=170001');
+      expect(bilibiliEmbedPlayerUrl('BV1GJ411x7h7', 1))
+        .assertEqual('https://player.bilibili.com/player.html?bvid=BV1GJ411x7h7');
+    });
+
+    it('rejectsNonVideoPagesForPlatformVideo', 0, () => {
+      expect(platformVideoOf('https://www.bilibili.com/opus/1275976374287335448') === undefined).assertTrue();
+      expect(platformVideoOf('https://t.bilibili.com/1275976374287335448') === undefined).assertTrue();
+      expect(platformVideoOf('https://www.bilibili.com/bangumi/play/ep123') === undefined).assertTrue();
+      expect(platformVideoOf('https://player.bilibili.com/player.html?cid=123') === undefined).assertTrue();
+      expect(platformVideoOf('https://example.com/video/BV1GJ411x7h7') === undefined).assertTrue();
+      expect(platformVideoOf('https://mp.weixin.qq.com/s/AbCdEf123') === undefined).assertTrue();
+      expect(platformVideoOf('https://www.xiaohongshu.com/explore/64f0abc123def4567890abcd') === undefined)
+        .assertTrue();
+      expect(platformVideoOf('https://b23.tv/AbCdEf') === undefined).assertTrue();
+      expect(platformVideoOf('not a url') === undefined).assertTrue();
+    });
+
+    it('recognizesWeiboAndDouyinVideoPages', 0, () => {
+      const tv = platformVideoOf('https://weibo.com/tv/show/1034:4900000000000000?from=feed');
+      expect(tv === undefined).assertFalse();
+      if (tv !== undefined) {
+        expect(tv.kind).assertEqual(PlatformKind.WEIBO);
+        expect(tv.vid).assertEqual('1034:4900000000000000');
+        expect(tv.playPageUrl).assertEqual('https://weibo.com/tv/show/1034:4900000000000000');
+      }
+      const query = platformVideoOf('https://weibo.com/tv/show?fid=1034:4900000000000000&from=x');
+      expect(query === undefined).assertFalse();
+      if (query !== undefined) {
+        expect(query.vid).assertEqual('1034:4900000000000000');
+        expect(query.playPageUrl).assertEqual('https://weibo.com/tv/show?fid=1034:4900000000000000');
+      }
+      const show = platformVideoOf('https://video.weibo.com/show?fid=1034:4900000000000000&from=share');
+      expect(show === undefined).assertFalse();
+      if (show !== undefined) {
+        expect(show.vid).assertEqual('1034:4900000000000000');
+        expect(show.playPageUrl).assertEqual('https://video.weibo.com/show?fid=1034:4900000000000000');
+      }
+      const douyin = platformVideoOf('https://www.douyin.com/video/7301234567890123456?u_code=abc');
+      expect(douyin === undefined).assertFalse();
+      if (douyin !== undefined) {
+        expect(douyin.kind).assertEqual(PlatformKind.DOUYIN);
+        expect(douyin.vid).assertEqual('7301234567890123456');
+        expect(douyin.playPageUrl).assertEqual('https://www.douyin.com/video/7301234567890123456');
+      }
+      const shareForm = platformVideoOf('https://www.iesdouyin.com/share/video/7301234567890123456/');
+      expect(shareForm === undefined).assertFalse();
+      if (shareForm !== undefined) {
+        expect(shareForm.vid).assertEqual('7301234567890123456');
+      }
+      expect(platformVideoOf('https://v.douyin.com/iRNBh7kx/') === undefined).assertTrue();
+      expect(platformVideoOf('https://weibo.com/1642591402/NabcdEfGh') === undefined).assertTrue();
+      expect(platformVideoOf('https://m.weibo.cn/detail/5012345678901234') === undefined).assertTrue();
     });
   });
 }

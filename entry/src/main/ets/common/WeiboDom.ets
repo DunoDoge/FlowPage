@@ -6,6 +6,7 @@
 // returned text. When no post container exists the caller must treat the run
 // as failed rather than snapshot the whole page.
 import { ArticleBlock, ArticleDocument } from '../model/Article';
+import { PlatformKind, platformKindTag } from './PlatformLink';
 import { decodeBridgeIfEscaped } from './WebBridge';
 
 const TEXT_IMAGES_SEPARATOR: string = '\u001F';
@@ -43,6 +44,11 @@ export function isMeaningfulPostText(text: string): boolean {
 export class WeiboPostBody {
   text: string = '';
   images: string[] = [];
+  // The script appends poster+duration segments only when the post card owns
+  // a <video> element; hasVideo drives the video block in weiboPostDocument.
+  hasVideo: boolean = false;
+  videoPoster: string = '';
+  videoDuration: number = 0;
 }
 
 export function weiboPostBodyScript(): string {
@@ -106,13 +112,34 @@ export function weiboPostBodyScript(): string {
       if(images.length>0)break;
       holder=holder.parentElement;
     }
-    return textOf(node)+String.fromCharCode(31)+images.join(String.fromCharCode(30));
+    // A video post owns a <video> element in the same card; no cover-image
+    // class fallback (cover-named classes are common on non-video cards).
+    function videoOf(el){
+      if(!el)return null;
+      var vids=el.querySelectorAll('video');
+      if(vids.length===0)return null;
+      var v=vids[0];
+      var dur=parseFloat(v.duration);
+      if(isNaN(dur)||dur<0)dur=parseFloat(v.getAttribute('duration')||'0')||0;
+      return {poster:((v.getAttribute('poster')||'')+'').trim(),dur:dur};
+    }
+    var video=null,vh=node;
+    for(var d2=0;d2<4&&!video&&vh;d2++){
+      if(d2>0&&textOf(vh).length>nodeText.length*3+200)break;
+      video=videoOf(vh);
+      vh=vh.parentElement;
+    }
+    var out=textOf(node)+String.fromCharCode(31)+images.join(String.fromCharCode(30));
+    if(video)out+=String.fromCharCode(31)+video.poster+String.fromCharCode(31)+Math.max(0,Math.round(video.dur));
+    return out;
   })()`;
 }
 
 // runJavaScriptExt hands back a JSON-escaped string: the control-character
 // separators arrive as the literal "\u001F"/"\u001E" text, quotes as \" and
-// newlines as \n. The shared bridge decoder handles that one level.
+// newlines as \n. The shared bridge decoder handles that one level. The
+// script returns "text \u001F images [\u001F poster \u001F duration]" — the
+// poster/duration tail exists only for video posts.
 export function parseWeiboPostBody(raw: string): WeiboPostBody {
   const body = new WeiboPostBody();
   if (raw.length === 0) {
@@ -120,23 +147,39 @@ export function parseWeiboPostBody(raw: string): WeiboPostBody {
   }
   const decoded = decodeBridgeIfEscaped(raw);
   const unwrapped = stripBridgeWrapper(decoded);
-  const separator = unwrapped.indexOf(TEXT_IMAGES_SEPARATOR);
-  body.text = separator >= 0 ? unwrapped.substring(0, separator) : unwrapped;
-  const imagePart = separator >= 0 ? unwrapped.substring(separator + 1) : '';
-  if (imagePart.length === 0) {
-    return body;
-  }
-  const seen = new Set<string>();
-  const parts = imagePart.split(IMAGE_SEPARATOR);
-  for (let i = 0; i < parts.length; i++) {
-    const url = normalizeWeiboImageUrl(trimImagePart(parts[i]));
-    if (url.length === 0 || seen.has(url)) {
-      continue;
+  const segments = unwrapped.split(TEXT_IMAGES_SEPARATOR);
+  body.text = segments.length > 0 ? segments[0] : '';
+  const imagePart = segments.length > 1 ? segments[1] : '';
+  if (imagePart.length > 0) {
+    const seen = new Set<string>();
+    const parts = imagePart.split(IMAGE_SEPARATOR);
+    for (let i = 0; i < parts.length; i++) {
+      const url = normalizeWeiboImageUrl(trimImagePart(parts[i]));
+      if (url.length === 0 || seen.has(url)) {
+        continue;
+      }
+      seen.add(url);
+      body.images.push(url);
     }
-    seen.add(url);
-    body.images.push(url);
+  }
+  if (segments.length >= 3) {
+    body.hasVideo = true;
+    body.videoPoster = normalizeWeiboImageUrl(trimImagePart(segments[2]));
+    if (segments.length >= 4) {
+      body.videoDuration = weiboDurationValueOf(segments[3]);
+    }
   }
   return body;
+}
+
+// The duration segment is a decimal string ("61.4"); garbage clamps to 0.
+function weiboDurationValueOf(part: string): number {
+  const trimmed = part.trim();
+  if (trimmed.length === 0) {
+    return 0;
+  }
+  const value = parseFloat(trimmed);
+  return isNaN(value) || value < 0 ? 0 : Math.round(value);
 }
 
 // The bridge occasionally hands the whole return value back as one JSON string:
@@ -184,13 +227,26 @@ export function normalizeWeiboImageUrl(raw: string): string {
   return url.split('/orj360/').join('/mw2000/');
 }
 
-export function weiboPostDocument(raw: string): ArticleDocument {
+// The video block's play page is the post URL itself (appUriOf derives the
+// weibo app uri from it); without one the card cannot open, so it is skipped.
+export function weiboPostDocument(raw: string, pageUrl: string = ''): ArticleDocument {
   const body = parseWeiboPostBody(raw);
-  const document = ArticleDocument.fromPlainText(cleanWeiboPostText(body.text));
+  const cleaned = cleanWeiboPostText(body.text);
+  const document = ArticleDocument.fromPlainText(cleaned);
   for (let i = 0; i < body.images.length && i < MAX_WEIBO_IMAGES; i++) {
     document.blocks.push(ArticleBlock.image(body.images[i], '', 0, 0));
   }
+  if (body.hasVideo && pageUrl.length > 0) {
+    document.blocks.push(ArticleBlock.video(platformKindTag(PlatformKind.WEIBO),
+      pageUrl, '', body.videoPoster, firstLineOf(cleaned), body.videoDuration));
+  }
   return document;
+}
+
+function firstLineOf(text: string): string {
+  const lineBreak = text.indexOf('\n');
+  const line = lineBreak >= 0 ? text.substring(0, lineBreak) : text;
+  return line.trim();
 }
 
 export function cleanWeiboPostText(text: string): string {

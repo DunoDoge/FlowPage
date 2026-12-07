@@ -22,6 +22,7 @@ import { SettingsPage } from './SettingsPage';
 import { ReadingShell } from '../components/ReadingShell';
 import { FolderPickerPage } from '../components/FolderPickerPage';
 import { ImageViewer } from '../components/ImageViewer';
+import { VideoViewer } from '../components/VideoViewer';
 
 
 // Drawer / docked rail motion. The drawer stays mounted and animates by
@@ -384,120 +385,135 @@ struct Index {
 
   build() {
     Stack() {
-      Column() {
-      // Persistent shell: the strip toggles as a child instead of swapping
-      // root branches, so floating/fullscreen/maximize switches never
-      // rebuild the Stack subtree (scroll, keyword, drawer state survive).
-      if (this.stripVisible()) {
-        WindowTitleBar({ isLarge: this.isLarge })
-      }
-      Stack({ alignContent: Alignment.Bottom }) {
-        if (!this.ready) {
-          Column() {
-            Text('流笺')
-              .fontSize(12)
-              .fontColor($r('app.color.ink_tertiary'))
-              .letterSpacing(2)
+      Stack() {
+        Column() {
+        // Persistent shell: the strip toggles as a child instead of swapping
+        // root branches, so floating/fullscreen/maximize switches never
+        // rebuild the Stack subtree (scroll, keyword, drawer state survive).
+        if (this.stripVisible()) {
+          WindowTitleBar({ isLarge: this.isLarge })
+        }
+        Stack({ alignContent: Alignment.Bottom }) {
+          if (!this.ready) {
+            Column() {
+              Text('流笺')
+                .fontSize(12)
+                .fontColor($r('app.color.ink_tertiary'))
+                .letterSpacing(2)
+            }
+            .width('100%')
+            .height('100%')
+            .justifyContent(FlexAlign.Center)
+          } else if (this.isWide) {
+            this.WideShell()
+          } else {
+            this.PhoneShell()
           }
-          .width('100%')
-          .height('100%')
-          .justifyContent(FlexAlign.Center)
-        } else if (this.isWide) {
-          this.WideShell()
-        } else {
-          this.PhoneShell()
-        }
 
-        if (!this.isLarge) {
-          this.FolderDrawer()
-        }
-
-        // Persistently mounted (drawer lesson): the sheet animates by
-        // transform through its internal phase machine, so both the exit
-        // animation and the reopen reset are available. Breakpoints come
-        // from the shared Index listeners (no local mediaquery rebuild).
-        InboxSheet({ isWide: this.isWide, isLarge: this.isLarge })
-
-
-        // Toast stays mounted and fades in/out with the intent flag. The
-        // container never intercepts touches; only an action chip (undo)
-        // opts back into hit-testing -- HitTestMode.None disables the node
-        // itself, children stay reachable.
-        Row({ space: 10 }) {
-          Text(this.appState.toastText)
-            .fontSize(13)
-            .fontColor($r('app.color.inverse_ink'))
-            .maxLines(2)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-          if (this.appState.toastAction !== undefined) {
-            Text(this.appState.toastAction.label)
-              .fontSize(12)
-              .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.ink'))
-              .backgroundColor($r('app.color.inverse_ink'))
-              .borderRadius(999)
-              .padding({ left: 12, right: 12, top: 5, bottom: 5 })
-              .responseRegion({ x: -6, y: -8, width: 76, height: 44 })
-              .accessibilityText(this.appState.toastAction.label)
-              .hitTestBehavior(HitTestMode.Default)
-              .onClick(() => {
-                this.appState.runToastAction();
-              })
+          if (!this.isLarge) {
+            this.FolderDrawer()
           }
+
+          // Persistently mounted (drawer lesson): the sheet animates by
+          // transform through its internal phase machine, so both the exit
+          // animation and the reopen reset are available. Breakpoints come
+          // from the shared Index listeners (no local mediaquery rebuild).
+          InboxSheet({ isWide: this.isWide, isLarge: this.isLarge })
+
+
+          // Toast stays mounted and fades in/out with the intent flag. The
+          // container never intercepts touches; only an action chip (undo)
+          // opts back into hit-testing -- HitTestMode.None disables the node
+          // itself, children stay reachable.
+          Row({ space: 10 }) {
+            Text(this.appState.toastText)
+              .fontSize(13)
+              .fontColor($r('app.color.inverse_ink'))
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            if (this.appState.toastAction !== undefined) {
+              Text(this.appState.toastAction.label)
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.ink'))
+                .backgroundColor($r('app.color.inverse_ink'))
+                .borderRadius(999)
+                .padding({ left: 12, right: 12, top: 5, bottom: 5 })
+                .responseRegion({ x: -6, y: -8, width: 76, height: 44 })
+                .accessibilityText(this.appState.toastAction.label)
+                .hitTestBehavior(HitTestMode.Default)
+                .onClick(() => {
+                  this.appState.runToastAction();
+                })
+            }
+          }
+          .backgroundColor($r('app.color.ink'))
+          .borderRadius(999)
+          .padding({ left: 18, right: 18, top: 9, bottom: 9 })
+          .margin({ bottom: 64 })
+          .opacity(this.appState.toastText.length > 0 ? 1 : 0)
+          .translate({ y: this.appState.toastText.length > 0 ? 0 : 8 })
+          .animation({ duration: TOAST_MOTION_MS, curve: Curve.FastOutSlowIn })
+          .hitTestBehavior(HitTestMode.None)
         }
-        .backgroundColor($r('app.color.ink'))
-        .borderRadius(999)
-        .padding({ left: 18, right: 18, top: 9, bottom: 9 })
-        .margin({ bottom: 64 })
-        .opacity(this.appState.toastText.length > 0 ? 1 : 0)
-        .translate({ y: this.appState.toastText.length > 0 ? 0 : 8 })
-        .animation({ duration: TOAST_MOTION_MS, curve: Curve.FastOutSlowIn })
-        .hitTestBehavior(HitTestMode.None)
+        .width('100%')
+        .height(this.rootStackHeight())
+        .backgroundColor($r('app.color.paper'))
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+        .bindContentCover(this.appState.readingOpen, this.ReadingCover(), {
+          enableSafeArea: true,
+          onWillDismiss: (action: DismissContentCoverAction) => {
+            if (this.appState.readingCanGoBack && action.reason === DismissReason.PRESS_BACK) {
+              this.appState.requestReadingBack();
+            } else {
+              action.dismiss();
+            }
+          },
+          onDisappear: () => {
+            this.appState.closeReading();
+          }
+        })
       }
       .width('100%')
-      .height(this.rootStackHeight())
-      .backgroundColor($r('app.color.paper'))
-      .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
-      .bindContentCover(this.appState.readingOpen, this.ReadingCover(), {
+      .height('100%')
+      // Second full-screen layer on the root column (one bindContentCover per
+      // node): the folder target page. Leaving without the confirm bar writes
+      // nothing (zero-write dismiss).
+      .bindContentCover(this.appState.folderPickOpen, this.FolderPickCover(), {
         enableSafeArea: true,
         onWillDismiss: (action: DismissContentCoverAction) => {
-          if (this.appState.readingCanGoBack && action.reason === DismissReason.PRESS_BACK) {
-            this.appState.requestReadingBack();
-          } else {
-            action.dismiss();
-          }
+          action.dismiss();
         },
         onDisappear: () => {
-          this.appState.closeReading();
+          this.appState.folderPickOpen = false;
+        }
+      })
+      }
+      .width('100%')
+      .height('100%')
+      // Third full-screen layer (one cover per node): the body-image viewer
+      // sits above the reading and folder-pick covers.
+      .bindContentCover(this.appState.imageViewerOpen, this.ImageViewerCover(), {
+        enableSafeArea: true,
+        onWillDismiss: (action: DismissContentCoverAction) => {
+          action.dismiss();
+        },
+        onDisappear: () => {
+          this.appState.closeImageViewer();
         }
       })
     }
     .width('100%')
     .height('100%')
-    // Second full-screen layer on the root column (one bindContentCover per
-    // node): the folder target page. Leaving without the confirm bar writes
-    // nothing (zero-write dismiss).
-    .bindContentCover(this.appState.folderPickOpen, this.FolderPickCover(), {
+    // Fourth full-screen layer: the B站 player overlay sits above the image
+    // viewer cover, bound on its own wrapper node (one cover per node).
+    .bindContentCover(this.appState.videoViewerOpen, this.VideoViewerCover(), {
       enableSafeArea: true,
       onWillDismiss: (action: DismissContentCoverAction) => {
         action.dismiss();
       },
       onDisappear: () => {
-        this.appState.folderPickOpen = false;
-      }
-    })
-    }
-    .width('100%')
-    .height('100%')
-    // Outermost layer: the body-image viewer must sit above the reading cover,
-    // so it binds here rather than on either inner node.
-    .bindContentCover(this.appState.imageViewerOpen, this.ImageViewerCover(), {
-      enableSafeArea: true,
-      onWillDismiss: (action: DismissContentCoverAction) => {
-        action.dismiss();
-      },
-      onDisappear: () => {
-        this.appState.closeImageViewer();
+        this.appState.closeVideo();
       }
     })
   }
@@ -508,6 +524,16 @@ struct Index {
       request: this.appState.imageViewer,
       onClose: () => {
         this.appState.closeImageViewer();
+      }
+    })
+  }
+
+  @Builder
+  VideoViewerCover() {
+    VideoViewer({
+      request: this.appState.videoViewer,
+      onClose: () => {
+        this.appState.closeVideo();
       }
     })
   }

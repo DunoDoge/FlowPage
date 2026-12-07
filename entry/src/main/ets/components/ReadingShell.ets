@@ -8,7 +8,7 @@ import { BookmarkSource, ReadState } from '../common/Constants';
 import { ShareLink, ShareOut } from '../common/ShareOut';
 import { domainOf, isSameUrl, normalizeUrl } from '../common/UrlUtil';
 import { detectPlatform, isBilibiliOpusUrl, PlatformKind, samePlatformPage, xhsPageIdentity } from '../common/PlatformLink';
-import { openExternal } from '../common/OpenExternal';
+import { openExternal, openVideoBlock } from '../common/OpenExternal';
 import { decodeWebHtml } from '../common/WebHtmlCodec';
 import { platformFailure } from '../common/PlatformError';
 import { weiboPostBodyScript, weiboPostDocument } from '../common/WeiboDom';
@@ -19,7 +19,7 @@ import { ArticleExtractService } from '../core/service/ArticleExtractService';
 import { XhsExtractService } from '../core/service/XhsExtractService';
 import { BilibiliOpusExtractService } from '../core/service/BilibiliOpusExtractService';
 import { ArticleCodec } from '../core/service/ArticleCodec';
-import { ArticleDocument } from '../model/Article';
+import { ArticleBlock, ArticleDocument } from '../model/Article';
 import { ReaderPageLoader } from '../core/service/ReaderPageLoader';
 import { ReaderImageCache } from '../core/service/ReaderImageCache';
 import { Bookmark } from '../model/Bookmark';
@@ -461,11 +461,13 @@ export struct ReadingShell {
     }
     const weibo = detectPlatform(entry.url) === PlatformKind.WEIBO;
     // Weibo's page frame must never become the article; read the rendered
-    // post container first and refuse to snapshot the shell.
+    // post container first and refuse to snapshot the shell. Video/image-only
+    // posts carry no text, so block presence — not text — is the gate.
     let postDocument: ArticleDocument = new ArticleDocument();
     if (weibo) {
-      postDocument = weiboPostDocument(await this.weiboPostBodyFromWeb());
+      postDocument = weiboPostDocument(await this.weiboPostBodyFromWeb(), entry.url);
     }
+    const postHasBlocks = postDocument.blocks.length > 0;
     const postText = postDocument.plainText();
     let html = '';
     try {
@@ -496,13 +498,14 @@ export struct ReadingShell {
     const bilibiliOpus = isBilibiliOpusUrl(primaryUrl);
     // Opus reads the live global, not the DOM body, so a large page must not
     // trip the generic HTML size guard before the state probe runs.
-    if (postText.length === 0 && !bilibiliOpus &&
+    if (!postHasBlocks && !bilibiliOpus &&
       (html.length === 0 || html.length > MAX_WEB_HTML)) {
       return outcome;
     }
     const identity = xhsPageIdentity(primaryUrl, baseUrl);
     if (identity.candidate) {
-      const extraction = await XhsExtractService.extractAsync(html, identity.noteId);
+      // primaryUrl keeps the xsec_token the video card's play page needs.
+      const extraction = await XhsExtractService.extractAsync(html, identity.noteId, primaryUrl);
       if (extraction === undefined) {
         return outcome;
       }
@@ -532,7 +535,7 @@ export struct ReadingShell {
       }
     }
     let article: ArticleDocument = new ArticleDocument();
-    if (postText.length > 0) {
+    if (postHasBlocks) {
       article = postDocument;
     } else if (!weibo) {
       article = await ArticleExtractService.extractAsync(html, entry.title, baseUrl);
@@ -1317,6 +1320,9 @@ export struct ReadingShell {
         onClose: () => this.back(),
         onOpenLink: (url: string) => {
           this.pushReaderLink(url);
+        },
+        onOpenVideo: (block: ArticleBlock) => {
+          openVideoBlock(block);
         },
         onOpenBrowser: () => {
           this.switchToBrowser();

@@ -3,6 +3,7 @@ import platformLinkTest from './PlatformLink.test';
 import blockedPageTest from './BlockedPage.test';
 import xhsNoteTest from './XhsNote.test';
 import bilibiliOpusTest from './BilibiliOpus.test';
+import bilibiliMetadataTest from './BilibiliMetadata.test';
 
 export default function testsuite() {
   localUnitTest();
@@ -10,4 +11,5 @@ export default function testsuite() {
   blockedPageTest();
   xhsNoteTest();
   bilibiliOpusTest();
+  bilibiliMetadataTest();
 }

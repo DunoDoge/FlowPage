@@ -110,6 +110,86 @@ export default function bilibiliOpusTest() {
       expect(parseBilibiliOpus('') === undefined).assertTrue();
     });
 
+    it('parsesVideoModuleIntoLeadingVideoBlock', 0, () => {
+      const state = '{"detail":{"id_str":"1","modules":[' +
+        '{"module_type":"MODULE_TYPE_VIDEO","module_content":{"archive":{' +
+        '"aid":170001,"bvid":"BV1GJ411x7h7","cid":279847,"title":"视频标题",' +
+        '"cover":"http://i2.hdslb.com/bfs/archive/v.jpg","desc":"视频简介\\n第二行","duration":315,' +
+        '"stat":{"aid":170001,"view":100},"dimension":{"width":1920,"height":1080}}}},' +
+        '{"module_type":"MODULE_TYPE_CONTENT","module_content":{"paragraphs":[' +
+        '{"para_type":1,"text":{"nodes":[' +
+        '{"type":"TEXT_NODE_TYPE_WORD","word":{"words":"视频动态的正文"}}]}}]}}' +
+        ']}}';
+      const extraction = parseBilibiliOpus(state);
+      expect(extraction !== undefined).assertTrue();
+      if (extraction === undefined) {
+        return;
+      }
+      expect(extraction.article.blocks.length).assertEqual(2);
+      const video = extraction.article.blocks[0];
+      expect(video.type).assertEqual(ArticleBlockType.VIDEO);
+      expect(video.videoPlatform).assertEqual('platform:bilibili');
+      expect(video.videoVid).assertEqual('BV1GJ411x7h7');
+      expect(video.videoPageUrl).assertEqual('https://player.bilibili.com/player.html?bvid=BV1GJ411x7h7');
+      expect(video.videoCover).assertEqual('https://i2.hdslb.com/bfs/archive/v.jpg');
+      expect(video.videoTitle).assertEqual('视频标题');
+      expect(video.videoDuration).assertEqual(315);
+      expect(video.videoDesc).assertEqual('视频简介\n第二行');
+      expect(extraction.article.blocks[1].type).assertEqual(ArticleBlockType.PARAGRAPH);
+    });
+
+    it('parsesVideoOnlyDynamic', 0, () => {
+      const state = '{"detail":{"id_str":"1","modules":[' +
+        '{"module_type":"MODULE_TYPE_TITLE","module_title":{"text":"纯视频动态"}},' +
+        '{"module_type":"MODULE_TYPE_VIDEO","module_content":{"archive":{' +
+        '"aid":170001,"bvid":"BV1GJ411x7h7","title":"视频标题",' +
+        '"cover":"https://i2.hdslb.com/bfs/archive/v.jpg","duration":315}}}' +
+        ']}}';
+      const extraction = parseBilibiliOpus(state);
+      expect(extraction !== undefined).assertTrue();
+      if (extraction === undefined) {
+        return;
+      }
+      expect(extraction.title).assertEqual('纯视频动态');
+      expect(extraction.article.blocks.length).assertEqual(1);
+      expect(extraction.article.blocks[0].type).assertEqual(ArticleBlockType.VIDEO);
+    });
+
+    it('fallsBackToFlatVideoShapeAndAidIdentity', 0, () => {
+      const state = '{"detail":{"id_str":"1","modules":[' +
+        '{"module_type":"MODULE_TYPE_VIDEO","module_content":{' +
+        '"aid":170001,"title":"旧形态视频","cover":"//i2.hdslb.com/bfs/archive/f.jpg","duration":42}}' +
+        ']}}';
+      const extraction = parseBilibiliOpus(state);
+      expect(extraction !== undefined).assertTrue();
+      if (extraction === undefined) {
+        return;
+      }
+      const video = extraction.article.blocks[0];
+      expect(video.videoVid).assertEqual('av170001');
+      expect(video.videoPageUrl).assertEqual('https://player.bilibili.com/player.html?aid=170001');
+      expect(video.videoCover).assertEqual('https://i2.hdslb.com/bfs/archive/f.jpg');
+    });
+
+    it('dedupesRepeatedVideosAndSkipsIdentityless', 0, () => {
+      const state = '{"detail":{"id_str":"1","modules":[' +
+        '{"module_type":"MODULE_TYPE_VIDEO","module_content":{"archive":{' +
+        '"aid":170001,"bvid":"BV1GJ411x7h7","title":"v","cover":"","duration":1}}},' +
+        '{"module_type":"MODULE_TYPE_VIDEO","module_content":{"archive":{' +
+        '"aid":170001,"bvid":"BV1GJ411x7h7","title":"v","cover":"","duration":1}}},' +
+        '{"module_type":"MODULE_TYPE_VIDEO","module_content":{"archive":{' +
+        '"title":"no identity"}}}' +
+        ']}}';
+      const extraction = parseBilibiliOpus(state);
+      expect(extraction !== undefined).assertTrue();
+      if (extraction === undefined) {
+        return;
+      }
+      const videos = extraction.article.blocks.filter((block) =>
+        block.type === ArticleBlockType.VIDEO);
+      expect(videos.length).assertEqual(1);
+    });
+
     it('serviceSyncFallbackExtracts', 0, () => {
       const extraction = BilibiliOpusExtractService.extractSync(WWW_STATE);
       expect(extraction !== undefined).assertTrue();
