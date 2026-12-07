@@ -309,7 +309,7 @@ Index (breakpoint 700/1000vp) ─▶ StreamHome / DetailContent / TagsPage / Syn
   （出现过 6.7–8.1 s 假阻塞），心跳采样必须在无并发 hdc 操作的静默窗口；`uitest keyEvent`（ESC）在长会话
   后可能被系统焦点吞掉，UI 驱动 pop 用界面「返回」按钮。
 - 本节性能数字是当前权威口径（易变数字唯一维护点）；复测方法与各轮原始数据见
-  `docs/records/05-browser-link-reading.md` 与 `openspec/changes/archive/reader-perf-round3/`。
+  `docs/records/05-browser-link-reading.md` 与 `openspec/changes/archive/2026-10-26-reader-perf-round3/`。
 
 ## 代码约定
 
