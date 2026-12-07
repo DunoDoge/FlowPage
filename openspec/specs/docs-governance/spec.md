@@ -65,7 +65,7 @@
 #### Scenario: 旧 spec 目录收编
 
 - **WHEN** 本变更落地后检查仓库根
-- **THEN** `spec/` 目录与 `spec/feature.json` 不存在，`openspec/changes/archive/reader-perf-round3/` 下可找到原三件套（spec/plan/tasks）
+- **THEN** `spec/` 目录与 `spec/feature.json` 不存在，`openspec/changes/archive/2026-10-26-reader-perf-round3/` 下可找到该变更的标准 OpenSpec 归档（proposal / design / specs / tasks）
 
 #### Scenario: 新变更自带项目约束
 

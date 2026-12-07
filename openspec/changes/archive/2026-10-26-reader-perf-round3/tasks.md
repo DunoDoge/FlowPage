@@ -1,8 +1,9 @@
-# Tasks: 阅读页性能第三轮优化（reader-perf-round3）
+# Tasks
 
-**Input**: Design documents from `spec/reader-perf-round3/`（plan.md + spec.md）  
-**Prerequisites**: plan.md (required), spec.md (required for user stories)  
-**Tests**: 设备端新增用例由 spec FR-007/SC-005 明确要求（新增用例计入总数并同步文档），故包含测试任务。  
+阅读页性能第三轮优化（reader-perf-round3）。本清单为 2026-10-24–26 执行的历史记录，冻结快照，按用户故事分阶段；全程遵守「先测量 → 一次只改一项 → 单独验证」。
+
+**Input**: 设计文档见本目录 `design.md` 与 `specs/reader-perf/spec.md`（原 Kiro 三件套 `spec/plan/tasks` 已重组归档）。  
+**Tests**: 设备端新增用例由 spec 需求「逐项单独验证与门禁」明确要求（新增用例计入总数并同步文档），故包含测试任务。  
 **Organization**: 按用户故事分组；全程遵守「先测量 → 一次只改一项 → 单独验证」。
 
 ## Format: `[ID] [P?] [Story] Description`
