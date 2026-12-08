@@ -298,6 +298,75 @@ export default function readerImageTest() {
       expect(withPage.blocks[0].videoCover).assertEqual('https://wx2.sinaimg.cn/mw2000/poster.jpg');
     });
 
+    it('dedupesWeiboCoverImageByBasenameAcrossVariants', 0, () => {
+      // The content climb collected the orj360 cover; the player-area
+      // fallback resolved its mw2000 sibling on another wx subdomain — the
+      // shared basename means the picture belongs to the video card only.
+      const raw = '视频首发' + '\u001F' +
+        'https://wx1.sinaimg.cn/orj360/cover.jpg' + '\u001E' +
+        'https://wx2.sinaimg.cn/mw2000/pic.jpg' + '\u001F' +
+        'https://wx3.sinaimg.cn/mw2000/cover.jpg' + '\u001F' + '88';
+      const document = weiboPostDocument(raw, 'https://weibo.com/1642591402/NabcdEfGh');
+      expect(document.blocks.length).assertEqual(3);
+      expect(document.blocks[0].type).assertEqual(ArticleBlockType.PARAGRAPH);
+      expect(document.blocks[1].type).assertEqual(ArticleBlockType.IMAGE);
+      expect(document.blocks[1].imageUrl).assertEqual('https://wx2.sinaimg.cn/mw2000/pic.jpg');
+      expect(document.blocks[2].type).assertEqual(ArticleBlockType.VIDEO);
+      expect(document.blocks[2].videoCover).assertEqual('https://wx3.sinaimg.cn/mw2000/cover.jpg');
+      expect(document.blocks[2].videoDuration).assertEqual(88);
+    });
+
+    it('stripsQueryAndCaseWhenMatchingWeiboCoverBasename', 0, () => {
+      const raw = '视频' + '\u001F' +
+        'https://wx1.sinaimg.cn/mw2000/cover.JPG?from=detail#ref' + '\u001F' +
+        'https://wx2.sinaimg.cn/large/cover.jpg' + '\u001F' + '61';
+      const document = weiboPostDocument(raw, 'https://weibo.com/1642591402/NabcdEfGh');
+      expect(document.blocks.length).assertEqual(2);
+      expect(document.blocks[0].type).assertEqual(ArticleBlockType.PARAGRAPH);
+      expect(document.blocks[1].type).assertEqual(ArticleBlockType.VIDEO);
+      expect(document.blocks[1].videoCover).assertEqual('https://wx2.sinaimg.cn/large/cover.jpg');
+    });
+
+    it('keepsWeiboImagesWithoutVideoBlock', 0, () => {
+      // Same basename, different subdomain, but no video: nothing to move
+      // the picture onto, so both content images stay.
+      const raw = '纯图文' + '\u001F' +
+        'https://wx1.sinaimg.cn/orj360/a.jpg' + '\u001E' +
+        'https://wx2.sinaimg.cn/mw2000/a.jpg';
+      const document = weiboPostDocument(raw);
+      expect(imagesOf(document).length).assertEqual(2);
+    });
+
+    it('assemblesVideoBlockFromPlayerCoverFallback', 0, () => {
+      // The player cover img carries a cover-named class, so the content
+      // climb skips it (isPic) and the poster segment holds the fallback
+      // result instead; the images segment stays empty.
+      const raw = '视频正文' + '\u001F' + '' + '\u001F' +
+        '//wx2.sinaimg.cn/orj360/cover.jpg' + '\u001F' + '61.4';
+      const body = parseWeiboPostBody(raw);
+      expect(body.hasVideo).assertTrue();
+      expect(body.images.length).assertEqual(0);
+      expect(body.videoPoster).assertEqual('https://wx2.sinaimg.cn/mw2000/cover.jpg');
+      expect(body.videoDuration).assertEqual(61);
+      const document = weiboPostDocument(raw, 'https://weibo.com/1642591402/NabcdEfGh');
+      expect(document.blocks.length).assertEqual(2);
+      expect(document.blocks[0].type).assertEqual(ArticleBlockType.PARAGRAPH);
+      expect(document.blocks[1].type).assertEqual(ArticleBlockType.VIDEO);
+      expect(document.blocks[1].videoCover).assertEqual('https://wx2.sinaimg.cn/mw2000/cover.jpg');
+    });
+
+    it('keepsWeiboVideoBlockWhenCoverUnavailable', 0, () => {
+      // Poster attribute and player-area cover both missing: the card keeps
+      // a readable placeholder instead of failing the extraction.
+      const raw = '视频正文' + '\u001F' + '' + '\u001F' + '' + '\u001F' + '61';
+      const document = weiboPostDocument(raw, 'https://weibo.com/1642591402/NabcdEfGh');
+      expect(document.blocks.length).assertEqual(2);
+      expect(document.blocks[0].type).assertEqual(ArticleBlockType.PARAGRAPH);
+      expect(document.blocks[1].type).assertEqual(ArticleBlockType.VIDEO);
+      expect(document.blocks[1].videoCover).assertEqual('');
+      expect(document.blocks[1].videoDuration).assertEqual(61);
+    });
+
     it('derivesStableImageKeysAndExtensions', 0, () => {
       const url = 'https://wx1.sinaimg.cn/mw2000/a.jpg';
       const key = ReaderImageCache.fileKeyOf(url);

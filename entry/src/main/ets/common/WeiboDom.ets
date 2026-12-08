@@ -1,10 +1,12 @@
 // Weibo renders its detail page in JS behind a visitor gate, so the raw HTML
 // is a shell and container guessing from it is unreliable. The probe runs
-// inside the rendered page: it picks the post container first, then reads both
-// text and images from that same node, so comment and recommendation frames can
-// never contribute either. The chrome-line filter then runs here on the
-// returned text. When no post container exists the caller must treat the run
-// as failed rather than snapshot the whole page.
+// inside the rendered page: it picks the post text container first, collects
+// pictures from the surrounding post card (ancestors first, the container
+// itself as fallback for variants that nest the picture grid in it), resolves
+// the video cover from the player area, and never climbs past the post card,
+// so comment and recommendation frames cannot contribute. The chrome-line
+// filter then runs here on the returned text. When no post container exists
+// the caller must treat the run as failed rather than snapshot the whole page.
 import { ArticleBlock, ArticleDocument } from '../model/Article';
 import { PlatformKind, platformKindTag } from './PlatformLink';
 import { decodeBridgeIfEscaped } from './WebBridge';
@@ -17,12 +19,17 @@ const CHROME_EXACT: string[] = [
   '文娱', '社会', '科技', '生活', '体育', 'ACG', '同城', '返回', '公开', '/',
   'Video Player is loading.', 'Loaded: 0%', 'This is a modal window.',
   'Beginning of dialog window. Escape will cancel and close the window.',
-  'End of dialog window.', '按住画面可移动小窗'
+  'End of dialog window.', '按住画面可移动小窗', '播放视频'
 ];
 const CHROME_PREFIX: string[] = [
   'Current Time ', 'Duration ', 'TextColor ', 'Opacity ', 'Caption Area ',
   'Font Size ', '抱歉，该昵称目前不存在'
 ];
+// The wbpro variant nests the whole player inside the text container, so its
+// overlay rides along the post text: the duration stamp and the view counter
+// arrive as standalone lines and must be dropped before paragraph assembly.
+const CHROME_DURATION_REG: RegExp = new RegExp('^\\d{1,2}(:\\d{2}){1,2}(\\.\\d+)?$');
+const CHROME_VIEWCOUNT_REG: RegExp = new RegExp('^\\d[\\d,]*(\\.\\d+)?[万亿wW]?次(观看|播放)$');
 // A real post carries at least one letter/digit/CJK char. A quote-only or
 // punctuation-only string is page chrome (e.g. a visit-gated quote
 // placeholder) and must never be written as the article.
@@ -80,22 +87,40 @@ export function weiboPostBodyScript(): string {
       if(node)break;
     }
     if(!node)return '';
-    // Pictures live in a sibling container of the text node (m.weibo.cn:
-    // .woo-picture/.weibo-media; weibo.com: .picture/media-prev), so climb to
-    // the nearest ancestor that owns a picture area and read images there.
+    // Pictures live in a sibling container of the text node on most variants
+    // (m.weibo.cn: .woo-picture/.weibo-media; weibo.com: .picture/media-prev),
+    // but the wbpro variant nests the picture grid inside the text container —
+    // the two-phase collection below covers both shapes.
     function isPic(img){
       var names=((img.getAttribute('class')||'')+' '+(img.getAttribute('id')||'')).toLowerCase();
       if(/(^|[\\s_-])(emoji|emoticon|avatar|portrait|qrcode|player|video|cover)([\\s_-]|$)/.test(names))return false;
       var src=((img.getAttribute('src')||'')+' '+((img.getAttribute('data-src')||'')+'')).toLowerCase();
+      // h5.sinaimg.cn serves Weibo UI assets (vip badges, timeline card
+      // decorations); post media lives on wx*/ww* subdomains only.
+      if(src.indexOf('h5.sinaimg.cn')>=0)return false;
       return src.indexOf('sinaimg.cn')>=0;
     }
-    function collect(el){
+    // The post card bounds every climb: beyond it live recommendation and
+    // comment panels whose media must never join the post (wbpro cards are
+    // <article class="woo-panel-main">).
+    function isCard(el){
+      return el.tagName==='ARTICLE'||
+        String(el.getAttribute('class')||'').indexOf('woo-panel-main')>=0;
+    }
+    function collect(el,skipInside){
       var out=[],seen={};
       if(!el)return out;
       var imgs=el.querySelectorAll('img');
       for(var k=0;k<imgs.length;k++){
         var img=imgs[k];
         if(!isPic(img))continue;
+        // In the outside-node phase, inline imgs inside the text container
+        // (link icons, inline emoji) are text decorations; skipping them
+        // also keeps the climb from stopping at the text node before it
+        // reaches the sibling picture area. The inside-node fallback drops
+        // the skip so variants that nest the picture grid in the text
+        // container keep their real pictures.
+        if(skipInside&&node.contains(img))continue;
         var src=((img.getAttribute('src')||'')+'').trim();
         if(src.length===0)src=((img.getAttribute('data-src')||'')+'').trim();
         if(src.length===0||seen[src])continue;
@@ -104,16 +129,24 @@ export function weiboPostBodyScript(): string {
       }
       return out;
     }
+    // Phase 1 climbs the text container's ancestors (sibling picture areas)
+    // with the inline exclusion on and stops at the post card; phase 2 falls
+    // back to the text container itself for variants that nest the picture
+    // grid there, letting isPic filter decorations on its own.
     var images=[],holder=node;
     var nodeText=textOf(node);
     for(var d=0;d<4&&holder;d++){
       if(d>0&&textOf(holder).length>nodeText.length*3+200)break;
-      images=collect(holder);
+      images=collect(holder,true);
       if(images.length>0)break;
+      if(isCard(holder))break;
       holder=holder.parentElement;
     }
-    // A video post owns a <video> element in the same card; no cover-image
-    // class fallback (cover-named classes are common on non-video cards).
+    if(images.length===0)images=collect(node,false);
+    // A video post owns a <video> element in the same card. Weibo's player
+    // often leaves the poster attribute empty (the cover is a plain img in
+    // the player area), so resolve the cover from the rendered image when
+    // the attribute is missing.
     function videoOf(el){
       if(!el)return null;
       var vids=el.querySelectorAll('video');
@@ -121,14 +154,48 @@ export function weiboPostBodyScript(): string {
       var v=vids[0];
       var dur=parseFloat(v.duration);
       if(isNaN(dur)||dur<0)dur=parseFloat(v.getAttribute('duration')||'0')||0;
-      return {poster:((v.getAttribute('poster')||'')+'').trim(),dur:dur};
+      return {el:v,poster:((v.getAttribute('poster')||'')+'').trim(),dur:dur};
+    }
+    // Cover lookup walks up from the <video> only (≤5 levels, same text
+    // guard as the other climbs), so cover-named classes elsewhere in the
+    // card cannot leak in. Candidate classes are checked with the opposite
+    // bias of isPic: cover/poster-named classes mark the cover here.
+    // Candidates must be post media on sinaimg (never h5 UI assets — a vip
+    // badge as fallback cover is worse than an empty one). The wbpro variant
+    // nests the whole player inside the text container, so the text-container
+    // exclusion must not apply here — the player-area bounds and the class
+    // gates are the only filters.
+    function coverImgOf(v){
+      var p=v.parentElement;
+      for(var d3=0;d3<5&&p;p=p.parentElement,d3++){
+        if(d3>0&&textOf(p).length>nodeText.length*3+200)break;
+        var imgs=p.querySelectorAll('img');
+        var fallback='';
+        for(var k=0;k<imgs.length;k++){
+          var img=imgs[k];
+          var names=((img.getAttribute('class')||'')+' '+(img.getAttribute('id')||'')).toLowerCase();
+          if(/(^|[\\s_-])(emoji|emoticon|avatar|portrait|qrcode)([\\s_-]|$)/.test(names))continue;
+          var src=((img.getAttribute('src')||'')+'').trim();
+          if(src.length===0)src=((img.getAttribute('data-src')||'')+'').trim();
+          if(src.indexOf('http://')!==0&&src.indexOf('https://')!==0&&src.indexOf('//')!==0)continue;
+          var low=src.toLowerCase();
+          if(low.indexOf('sinaimg.cn')<0||low.indexOf('h5.sinaimg.cn')>=0)continue;
+          if(names.indexOf('cover')>=0||names.indexOf('poster')>=0)return src;
+          if(!fallback)fallback=src;
+        }
+        if(fallback)return fallback;
+        if(isCard(p))break;
+      }
+      return '';
     }
     var video=null,vh=node;
     for(var d2=0;d2<4&&!video&&vh;d2++){
       if(d2>0&&textOf(vh).length>nodeText.length*3+200)break;
       video=videoOf(vh);
+      if(!video&&isCard(vh))break;
       vh=vh.parentElement;
     }
+    if(video&&video.poster.length===0)video.poster=coverImgOf(video.el);
     var out=textOf(node)+String.fromCharCode(31)+images.join(String.fromCharCode(30));
     if(video)out+=String.fromCharCode(31)+video.poster+String.fromCharCode(31)+Math.max(0,Math.round(video.dur));
     return out;
@@ -227,16 +294,45 @@ export function normalizeWeiboImageUrl(raw: string): string {
   return url.split('/orj360/').join('/mw2000/');
 }
 
+// Sinaimg size variants (orj360/large/mw2000) and wx* sibling subdomains all
+// serve the same file, so the cover resolves to the same basename even when
+// the collected URL differs in size path or host. Compare by basename after
+// normalizeWeiboImageUrl has collapsed the upgrade paths.
+function imageBasenameOf(url: string): string {
+  let path = url;
+  const query = path.indexOf('?');
+  if (query >= 0) {
+    path = path.substring(0, query);
+  }
+  const hash = path.indexOf('#');
+  if (hash >= 0) {
+    path = path.substring(0, hash);
+  }
+  const slash = path.lastIndexOf('/');
+  return (slash >= 0 ? path.substring(slash + 1) : path).toLowerCase();
+}
+
 // The video block's play page is the post URL itself (appUriOf derives the
 // weibo app uri from it); without one the card cannot open, so it is skipped.
 export function weiboPostDocument(raw: string, pageUrl: string = ''): ArticleDocument {
   const body = parseWeiboPostBody(raw);
   const cleaned = cleanWeiboPostText(body.text);
   const document = ArticleDocument.fromPlainText(cleaned);
+  const willRenderVideo = body.hasVideo && pageUrl.length > 0;
+  // The cover was resolved from the player area, which the content-picture
+  // climb may also reach: drop the content image that is the cover itself so
+  // the video card does not duplicate it as a standalone picture above.
+  // Only when the video block will exist — without a play page the image
+  // stays as a content picture instead of being dropped with no replacement.
+  const coverName = willRenderVideo && body.videoPoster.length > 0 ?
+    imageBasenameOf(body.videoPoster) : '';
   for (let i = 0; i < body.images.length && i < MAX_WEIBO_IMAGES; i++) {
+    if (coverName.length > 0 && imageBasenameOf(body.images[i]) === coverName) {
+      continue;
+    }
     document.blocks.push(ArticleBlock.image(body.images[i], '', 0, 0));
   }
-  if (body.hasVideo && pageUrl.length > 0) {
+  if (willRenderVideo) {
     document.blocks.push(ArticleBlock.video(platformKindTag(PlatformKind.WEIBO),
       pageUrl, '', body.videoPoster, firstLineOf(cleaned), body.videoDuration));
   }
@@ -254,7 +350,10 @@ export function cleanWeiboPostText(text: string): string {
     return '';
   }
   const decoded = decodeLiteralBreaks(text);
-  const normalized = decoded.split('\r\n').join('\n').split('\r').join('\n');
+  // Zero-width spaces and the BOM sneak between glyphs and poison search and
+  // highlight; the zero-width joiner stays (emoji sequences depend on it).
+  const zeroStripped = decoded.split('\u200B').join('').split('\uFEFF').join('');
+  const normalized = zeroStripped.split('\r\n').join('\n').split('\r').join('\n');
   const lines = normalized.split('\n');
   const kept: string[] = [];
   let lastBlank = false;
@@ -322,6 +421,9 @@ function isChromeLine(line: string): boolean {
     if (line.indexOf(CHROME_PREFIX[i]) === 0) {
       return true;
     }
+  }
+  if (CHROME_DURATION_REG.test(line) || CHROME_VIEWCOUNT_REG.test(line)) {
+    return true;
   }
   return false;
 }

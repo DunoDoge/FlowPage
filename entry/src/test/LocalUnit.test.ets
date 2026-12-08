@@ -386,7 +386,8 @@ export default function localUnitTest() {
         '体育\nACG\n同城\n返回\n经济日报\n公开\n26-11-26 19:58\n来自 微博网页版\n' +
         '#安大副校长付某被免职# 正文第一段。\n正文第二段。\n' +
         '抱歉，该昵称目前不存在哦(*^__^*)\nVideo Player is loading.\nLoaded: 0%\n' +
-        'Current Time 00:00\nDuration 00:00\nThis is a modal window.\n按住画面可移动小窗';
+        'Current Time 00:00\nDuration 00:00\nThis is a modal window.\n按住画面可移动小窗\n' +
+        '播放视频\n00:41\n55.6万次观看\n1,234次播放';
       const clean = cleanWeiboPostText(raw);
       expect(clean.indexOf('正文第一段')).assertLargerOrEqual(0);
       expect(clean.indexOf('正文第二段')).assertLargerOrEqual(0);
@@ -395,7 +396,37 @@ export default function localUnitTest() {
       expect(clean.indexOf('Video Player')).assertEqual(-1);
       expect(clean.indexOf('抱歉，该昵称')).assertEqual(-1);
       expect(clean.indexOf('按住画面')).assertEqual(-1);
+      // Player overlay nested inside the text container (wbpro variant).
+      expect(clean.indexOf('播放视频')).assertEqual(-1);
+      expect(clean.indexOf('00:41')).assertEqual(-1);
+      expect(clean.indexOf('55.6万次观看')).assertEqual(-1);
+      expect(clean.indexOf('1,234次播放')).assertEqual(-1);
       expect(weiboPostBodyScript().indexOf('feed_list_content')).assertLargerOrEqual(0);
+    });
+
+    it('keepsWeiboScriptContainmentAndCoverFallbackFragments', 0, () => {
+      const script = weiboPostBodyScript();
+      // Phase-1 collection skips inline imgs inside the text container; the
+      // inside-node fallback pass drops that skip for variants that nest the
+      // picture grid in the text container.
+      expect(script.indexOf('node.contains(img)')).assertLargerOrEqual(0);
+      expect(script.indexOf('collect(node,false)')).assertLargerOrEqual(0);
+      // Every climb stops at the post card — recommendation panels beyond
+      // it must not contribute pictures, covers or videos.
+      expect(script.indexOf('woo-panel-main')).assertLargerOrEqual(0);
+      // An empty poster attribute falls back to the rendered player cover.
+      expect(script.indexOf('coverImgOf(video.el)')).assertLargerOrEqual(0);
+      // h5.sinaimg.cn is Weibo's UI-asset CDN (vip badges, timeline cards);
+      // post media lives on wx*/ww* — both collectors must block it.
+      expect(script.indexOf('h5.sinaimg.cn')).assertLargerOrEqual(0);
+    });
+
+    it('stripsZeroWidthSpacesButKeepsJoiner', 0, () => {
+      // Zero-width spaces / BOM between glyphs poison search and highlight.
+      expect(cleanWeiboPostText('正\u200B文内\uFEFF容')).assertEqual('正文内容');
+      // The zero-width joiner is meaningful inside emoji sequences.
+      const joined = cleanWeiboPostText('做法\u200D一样');
+      expect(joined.indexOf('\u200D')).assertLargerOrEqual(0);
     });
 
     it('rejectsQuoteOnlyWeiboPostText', 0, () => {
