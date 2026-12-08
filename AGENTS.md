@@ -198,9 +198,7 @@ Index (breakpoint 700/1000vp) ─▶ StreamHome / DetailContent / TagsPage / Syn
   落 `filesDir/snapshots/images/<bookmarkId>/<16位稳定哈希>.<ext>`（临时阅读页固定用 `ReaderImageCache.TEMP_OWNER = 'temp'` 目录，勿按随机 UUID 扩散）；扩展名由 URL 后缀或 `wx_fmt` 推导（默认 jpg），
   解码按内容嗅探——哈希必须同步可算，勿改回异步 SHA-256。目录随 `SnapshotStore.removeById`/`clearAll` 清理
   （彻底删除、过期清理、清空三处全覆盖）。渲染用本地 `file://` URI，宽高已知按 `aspectRatio` 占位，未知先
-  1.5 占位、解码后一次重排；失败占位可点重试；占位文案 `copyOption(CopyOptions.None)`，不进入选择复制。微博注入脚本 `weiboPostBodyScript()` 改为「先选正文节点，再从
-  最近含配图容器的祖先卡片取图片」（微博配图与文本是**同级**容器，只扫文本节点会整组漏图；祖先文本超过正文
-  3 倍 + 200 字即停，防爬进动态流），以 `\u001F`/`\u001E` 分隔符返回（ArkTS 严格子集，勿改用 JSON 断言解析）；
+  1.5 占位、解码后一次重排；失败占位可点重试；占位文案 `copyOption(CopyOptions.None)`，不进入选择复制。微博注入脚本 `weiboPostBodyScript()` 配图收集为两阶段（真机验证）：第一阶段带文字容器包含性排除（`node.contains(img)` 即跳过）沿祖先爬升取配图区域，行内 icon/表情与文字一体、不产出为图片块也不在第一层短路真实配图；配图区域无图时第二阶段回落收集文字容器内配图——wbpro 变体把配图网格嵌在文字容器内，勿按「配图与文本恒同级容器」旧假设改回扁平排除（会整组丢图）。两条收集路径与封面候选均封堵 `h5.sinaimg.cn` 静态 UI 资产域（vip 徽章/时间线卡片装饰在此域，真实配图 16/16 在 `wx*.sinaimg.cn`，真机取证）；爬升以帖子卡片（`ARTICLE`/`woo-panel-main`）为界，祖先文本超过正文 3 倍 + 200 字即停，防爬进动态流。视频封面「`<video>` poster 属性优先、缺失时回落播放器区域实际渲染的封面图」——封面扫描不设文字容器排除（wbpro 整个播放器嵌在文字容器内），`weiboPostDocument` 按 basename（路径末段小写、去 query/hash）去重与封面同源的配图，封面只归属视频块、不重复成独立图片块；`cleanWeiboPostText` 另剥 wbpro 播放器浮层行（「播放视频」、纯时长、观看数/播放数正则）与零宽空格/BOM（零宽连接符保留，emoji 序列依赖）。以 `\u001F`/`\u001E` 分隔符返回（ArkTS 严格子集，勿改用 JSON 断言解析）；
   **`runJavaScriptExt` 的返回值是 JSON 转义串**——控制符变字面量 `\u001F`、引号变 `\"`、换行变 `\n`，且整串可能被
   一层 JSON 引号包裹（正文首字与最后一张图尾各带一个 `"`）；`parseWeiboPostBody` 检测到标记后先整体还原、再
   `stripBridgeWrapper` 去掉外层引号、每个图片段再 `trimImagePart` 兜底（不处理则最后一张图带尾引号、所有尺寸档 404，
