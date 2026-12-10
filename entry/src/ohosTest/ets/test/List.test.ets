@@ -20,6 +20,7 @@ import shareOutTest from './ShareOut.test'
 import toastTest from './Toast.test'
 import platformLinkTest from './PlatformLink.test'
 import platformIntakeTest from './PlatformIntake.test'
+import douyinNoteTest from './DouyinNote.test'
 import webExtractPlannerTest from './WebExtractPlanner.test'
 
 export default function testsuite() {
@@ -45,5 +46,6 @@ export default function testsuite() {
   toastTest()
   platformLinkTest()
   platformIntakeTest()
+  douyinNoteTest()
   webExtractPlannerTest()
 }

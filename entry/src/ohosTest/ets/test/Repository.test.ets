@@ -19,6 +19,7 @@ import {
   CardSnapshot
 } from '../../../main/ets/core/service/CardSnapshot';
 import { SnapshotStore } from '../../../main/ets/core/service/SnapshotStore';
+import { MetadataApplyResult } from '../../../main/ets/model/MetadataResult';
 import { normalizeUrl, extractAllUrls } from '../../../main/ets/common/UrlUtil';
 
 function joinedSegments(segments: HighlightSegment[]): string {
@@ -104,6 +105,42 @@ export default function repositoryTest() {
       expect(batch.skipped).assertEqual(0);
       const all = await new BookmarkDao().listAll(false);
       expect(all.length).assertEqual(1);
+    });
+
+    it('applyMetadataShortCircuitsDouyinErrorShell', 0, async () => {
+      const dao = new BookmarkDao();
+      const bookmark = Bookmark.create(
+        'https://www.iesdouyin.com/share/video/7715721874362651237/',
+        '在抖音记录美好生活20261207 - 抖音',
+        BookmarkSource.MANUAL
+      );
+      bookmark.description = '抱歉出错了，请尝试在抖音内观看';
+      await dao.insert(bookmark);
+      const result = await FlowRepository.get().applyMetadata(bookmark.id);
+      expect(result).assertEqual(MetadataApplyResult.FAILED);
+      const row = await dao.findById(bookmark.id);
+      expect(row !== undefined).assertTrue();
+      expect(row!.title).assertEqual('在抖音记录美好生活20261207 - 抖音');
+      expect(row!.description).assertEqual('抱歉出错了，请尝试在抖音内观看');
+      expect(row!.snapshotStatus).assertEqual(bookmark.snapshotStatus);
+      expect(row!.rev).assertEqual(bookmark.rev);
+    });
+
+    it('douyinIntakeStaysFailOpen', 0, async () => {
+      const outcome = await FlowRepository.get().saveUrl(
+        'https://www.douyin.com/video/7301234567890123456',
+        '',
+        [],
+        '',
+        BookmarkSource.SHARE
+      );
+      expect(outcome.created).assertTrue();
+      expect(outcome.bookmark.url).assertEqual('https://www.douyin.com/video/7301234567890123456');
+      const metadata = await FlowRepository.get().applyMetadata(outcome.bookmark.id);
+      expect(metadata).assertEqual(MetadataApplyResult.FAILED);
+      const row = await new BookmarkDao().findById(outcome.bookmark.id);
+      expect(row !== undefined).assertTrue();
+      expect(row!.title).assertEqual('douyin.com');
     });
 
     it('highlightsKeywordSegments', 0, () => {
@@ -476,6 +513,111 @@ export default function repositoryTest() {
       }
       const offWrote = await FlowRepository.get().applyWebExtract(off.bookmark.id, document, '页面标题');
       expect(offWrote).assertFalse();
+    });
+
+    it('applyWebExtractMergesTagsIdempotently', 0, async () => {
+      const outcome = await FlowRepository.get().saveUrl(
+        'https://webtags.example.com/a', '', [], '', BookmarkSource.MANUAL
+      );
+      expect(outcome.created).assertTrue();
+      const document = ArticleDocument.of([ArticleBlock.of(ArticleBlockType.PARAGRAPH, 0, '正文')]);
+      const first = await FlowRepository.get().applyWebExtract(outcome.bookmark.id, document,
+        '页面标题', ['甲', '乙']);
+      expect(first).assertTrue();
+      const found = await FlowRepository.get().get(outcome.bookmark.id);
+      expect(found === undefined).assertFalse();
+      if (found === undefined) {
+        return;
+      }
+      // BookmarkDao.loadTags reads back name-sorted (ORDER BY t.name), so the
+      // merge contract is set semantics: union, idempotent, never removes.
+      expect(found.tags.length).assertEqual(2);
+      expect(found.tags.indexOf('甲') >= 0).assertTrue();
+      expect(found.tags.indexOf('乙') >= 0).assertTrue();
+      expect(found.searchText.indexOf('甲') >= 0).assertTrue();
+      // Re-extracting overlapping tags unions without duplicates (idempotent).
+      const second = await FlowRepository.get().applyWebExtract(outcome.bookmark.id, document,
+        '页面标题', ['乙', '', '丙']);
+      expect(second).assertTrue();
+      const merged = await FlowRepository.get().get(outcome.bookmark.id);
+      expect(merged === undefined).assertFalse();
+      if (merged === undefined) {
+        return;
+      }
+      expect(merged.tags.length).assertEqual(3);
+      expect(merged.tags.indexOf('甲') >= 0).assertTrue();
+      expect(merged.tags.indexOf('乙') >= 0).assertTrue();
+      expect(merged.tags.indexOf('丙') >= 0).assertTrue();
+    });
+
+    it('applyWebExtractKeepsManualTagsAndNoTagNoop', 0, async () => {
+      const outcome = await FlowRepository.get().saveUrl(
+        'https://webmanual.example.com/a', '', ['手工'], '', BookmarkSource.MANUAL
+      );
+      expect(outcome.created).assertTrue();
+      const document = ArticleDocument.of([ArticleBlock.of(ArticleBlockType.PARAGRAPH, 0, '正文')]);
+      const wrote = await FlowRepository.get().applyWebExtract(outcome.bookmark.id, document,
+        '页面标题', ['甲']);
+      expect(wrote).assertTrue();
+      let found = await FlowRepository.get().get(outcome.bookmark.id);
+      expect(found === undefined).assertFalse();
+      if (found === undefined) {
+        return;
+      }
+      // Manual tags are never removed by the merge (set semantics, name-sorted read).
+      expect(found.tags.length).assertEqual(2);
+      expect(found.tags.indexOf('手工') >= 0).assertTrue();
+      expect(found.tags.indexOf('甲') >= 0).assertTrue();
+      // Without extracted tags the tag set stays untouched.
+      const again = await FlowRepository.get().applyWebExtract(outcome.bookmark.id, document, '页面标题');
+      expect(again).assertTrue();
+      found = await FlowRepository.get().get(outcome.bookmark.id);
+      expect(found === undefined).assertFalse();
+      if (found === undefined) {
+        return;
+      }
+      expect(found.tags.length).assertEqual(2);
+      expect(found.tags.indexOf('手工') >= 0).assertTrue();
+      expect(found.tags.indexOf('甲') >= 0).assertTrue();
+    });
+
+    it('applyWebExtractRestoresWallTitleFromExtractedCaption', 0, async () => {
+      const outcome = await FlowRepository.get().saveUrl(
+        'https://www.douyin.com/video/7715721874362651237',
+        '在抖音记录美好生活20261207 - 抖音', [], '', BookmarkSource.MANUAL
+      );
+      expect(outcome.created).assertTrue();
+      const document = ArticleDocument.of([ArticleBlock.of(ArticleBlockType.PARAGRAPH, 0, '正文')]);
+      const wrote = await FlowRepository.get().applyWebExtract(outcome.bookmark.id, document,
+        '福建一座漂浮在大海上的村庄');
+      expect(wrote).assertTrue();
+      const found = await FlowRepository.get().get(outcome.bookmark.id);
+      expect(found === undefined).assertFalse();
+      if (found === undefined) {
+        return;
+      }
+      // The clean caption replaces the wall title, not the domain fallback.
+      expect(found.title).assertEqual('福建一座漂浮在大海上的村庄');
+    });
+
+    it('applyWebExtractKeepsFallbackWhenProvidedTitleIsWall', 0, async () => {
+      const outcome = await FlowRepository.get().saveUrl(
+        'https://weibo.com/1642591402/WallTitle1', 'Sina Visitor System', [], '',
+        BookmarkSource.MANUAL
+      );
+      expect(outcome.created).assertTrue();
+      const document = ArticleDocument.of([ArticleBlock.of(ArticleBlockType.PARAGRAPH, 0, '正文')]);
+      // Weibo callers forward entry.title, which may still be the wall title;
+      // the row must fall back to the domain instead of re-writing the wall.
+      const wrote = await FlowRepository.get().applyWebExtract(outcome.bookmark.id, document,
+        'Sina Visitor System');
+      expect(wrote).assertTrue();
+      const found = await FlowRepository.get().get(outcome.bookmark.id);
+      expect(found === undefined).assertFalse();
+      if (found === undefined) {
+        return;
+      }
+      expect(found.title).assertEqual('weibo.com');
     });
   });
 }

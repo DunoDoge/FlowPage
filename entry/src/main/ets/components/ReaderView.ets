@@ -1876,6 +1876,9 @@ export struct ReaderView {
     if (kind === PlatformKind.BILIBILI) {
       return 'B站动态';
     }
+    if (kind === PlatformKind.DOUYIN) {
+      return '抖音';
+    }
     return '知乎';
   }
 

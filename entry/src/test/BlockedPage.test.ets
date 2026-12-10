@@ -21,6 +21,12 @@ export default function blockedPageTest() {
       expect(isBlockedPage('某篇笔记 - 小红书', '<html><body>正文</body></html>')).assertFalse();
     });
 
+    it('flagsDouyinErrorShell', 0, () => {
+      expect(isBlockedPage('在抖音记录美好生活20261207 - 抖音', '<html><body>抱歉出错了</body></html>')).assertTrue();
+      expect(isBlockedPage('', '<html>请尝试在抖音内观看</html>')).assertTrue();
+      expect(isBlockedPage('某条抖音视频 - 抖音', '<html><body>正文</body></html>')).assertFalse();
+    });
+
     it('keepsRealPages', 0, () => {
       expect(isBlockedPage('某条微博 - 微博', '<html><body>正文</body></html>')).assertFalse();
       expect(isBlockedPage('', '')).assertFalse();

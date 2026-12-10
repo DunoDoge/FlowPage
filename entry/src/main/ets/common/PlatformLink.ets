@@ -56,6 +56,11 @@ const RE_DOUYIN_SHARE = new RegExp('^/share/(?:video|note)/([0-9]{15,25})/?$');
 // not derivable offline, so dedupe stays same-shape (design D3).
 const RE_WEIBO_ID_PATH = new RegExp('^/(?:detail|status)/([0-9]{10,25})/?$');
 const RE_WEIBO_MID_PATH = new RegExp('^/[0-9]{5,25}/([0-9A-Za-z]{6,15})/?$');
+// A mobile client redirects the PC /<uid>/<token> form to
+// m.weibo.cn/status/<same token>: the token is string-equal, so it keys into
+// the same weibo:mid namespace (write-back gate + save-side dedupe share it).
+// Numeric status ids still win first via RE_WEIBO_ID_PATH.
+const RE_WEIBO_STATUS_TOKEN = new RegExp('^/(?:detail|status)/([0-9A-Za-z]{6,15})/?$');
 const RE_WEIBO_TTARTICLE = new RegExp('^/ttarticle/p/show/?$');
 const RE_WEIBO_TV = new RegExp('^/tv/show/([0-9]+:[0-9A-Za-z]+)/?$');
 // Query-form video page: /tv/show?fid=… keeps its id in the query, unlike the
@@ -157,10 +162,14 @@ export function detectPlatform(input: string): PlatformKind {
 
 // Body completion through the reading layer's visible Web: Zhihu and Weibo
 // gate every raw HTTP client, and Bilibili dynamic/opus pages render their
-// article and images client-side. Video/bangumi rows stay view-only.
+// article and images client-side. Douyin share pages answer raw GET with a
+// generic slogan shell; the work data only exists in the hydrated page
+// (captured into __FP_DY_DETAIL by the start script). Video/bangumi rows
+// (Bilibili) stay view-only.
 export function needsVisibleExtract(input: string): boolean {
   const kind = detectPlatform(input);
-  if (kind === PlatformKind.ZHIHU || kind === PlatformKind.WEIBO) {
+  if (kind === PlatformKind.ZHIHU || kind === PlatformKind.WEIBO ||
+    kind === PlatformKind.DOUYIN) {
     return true;
   }
   if (kind === PlatformKind.BILIBILI) {
@@ -357,6 +366,10 @@ export function platformKeyOf(input: string): string {
     if (idPath !== null) {
       return `weibo:status:${idPath[1]}`;
     }
+    const statusToken = RE_WEIBO_STATUS_TOKEN.exec(path);
+    if (statusToken !== null) {
+      return `weibo:mid:${statusToken[1]}`;
+    }
     const midPath = RE_WEIBO_MID_PATH.exec(path);
     if (midPath !== null) {
       return `weibo:mid:${midPath[1]}`;
@@ -416,7 +429,8 @@ export function platformKeyOf(input: string): string {
 export function samePlatformPage(a: string, b: string): boolean {
   const kind = detectPlatform(a);
   if (kind !== PlatformKind.ZHIHU && kind !== PlatformKind.WEIBO &&
-    kind !== PlatformKind.BILIBILI && kind !== PlatformKind.XIAOHONGSHU) {
+    kind !== PlatformKind.BILIBILI && kind !== PlatformKind.XIAOHONGSHU &&
+    kind !== PlatformKind.DOUYIN) {
     return false;
   }
   if (detectPlatform(b) !== kind) {
@@ -494,6 +508,10 @@ export function platformTokenOf(input: string): string {
     const idPath = RE_WEIBO_ID_PATH.exec(path);
     if (idPath !== null) {
       return idPath[1];
+    }
+    const statusToken = RE_WEIBO_STATUS_TOKEN.exec(path);
+    if (statusToken !== null) {
+      return statusToken[1];
     }
     const midPath = RE_WEIBO_MID_PATH.exec(path);
     if (midPath !== null) {
