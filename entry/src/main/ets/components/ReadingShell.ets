@@ -13,11 +13,13 @@ import { decodeWebHtml } from '../common/WebHtmlCodec';
 import { platformFailure } from '../common/PlatformError';
 import { weiboPostBodyScript, weiboPostDocument } from '../common/WeiboDom';
 import { bilibiliOpusStateScript } from '../common/BilibiliOpus';
+import { douyinStateScript } from '../common/DouyinNote';
 import { documentStartScripts, MAX_WEB_HTML } from '../common/WebDocument';
 import { AVOIDANCE_MARGIN_VP, sunkButtonAvoidance } from '../common/WindowChrome';
 import { ArticleExtractService } from '../core/service/ArticleExtractService';
 import { XhsExtractService } from '../core/service/XhsExtractService';
 import { BilibiliOpusExtractService } from '../core/service/BilibiliOpusExtractService';
+import { DouyinExtractService } from '../core/service/DouyinExtractService';
 import { ArticleCodec } from '../core/service/ArticleCodec';
 import { ArticleBlock, ArticleDocument } from '../model/Article';
 import { ReaderPageLoader } from '../core/service/ReaderPageLoader';
@@ -36,6 +38,7 @@ class WebExtractOutcome {
   ready: boolean = false;
   article: ArticleDocument = new ArticleDocument();
   title: string = '';
+  tags: string[] = [];
   sourceLength: number = 0;
   urlMatches: boolean = false;
   url: string = '';
@@ -429,12 +432,15 @@ export struct ReadingShell {
     return '';
   }
 
-  private async bilibiliOpusDetailFromWeb(): Promise<string> {
+  // State probes (bilibili opus global, douyin capture slot) bridge
+  // percent-encoded, so runJavaScriptExt's JSON-escape layer cannot touch the
+  // payload; the caller only runs decodeURIComponent.
+  private async encodedStateFromWeb(script: string): Promise<string> {
     if (!this.webMounted) {
       return '';
     }
     try {
-      const message = await this.webController.runJavaScriptExt(bilibiliOpusStateScript());
+      const message = await this.webController.runJavaScriptExt(script);
       if (message.getType() === webview.JsMessageType.STRING) {
         const raw = message.getString();
         if (raw.length === 0) {
@@ -496,9 +502,11 @@ export struct ReadingShell {
     outcome.url = baseUrl;
     const primaryUrl = entry.bookmark.url.length > 0 ? entry.bookmark.url : entry.url;
     const bilibiliOpus = isBilibiliOpusUrl(primaryUrl);
+    const douyin = detectPlatform(primaryUrl) === PlatformKind.DOUYIN;
     // Opus reads the live global, not the DOM body, so a large page must not
-    // trip the generic HTML size guard before the state probe runs.
-    if (!postHasBlocks && !bilibiliOpus &&
+    // trip the generic HTML size guard before the state probe runs. Douyin
+    // reads its XHR capture slot the same way (D4 bypass).
+    if (!postHasBlocks && !bilibiliOpus && !douyin &&
       (html.length === 0 || html.length > MAX_WEB_HTML)) {
       return outcome;
     }
@@ -520,7 +528,7 @@ export struct ReadingShell {
     // B站 opus: the SSR script removes itself from the DOM, so read the live
     // global. The body is structured; skip the generic HTML container scan.
     if (bilibiliOpus) {
-      const detailRaw = await this.bilibiliOpusDetailFromWeb();
+      const detailRaw = await this.encodedStateFromWeb(bilibiliOpusStateScript());
       if (detailRaw.length > 0) {
         const extraction = await BilibiliOpusExtractService.extractAsync(detailRaw);
         if (extraction !== undefined && extraction.article.blocks.length > 0) {
@@ -533,6 +541,34 @@ export struct ReadingShell {
           return outcome;
         }
       }
+    }
+    // Douyin: the share page client-jumps to the www page, which hydrates the
+    // work via a signed detail XHR (captured by the documentStart hook). An
+    // empty or unparsable slot stays not-ready; verdictOnExtract keeps
+    // polling until hydration lands or the deadline expires (D4).
+    if (douyin) {
+      const detailRaw = await this.encodedStateFromWeb(douyinStateScript());
+      if (detailRaw.length === 0) {
+        return outcome;
+      }
+      const extraction = await DouyinExtractService.extractAsync(detailRaw, primaryUrl);
+      if (extraction === undefined || extraction.article.blocks.length === 0) {
+        // A filled slot that fails to parse means capture worked but the
+        // payload is a guard interstitial or a schema drift; the head is
+        // enough to tell wrapper shapes apart (14.2-style observability).
+        hilog.info(0x0000, 'flowpage',
+          'visible extract douyin unparsed len=%{public}d head=%{public}s',
+          detailRaw.length, detailRaw.substring(0, 300));
+        return outcome;
+      }
+      outcome.article = extraction.article;
+      outcome.title = extraction.title;
+      outcome.tags = extraction.tags;
+      outcome.sourceLength = detailRaw.length;
+      outcome.urlMatches = isSameUrl(entry.bookmark.url, baseUrl) ||
+        samePlatformPage(entry.bookmark.url, baseUrl);
+      outcome.ready = true;
+      return outcome;
     }
     let article: ArticleDocument = new ArticleDocument();
     if (postHasBlocks) {
@@ -562,7 +598,8 @@ export struct ReadingShell {
   private async writeOutcome(entry: ReadingEntry, outcome: WebExtractOutcome): Promise<boolean> {
     if (!entry.transient && entry.bookmarkId.length > 0 && outcome.urlMatches) {
       const title = outcome.title.length > 0 ? outcome.title : entry.title;
-      const wrote = await FlowRepository.get().applyWebExtract(entry.bookmarkId, outcome.article, title);
+      const wrote = await FlowRepository.get().applyWebExtract(entry.bookmarkId, outcome.article,
+        title, outcome.tags);
       if (this.disposed) {
         return false;
       }

@@ -4,6 +4,7 @@ import { common, UIAbility } from '@kit.AbilityKit';
 import { Database } from '../../../main/ets/core/db/Database';
 import { BookmarkDao } from '../../../main/ets/core/db/BookmarkDao';
 import { Bookmark } from '../../../main/ets/model/Bookmark';
+import { ArticleBlock, ArticleBlockType, ArticleDocument } from '../../../main/ets/model/Article';
 import { BookmarkQuery } from '../../../main/ets/model/BookmarkQuery';
 import { SyncRecord } from '../../../main/ets/core/sync/SyncRecord';
 import { FlowRepository } from '../../../main/ets/repository/FlowRepository';
@@ -308,6 +309,29 @@ export default function tagSyncTest() {
       }
       expect(liveCount).assertEqual(1);
       expect(trashOnlyFound).assertFalse();
+    });
+
+    it('extractedTagsRideSyncRecord', 0, async () => {
+      const saved = await FlowRepository.get().saveUrl(
+        'https://example.com/extract-tags', '提取', [], '', BookmarkSource.MANUAL
+      );
+      expect(saved.created).assertTrue();
+      const document = ArticleDocument.of([ArticleBlock.of(ArticleBlockType.PARAGRAPH, 0, '正文')]);
+      const wrote = await FlowRepository.get().applyWebExtract(saved.bookmark.id, document,
+        '页面标题', ['话题一', '话题二']);
+      expect(wrote).assertTrue();
+      const after = await FlowRepository.get().get(saved.bookmark.id);
+      expect(after === undefined).assertFalse();
+      if (after === undefined) {
+        return;
+      }
+      expect(after.dirty).assertTrue();
+      expect(after.tags.length).assertEqual(2);
+      const record = SyncRecord.fromBookmark(after);
+      expect(record.tags.length).assertEqual(2);
+      // loadTags reads name-sorted; assert membership, not order.
+      expect(record.tags.indexOf('话题一') >= 0).assertTrue();
+      expect(record.tags.indexOf('话题二') >= 0).assertTrue();
     });
   });
 }

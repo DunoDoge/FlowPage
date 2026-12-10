@@ -7,6 +7,7 @@ import { FolderDao } from '../../../main/ets/core/db/FolderDao';
 import { Bookmark } from '../../../main/ets/model/Bookmark';
 import { FlowRepository } from '../../../main/ets/repository/FlowRepository';
 import { BookmarkSource } from '../../../main/ets/common/Constants';
+import { isBlockedPage } from '../../../main/ets/common/BlockedPage';
 
 export default function platformIntakeTest() {
   describe('PlatformIntakeTest', () => {
@@ -337,6 +338,18 @@ export default function platformIntakeTest() {
       expect(outcome.bookmark.folderId).assertEqual('');
       expect(outcome.folderName).assertEqual('');
       expect((await new FolderDao().listAll(false)).length).assertEqual(0);
+    });
+
+    it('flagsDouyinErrorShellAsBlocked', 0, () => {
+      // Slogan title + "open in app" body captured from the real douyin share
+      // error shell by the on-device spike (2026-12-08).
+      expect(isBlockedPage('在抖音记录美好生活20261207 - 抖音', '<html><body>抱歉出错了</body></html>')).assertTrue();
+      expect(isBlockedPage('', '<html><body>抱歉出错了<br>请尝试在抖音内观看<br>打开抖音</body></html>')).assertTrue();
+    });
+
+    it('keepsRealDouyinPagesFromBlockedGuard', 0, () => {
+      expect(isBlockedPage('福建一座漂浮在大海上的村庄 - 抖音', '<html><body>正文</body></html>')).assertFalse();
+      expect(isBlockedPage('抖音实用技巧合集', '<html><body>正文讨论抖音</body></html>')).assertFalse();
     });
 
     it('dropsVisitorWallTitleOnSave', 0, async () => {

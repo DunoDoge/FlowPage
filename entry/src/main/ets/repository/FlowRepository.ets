@@ -796,6 +796,14 @@ export class FlowRepository {
       hilog.info(0x0000, 'flowpage', 'applyMetadata weibo visitor-wall skip url=%{public}s', bookmark.url);
       return MetadataApplyResult.FAILED;
     }
+    // Douyin answers logged-out raw HTTP with a 200 error shell (slogan
+    // title + "open in app" body), so a plain fetch can only pollute the
+    // row. Body completion belongs to the device-side visible-session
+    // extractor, the same split as Zhihu/Weibo.
+    if (detectPlatform(bookmark.url) === PlatformKind.DOUYIN) {
+      hilog.info(0x0000, 'flowpage', 'applyMetadata douyin error-shell skip url=%{public}s', bookmark.url);
+      return MetadataApplyResult.FAILED;
+    }
     const bilibiliVisible = detectPlatform(bookmark.url) === PlatformKind.BILIBILI &&
       needsVisibleExtract(bookmark.url);
     // Opus pages are SSR, so the body can be fetched and parsed now. Legacy
@@ -889,7 +897,10 @@ export class FlowRepository {
   // bookmark URL and writes the snapshot back so the row reopens in reader
   // mode without another fetch. The caller gates on the live page URL
   // matching the bookmark URL; OFF rows (no article body exists) are skipped.
-  async applyWebExtract(id: string, article: ArticleDocument, title: string): Promise<boolean> {
+  // Extracted hashtags (douyin topics) union-merge into the existing tags:
+  // idempotent, never removes, riding the same rev/dirty/notify write.
+  async applyWebExtract(id: string, article: ArticleDocument, title: string,
+    tags: string[] = []): Promise<boolean> {
     const bookmark = await this.dao.findById(id);
     if (bookmark === undefined || article.blocks.length === 0 || bookmark.snapshotStatus === SnapshotStatus.OFF) {
       return false;
@@ -903,12 +914,36 @@ export class FlowRepository {
     bookmark.snapshotAt = Date.now();
     const currentTitle = bookmark.title.trim();
     const fallback = domainOf(bookmark.url);
-    if (isBlockedPage(currentTitle, '')) {
-      // Rows captured before the visitor-wall guard still carry the wall
-      // title; a successful re-extract is the natural point to restore it.
+    const providedTitle = title.trim();
+    // A wall/generic current title yields to a clean extracted title first
+    // (the douyin caption becomes the bookmark title on visible extract);
+    // rows captured before the visitor-wall guard keep the restore-to-fallback
+    // behavior when no clean title is available. The provided title itself
+    // must not be a wall title: some callers forward entry.title, which may
+    // still carry the wall.
+    if (providedTitle.length > 0 && !isBlockedPage(providedTitle, '') &&
+      (isBlockedPage(currentTitle, '') ||
+        canReplaceMetadataTitle(bookmark.url, currentTitle, fallback))) {
+      bookmark.title = providedTitle;
+    } else if (isBlockedPage(currentTitle, '')) {
       bookmark.title = fallback;
-    } else if (title.length > 0 && canReplaceMetadataTitle(bookmark.url, currentTitle, fallback)) {
-      bookmark.title = title;
+    }
+    if (tags.length > 0) {
+      const merged = bookmark.tags.slice();
+      const seen = new Set<string>();
+      for (let i = 0; i < merged.length; i++) {
+        seen.add(merged[i]);
+      }
+      for (let i = 0; i < tags.length; i++) {
+        const name = tags[i].trim();
+        if (name.length > 0 && !seen.has(name)) {
+          seen.add(name);
+          merged.push(name);
+        }
+      }
+      if (merged.length !== bookmark.tags.length) {
+        bookmark.tags = merged;
+      }
     }
     if (ArticleSignature.differs(previous, article)) {
       ReaderPrefs.clearPosition(this.requireContext(), bookmark.id);

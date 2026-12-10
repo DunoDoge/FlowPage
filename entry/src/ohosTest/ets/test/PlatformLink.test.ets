@@ -228,6 +228,34 @@ export default function platformLinkTest() {
         'https://www.bilibili.com/video/BV1xx411c7mD?p=1')).assertTrue();
     });
 
+    it('matchesDouyinVisibleExtractPages', 0, () => {
+      // Share page jumps to the www page in ArkWeb; identity is the aweme id.
+      expect(samePlatformPage('https://www.iesdouyin.com/share/video/7715721874362651237/',
+        'https://www.douyin.com/video/7715721874362651237')).assertTrue();
+      expect(samePlatformPage('https://www.iesdouyin.com/share/note/7715721874362651237',
+        'https://www.douyin.com/note/7715721874362651237')).assertTrue();
+      expect(samePlatformPage('https://www.douyin.com/video/7715721874362651237',
+        'https://www.douyin.com/video/9998887776665554443')).assertFalse();
+    });
+
+    it('matchesWeiboRedirectedTokenForm', 0, () => {
+      // A mobile client redirects the PC /<uid>/<token> form to
+      // m.weibo.cn/status/<same token>; the token is string-equal so the
+      // write-back gate and the save-side dedupe must recognize it
+      // (real-device 6.2 finding: transient fallback instead of write-back).
+      expect(samePlatformPage('https://weibo.com/7507837327/RuFW7xdvN',
+        'https://m.weibo.cn/status/RuFW7xdvN?jumpfrom=weibocom')).assertTrue();
+      expect(platformKeyOf('https://m.weibo.cn/status/RuFW7xdvN'))
+        .assertEqual('weibo:mid:RuFW7xdvN');
+      expect(platformTokenOf('https://m.weibo.cn/status/RuFW7xdvN')).assertEqual('RuFW7xdvN');
+      // Numeric mobile status ids stay underivable from the PC mid token.
+      expect(samePlatformPage('https://weibo.com/7507837327/RuFW7xdvN',
+        'https://m.weibo.cn/status/5173546826684096')).assertFalse();
+      // 10-25 digit numerics in the status path keep the numeric-id semantics.
+      expect(platformKeyOf('https://m.weibo.cn/status/5012345678901234'))
+        .assertEqual('weibo:status:5012345678901234');
+    });
+
     it('detectsVisitorWalls', 0, () => {
       expect(isBlockedPage('Sina Visitor System', '<html></html>')).assertTrue();
       expect(isBlockedPage('', '<a href="https://passport.weibo.com/visitor/visitor">x</a>')).assertTrue();

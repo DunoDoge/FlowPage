@@ -440,6 +440,9 @@ export default function readerImageTest() {
       expect(needsVisibleExtract('https://www.bilibili.com/dynamic/998877665544332211')).assertTrue();
       expect(needsVisibleExtract('https://www.bilibili.com/video/BV1xx411c7mD')).assertFalse();
       expect(needsVisibleExtract('https://mp.weixin.qq.com/s/AbCdEf123')).assertFalse();
+      expect(needsVisibleExtract('https://www.douyin.com/video/7715721874362651237')).assertTrue();
+      expect(needsVisibleExtract('https://www.iesdouyin.com/share/video/7715721874362651237/')).assertTrue();
+      expect(needsVisibleExtract('https://v.douyin.com/iAbCdEf/')).assertTrue();
     });
 
     it('buildsDownloadAndRefererFallbacks', 0, () => {
