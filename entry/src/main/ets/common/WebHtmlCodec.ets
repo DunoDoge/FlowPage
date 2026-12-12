@@ -19,6 +19,26 @@ function hexCodeAt(input: string, start: number): number {
   return isNaN(code) ? -1 : code;
 }
 
+// Values of the two-character JSON escapes runJavaScriptExt produces. Real
+// newline/tab/CR arrive JSON-escaped; a page's own literal backslash+n text
+// bridges as \\n, and the '\\' entry returns a lone backslash while leaving
+// the following 'n' as plain text, so a lone \n pair is always a DOM newline.
+function escapeValueOf(escape: string): string | null {
+  if (escape === '"' || escape === '\\' || escape === '/' || escape === '\'') {
+    return escape;
+  }
+  if (escape === 'n') {
+    return '\n';
+  }
+  if (escape === 't') {
+    return '\t';
+  }
+  if (escape === 'r') {
+    return '\r';
+  }
+  return null;
+}
+
 export function decodeWebHtml(input: string): string {
   if (input.length === 0 || !looksEscaped(input)) {
     return input;
@@ -41,8 +61,9 @@ export function decodeWebHtml(input: string): string {
         continue;
       }
     }
-    if (next === '"' || next === '\\' || next === '/' || next === '\'') {
-      plain = `${plain}${next}`;
+    const escaped = escapeValueOf(next);
+    if (escaped !== null) {
+      plain = `${plain}${escaped}`;
       index = index + 2;
       continue;
     }

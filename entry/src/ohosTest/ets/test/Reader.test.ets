@@ -514,9 +514,50 @@ export default function readerTest() {
       expect(joined.indexOf('正文') >= 0).assertTrue();
       expect(joined.indexOf('链接') >= 0).assertTrue();
       expect(decodeWebHtml('<p>无转义 \\ 文本</p>')).assertEqual('<p>无转义 \\ 文本</p>');
-      expect(decodeWebHtml('\\u003Cp\\u003Ea\\nb\\u003C/p\\u003E')).assertEqual('<p>a\\nb</p>');
       expect(decodeWebHtml('\\u003Cp\\u003E\\u12zz\\u003C/p\\u003E')).assertEqual('<p>\\u12zz</p>');
       expect(decodeWebHtml('<p>say \\"hi\\"</p>')).assertEqual('<p>say \\"hi\\"</p>');
+      expect(decodeWebHtml('\\u003Cp\\u003Ea\\nb\\u003C/p\\u003E')).assertEqual('<p>a\nb</p>');
+      expect(decodeWebHtml('\\u003Cp\\u003Ea\\tb\\u003C/p\\u003E')).assertEqual('<p>a\tb</p>');
+      expect(decodeWebHtml('\\u003Cp\\u003Ea\\rb\\u003C/p\\u003E')).assertEqual('<p>a\rb</p>');
+      expect(decodeWebHtml('\\u003Cp\\u003Ea\\n\\nb\\u003C/p\\u003E')).assertEqual('<p>a\n\nb</p>');
+      // A page's own literal backslash+n text bridges as \\n and must stay
+      // backslash+n: the '\\' decode branch wins before '\n' can re-decode it.
+      expect(decodeWebHtml('\\u003Cp\\u003Ea\\\\nb\\u003C/p\\u003E')).assertEqual('<p>a\\nb</p>');
+    });
+
+    it('decodesZhihuSpikeNewlineSample', 0, () => {
+      // Transcribed from the zhihu-dom-extract spike (design.md「Spike 形状结论」):
+      // runJavaScriptExt bridges real DOM newlines as the two chars \n, which
+      // used to leak into snapshots as literal text before the \n branch.
+      const spikeRaw = '\\u003Cdiv class=\\"ztext AuthorInfo-badgeText css-14ur8a8\\">' +
+        '更多精彩文章在同名公众号：点评校尉\\n联系V：dpxw6666\\n知识星球：点评校尉\\u003C/div>';
+      const decoded = decodeWebHtml(spikeRaw);
+      expect(decoded.indexOf('\\n')).assertEqual(-1);
+      expect(decoded.indexOf('点评校尉\n联系V') >= 0).assertTrue();
+      expect(decoded.indexOf('dpxw6666\n知识星球') >= 0).assertTrue();
+    });
+
+    it('dropsZhihuAppBannerCardFromExtraction', 0, () => {
+      // Transcribed from the zhihu-dom-extract spike (design.md「Spike 形状结论」):
+      // the AppBanner download card sits outside content containers and its
+      // text used to pollute snapshots; removal rides JUNK_NAME_PIECES
+      // 'appbanner' (the CamelCase name has no separator for 'banner' to hit).
+      const banner = '<div class="Card AppBanner"><a class="AppBanner-link" href="https://s.zhihu.com/BDXoI">' +
+        '<div class="AppBanner-layout"><img class="AppBanner-qrcode" src="https://static.zhihu.com/heifetz/assets/sidebar-download-qrcode.9c4d2837.png" alt="QR Code of Downloading Zhihu App">' +
+        '<div class="AppBanner-content"><div class="AppBanner-title">下载知乎客户端</div>' +
+        '<div class="AppBanner-description">与世界分享知识、经验和见解</div></div></div></a></div>';
+      const answer = '<div class="ContentItem AnswerItem"><div class="RichContent-inner">' +
+        '<span class="RichText ztext CopyrightRichText-richText" itemprop="text">' +
+        '<p data-pid="a">大约两周前，德国这些工人抬着棺材来示威了，4500人的队伍。</p>' +
+        '<p data-pid="b">这不是单纯的行为艺术，而是复杂的劳资关系爆发的典型标志。</p>' +
+        '</span></div></div>';
+      const document = ArticleExtractor.extract(`<body>${banner}${answer}</body>`,
+        '大众汽车目标裁员10万人', 'https://www.zhihu.com/question/2114328287409467941');
+      const text = blockTextOf(document);
+      expect(text.indexOf('下载知乎客户端')).assertEqual(-1);
+      expect(text.indexOf('与世界分享知识、经验和见解')).assertEqual(-1);
+      expect(text.indexOf('抬着棺材来示威') >= 0).assertTrue();
+      expect(text.indexOf('典型标志') >= 0).assertTrue();
     });
 
     it('resolvesHttpUrlsSafely', 0, () => {

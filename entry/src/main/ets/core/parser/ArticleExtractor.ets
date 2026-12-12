@@ -42,9 +42,11 @@ const META_NAME_PATTERN: string =
   '(class|id)\\s*=\\s*["\\\']([^"\\\']*(post-meta|entry-meta|article-meta|meta-info|metadata|byline|author|dateline|post-header|entry-header|post-info|entry-info|post-tags|entry-tags|tag-list)[^"\\\']*)["\\\']';
 // Names are matched token by token so words like "downloads", "uploads" or
 // "unavailable" do not get removed by a bare "ads"/"nav" substring.
+// 'appbanner' covers zhihu's CamelCase AppBanner download card, which 'banner'
+// cannot reach: the CamelCase name has no separator to split a piece from.
 const JUNK_NAME_PIECES: string[] = [
   'comment', 'comments', 'share', 'related', 'recommend', 'advert', 'ads',
-  'banner', 'cookie', 'breadcrumb', 'social', 'sidebar', 'subscribe', 'toolbar',
+  'banner', 'appbanner', 'cookie', 'breadcrumb', 'social', 'sidebar', 'subscribe', 'toolbar',
   'nav', 'navigation', 'menu', 'footer', 'baseline', 'metadata', 'compat',
   'byline', 'author', 'dateline'
 ];
