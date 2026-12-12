@@ -35,6 +35,7 @@
 | [records/04-reading-mode.md](./records/04-reading-mode.md) | 2026-10-22 阅读模式批次（历史快照） | 开发 / 评审 |
 | [records/05-browser-link-reading.md](./records/05-browser-link-reading.md) | 2026-10-22/23 内置浏览器、链接阅读与性能轮次（历史快照） | 开发 / 评审 |
 | [records/06-implementation-plan.md](./records/06-implementation-plan.md) | 批次实施计划与验收标准（历史快照，2026-10-26 归档） | 项目管理 / 验收 |
+| [records/08-zhihu-dom-extract-verification.md](./records/08-zhihu-dom-extract-verification.md) | zhihu-dom-extract 人工验收留痕与 2026-12-12 本机自动化复验（历史快照） | 开发 / 验收 |
 
 ## 文档文件命名
 
