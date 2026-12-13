@@ -7,6 +7,7 @@ struct TodayCard {
   @LocalStorageProp('today_domain') cardDomain: string = '';
   @LocalStorageProp('today_id') cardId: string = '';
   @LocalStorageProp('today_candidates') @Watch('onCandidatesChanged') candidatesRaw: string = '';
+  @LocalStorageProp('today_pick_id') @Watch('onPickChanged') pickId: string = '';
   @State candidates: CardLine[] = [];
   @State index: number = 0;
 
@@ -17,9 +18,22 @@ struct TodayCard {
   onCandidatesChanged(): void {
     const next = parseCardLines(this.candidatesRaw);
     this.candidates = next;
-    if (this.index >= next.length) {
-      this.index = 0;
+    this.index = this.pickIndex();
+  }
+
+  onPickChanged(): void {
+    this.index = this.pickIndex();
+  }
+
+  // Default position is the persisted today pick, falling back to the first
+  // candidate when the pick is absent from the current pool.
+  private pickIndex(): number {
+    for (let i = 0; i < this.candidates.length; i++) {
+      if (this.candidates[i].id === this.pickId) {
+        return i;
+      }
     }
+    return 0;
   }
 
   private currentTitle(): string {

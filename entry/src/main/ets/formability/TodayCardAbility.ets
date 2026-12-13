@@ -48,7 +48,11 @@ export default class TodayCardAbility extends FormExtensionAbility {
   }
 
   onUpdateForm(formId: string): void {
-    this.refresh(formId);
+    // System-scheduled update: rotate the pick from persisted data when the day
+    // changed, so the card keeps turning over while the app is not running.
+    if (CardSnapshot.recomputePick(this.context)) {
+      this.refresh(formId);
+    }
   }
 
   onFormEvent(formId: string, message: string): void {

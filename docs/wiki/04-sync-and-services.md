@@ -173,18 +173,24 @@ id、parentId、name、position、kind、createdAt、updatedAt、rev；同样不
 卡片数据由 [CardSnapshot.ets](../../entry/src/main/ets/core/service/CardSnapshot.ets) 和
 [CardPublisher.ets](../../entry/src/main/ets/core/service/CardPublisher.ets) 维护：
 
-- `FlowRepository.writeCardSnapshot()` 取所有未删除且未归档的书签（按 `createdAt DESC`）：
-  - 今日笺：`new Date().getDate() % active.length` 选一条（同一天稳定，不是随机）；
-  - 最近：前 3 条，序列化为「标题 \u0001 域名 \u0001 id」换行串（标题压单行）；
+- `FlowRepository.writeCardSnapshot()`：
+  - **灰池**（今日笺候选）：`BookmarkDao.listDustPool(50)` 取最老的至多 50 条 `read_state=0 AND archived=0 AND deleted=0`；
+    灰池为空时回落「最近收下」（`listForCard(10)`，现行为），库空则今日笺为空态「纸还空着」。
+  - **今日笺**：`common/DailyPick.ets` 的 `resolvePick(poolIds, pick_id, pick_date, now)` 日期种子确定性选笺——
+    同日且上次选中仍在池中则保持，否则按 `dayOrdinal % poolSize` 轮换；应用进程与卡片进程共用同一纯函数。
+  - 最近：仍取 `listForCard(10)` 前 3 条，序列化为「标题 \u0001 域名 \u0001 id」换行串（标题压单行）；
   - 统计：未归档总数。
-- 写入 preferences `flowpage_card` 的 `today_title/today_domain/today_id/recent_lines/total_count/today_candidates`。
+- 写入 preferences `flowpage_card` 的 `today_title/today_domain/today_id/today_pick_id/pick_date/recent_lines/total_count/today_candidates`。
 - `CardPublisher.publish()` 先用 `formProvider.getPublishedRunningFormInfos()` 获取运行中的卡片并刷新
   持久化 ID 列表；失败时回退到 `flowpage_card_forms.form_ids`，逐个 `updateForm()`。
 - **跨进程陷阱**：卡片 Ability 与应用不在同一进程。`CardSnapshot.open()` 在读取前必须调用
   `preferences.removePreferencesFromCacheSync()`，否则会读到旧快照。
 - [TodayCardAbility.ets](../../entry/src/main/ets/formability/TodayCardAbility.ets) 处理 `onAddForm`（登记 ID）、
-  `onUpdateForm` / `onFormEvent`（刷新）、`onRemoveForm`（移除 ID）。
-- 卡片 UI 使用 V1 `@Component` + `@LocalStorageProp`，点击 `postCardAction` 以 `router` 拉起 `EntryAbility`。
+  `onUpdateForm` / `onFormEvent`（刷新）、`onRemoveForm`（移除 ID）。`onUpdateForm` 调
+  `CardSnapshot.recomputePick()`：日期键非今日时仅凭持久化灰池重算并写回 `today_pick_id/pick_date`（有变更才
+  `updateForm`），**不开数据库、不拉起应用进程**；同日不写。候选池缺失/损坏时返回 false、回落既有快照字段。
+- 卡片 UI 使用 V1 `@Component` + `@LocalStorageProp`：`today_pick_id` 对应候选作为默认位（`indexOf`，未命中回落 0）；
+  「换一笺」只本地循环 `index`、不写 preferences，池不足两条不显示入口。点击 `postCardAction` 以 `router` 拉起 `EntryAbility`。
 - `FlowRepository.notify()` 已把“写快照 + 推送”串行合并，多个连续写入不会并发打架。
 
 ## 7. 元数据与正文快照

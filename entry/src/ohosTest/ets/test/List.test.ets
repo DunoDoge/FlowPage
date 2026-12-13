@@ -26,6 +26,7 @@ import douyinNoteTest from './DouyinNote.test'
 import webExtractPlannerTest from './WebExtractPlanner.test'
 import bodySearchTest from './BodySearch.test'
 import snapshotSyncTest from './SnapshotSync.test'
+import dailyPickTest from './DailyPick.test'
 
 export default function testsuite() {
   webDavXmlTest()
@@ -56,4 +57,5 @@ export default function testsuite() {
   webExtractPlannerTest()
   bodySearchTest()
   snapshotSyncTest()
+  dailyPickTest()
 }

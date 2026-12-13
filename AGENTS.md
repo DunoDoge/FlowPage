@@ -196,6 +196,15 @@ Index (breakpoint 700/1000vp) ─▶ StreamHome / DetailContent / TagsPage / Syn
   能力规格见 `openspec/specs/inbox-motion/`。
 - 卡片在独立进程读取 preferences，`CardSnapshot.open()` 必须先
   `removePreferencesFromCacheSync`，否则读到旧快照。`FlowRepository.notify()` 已做“写快照 + 推送”串行合并。
+- **每日笺反吃灰（daily-pick）**：今日笺候选为「灰池」`BookmarkDao.listDustPool(50)`（最老 ≤50 条
+  `read_state=0 AND archived=0 AND deleted=0`），空池回落 `listForCard(10)`，库空保持空态。选笺收敛为
+  `common/DailyPick.ets` 纯函数 `resolvePick(poolIds, pick_id, pick_date, now)`：同日且选中仍在池中保持，
+  否则 `dayOrdinal % poolSize` 轮换（`dateKeyOf` 本地时区）。应用进程 `writeCardSnapshot` 写全量键
+  （`today_pick_id`/`pick_date`/`today_candidates`），`recent_lines` 仍来自 `listForCard(10)`。卡片进程
+  `TodayCardAbility.onUpdateForm` 调 `CardSnapshot.recomputePick`：日期键非今日才仅凭持久化候选池重算、只写
+  `today_pick_id`/`pick_date` 两键（进程分工，见 design D6），不开数据库、不拉起应用；同日零写入。
+  `TodayCard` 以 `today_pick_id` 经 `indexOf` 定默认位（未命中回落 0），「换一笺」只本地 `index` 循环不落库，
+  池不足两条不显示入口。能力规格见 `openspec/specs/daily-pick/`。
 - 所有 URL 先经 `normalizeUrl()`：补 `https://`、小写 host、去 fragment、去跟踪参数、query 排序；`url_key`
   唯一索引负责去重。新增入口不要自己比较原始字符串。
 - 正文快照是 `filesDir/snapshots/<id>.txt` 的结构化文本（`FLOWPAGE-ARTICLE-4` 版本头；文本块第三字段是
