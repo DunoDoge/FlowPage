@@ -11,7 +11,7 @@
 | 平台 | HarmonyOS Stage 模型，API 26，phone / tablet / 2in1 |
 | 模块 | 仅 `entry`（HAP）；无 HAR、无多端模块、无第三方运行时依赖 |
 | 状态 | `@ObservedV2` + `@Trace` + `@ComponentV2` + `@Local` / `@Param` / `@Event` / `@Monitor` |
-| 数据 | RDB `flowpage.db`（7 表 + 9 索引）、preferences、`filesDir/snapshots/*.txt` |
+| 数据 | RDB `flowpage.db`（8 表 + 9 索引）、preferences、`filesDir/snapshots/*.txt` |
 | 同步 | WebDAV（Basic Auth），ETag 增量 + LWW；书签/文件夹/墓碑三类实体；无分布式 KV、无账号体系 |
 | 测试 | `@ohos/hypium`，`entry/src/ohosTest` 26 个套件 / 368 个用例，仅设备端 |
 
@@ -203,6 +203,15 @@ Index (breakpoint 700/1000vp) ─▶ StreamHome / DetailContent / TagsPage / Syn
   地址/vid/封面/标题/时长/简介——简介是第 8 追加字段，存量 7 字段行读出空简介不报错），**不上传同步**；同步只传
   链接、元数据、标签和状态。`FLOWPAGE-ARTICLE-1/2/3` 仍可读但无图片视频；旧文章需“重新抓取”或“打开并提取”一次才有媒体。
   根书签阅读位置存本机 `flowpage_reader`，不参与同步。
+- **正文索引（body-search）**：RDB 侧表 `bookmark_body(bookmark_id PK, body, snapshot_at)` 存快照正文纯文本
+  （`plainText().toLowerCase()`，仅文字块；图片/视频字段不入），列表关键词搜索经 `BookmarkDao.buildWhere` 的
+  `(search_text LIKE ? OR id IN (SELECT bookmark_id FROM bookmark_body WHERE body LIKE ?))` 命中正文。
+  维护点：`applyMetadata` / `applyWebExtract` 写快照后 `BodyIndexDao.upsertGuardedBySnapshotAt`（`snapshot_at`
+  守卫防旧盖新）；`purgeOne`/`purgeFromRemote`/`clearAll` 删行；软删/恢复不动。`init()` 尾部
+  fire-and-forget `scheduleBodyBackfill()` 幂等回填「缺失或 `snapshot_at` 落后」的快照，按 100 条单事务，
+  不阻塞首屏。片段由 `common/Snippet.ets` 从库内小写 body 切（码点边界），`BookmarkPage.bodyHits` 带 id→片段，
+  `BookmarkRow` 的 `bodyHit` 徽标与 `bodySnippet` 独立（片段空回落原摘要但仍显徽标）。LIKE 转义统一走
+  `common/SqlLike.ets`。新增快照写入点（如 snapshot-sync 拉取）必须补挂本索引维护。
 - **正文图片（reader-images）**：抽取器 `BlockScanner` 处理 `img`（`<picture>` 整组只产出一个图片块：`<img>` 可用时取它、
   否则回退首个 `source srcset`；同图不同格式/OSS `@264w` 变换按去掉 `@` 后基址去重，避免一图三块），
   地址优先级 `data-src`>`data-original`>

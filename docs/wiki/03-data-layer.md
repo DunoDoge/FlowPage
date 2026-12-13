@@ -71,7 +71,7 @@ setTags/fillTags` 已处理；标签改名/合并/删除也在同一事务内按
 
 ## 2. 表结构
 
-[Database.ets](../../entry/src/main/ets/core/db/Database.ets) 创建 `flowpage.db`（security level S1），七张表：
+[Database.ets](../../entry/src/main/ets/core/db/Database.ets) 创建 `flowpage.db`（security level S1），八张表：
 
 | 表 | 关键列 | 说明 |
 |---|---|---|
@@ -82,6 +82,7 @@ setTags/fillTags` 已处理；标签改名/合并/删除也在同一事务内按
 | `conflict` | `id` PK、`bookmark_id`、`local_json`、`remote_json`、`reason`、`created_at` | 下载覆盖本地 dirty 版本时留档（仅书签） |
 | `sync_state` | `key` PK、`value` | 预留；当前同步游标用 preferences（`last_sync`），表未使用 |
 | `tombstone` | `id` PK、`remote_id`、`deleted_at`、`attempts`、`last_error` | 彻底删除后待传播的墓碑；书签与文件夹共用（uuid 不冲突） |
+| `bookmark_body` | `bookmark_id` PK、`body`、`snapshot_at` | 快照正文纯文本索引（小写、仅文字块）；与快照文件同生命周期，供列表关键词搜索做 OR 子查询与片段提取 |
 
 九个常规索引：`idx_bookmark_url_key`（唯一）、按 `deleted/archived/created_at`、`deleted/starred/created_at`、
 `deleted/read_state/created_at` 的三个列表索引、`idx_bookmark_domain`、`idx_bookmark_folder`、
@@ -110,6 +111,13 @@ FolderDao 每条写路径都有应用层同级重名兜底检查，两条防线�
 - 墓碑：`addTombstone()` 使用 `INSERT OR REPLACE`；`purge()` 先写墓碑再 `purgeLocal()`；
   `markTombstoneFailed()` 累加 `attempts` 并记录错误；`purgeExpired(days)` 找出软删除超期项逐个 `purge()`。
 
+[BodyIndexDao.ets](../../entry/src/main/ets/core/db/BodyIndexDao.ets) 维护正文索引 `bookmark_body`：
+`upsertGuardedBySnapshotAt`（`snapshot_at` 守卫，旧快照不得覆盖新值）、`deleteById/deleteMany/clearAll`、
+`listSnapshottedRows`（有快照文件的书签候选集）、`indexedSnapshotAtById`（id→已索引 `snapshot_at`，回填据此判定缺失/过期）、
+`searchBodies(ids, keyword)`（当前页 ids 的正文 LIKE 命中，供片段提取）。`BookmarkDao.buildWhere` 的关键词子句为
+`(search_text LIKE ? OR id IN (SELECT bookmark_id FROM bookmark_body WHERE body LIKE ?))`，两侧共用
+[SqlLike.ets](../../entry/src/main/ets/common/SqlLike.ets) 的 `escapeLike`。
+
 [FolderDao.ets](../../entry/src/main/ets/core/db/FolderDao.ets) 负责文件夹树的全部写路径：
 
 - `create/findOrCreate(parentId, name, cache?)`：`position` 取父下最大值 +1；`findOrCreate` 供导入批量
@@ -125,7 +133,7 @@ FolderDao 每条写路径都有应用层同级重名兜底检查，两条防线�
 
 ## 4. 初始化与迁移
 
-`Database.init()` 是进程内单例：第一次调用 `getRdbStore`，依次 `CREATE TABLE IF NOT EXISTS` 七表，
+`Database.init()` 是进程内单例：第一次调用 `getRdbStore`，依次 `CREATE TABLE IF NOT EXISTS` 八表，
 再对五个后加列（bookmark 的 `dirty` / `link_status` / `link_checked_at` / `domain` / `folder_id`，
 folder 的 `kind`）执行 `ALTER TABLE ... ADD COLUMN`，异常直接忽略（表示列已存在）；
 随后尝试 `ALTER TABLE bookmark DROP COLUMN folder_path` 清掉被 `folder_id` 取代的旧开发库列
@@ -138,7 +146,11 @@ folder 的 `kind`）执行 `ALTER TABLE ... ADD COLUMN`，异常直接忽略（�
 没有 `DB_VERSION`、没有迁移事务、没有回滚。插入/更新、编辑正文、批量导入、清空本机、标签改名/合并/删除
 等写操作已在显式事务内执行（`beginTransaction/commit/rollBack`）；单个状态字段的 `UPDATE` 仍是单条 SQL。
 
-`FlowRepository.init()` 在建库后立即调用 `dao.purgeExpired(30)` 清理超过 30 天的软删除记录。
+`FlowRepository.init()` 在建库后立即调用 `dao.purgeExpired(30)` 清理超过 30 天的软删除记录，然后
+fire-and-forget 调度 `scheduleBodyBackfill()`：对「有快照文件但索引缺失或 `snapshot_at` 落后」的书签逐篇
+用 taskpool 解码 `plainText().toLowerCase()`、每 100 条单事务 upsert；幂等、可中断续跑、不阻塞首屏。
+增量路径是 `applyMetadata` / `applyWebExtract` 写快照后即时 upsert，彻底删除/远端墓碑/清空本机时删行；
+软删除与恢复不触碰索引。
 
 ## 5. `FlowRepository` 门面
 
@@ -148,14 +160,14 @@ folder 的 `kind`）执行 `ALTER TABLE ... ADD COLUMN`，异常直接忽略（�
 | 方法组 | 行为 |
 |---|---|
 | `saveUrl(rawUrl, title, tags, note, source)` | URL 归一化、按 `url_key` 去重、恢复回收站同 URL、插入、`notify()` |
-| `applyMetadata(id)` | 抓取元数据；标题为空/域名兜底时覆盖，小红书另对 `小红书`/` - 小红书` 等泛化标题用 noteData.title 修复；写正文快照；更新 `snapshotStatus`；`notify()` |
+| `applyMetadata(id)` | 抓取元数据；标题为空/域名兜底时覆盖，小红书另对 `小红书`/` - 小红书` 等泛化标题用 noteData.title 修复；写正文快照并同步 `bookmark_body`；更新 `snapshotStatus`；`notify()` |
 | `setStarred/setArchived/setRead/setTitle/setNote/setExcerpt/setTags`（含 `*Many` 批量版） | 调 DAO 后 `notify()` |
 | `delete/restore/purge/purgeExpired`（含 `*Many`） | 软删除、恢复（`restoreWithFolderChains` 顺带复活文件夹祖先链）、彻底删除（含快照文件清理） |
 | 文件夹组 `folderTree/createFolder/renameFolder/moveFolder/deleteFolderCascade/setBookmarkFolder/countFolderBookmarks` | 树查询与单点写；`deleteFolderCascade` 走 `FolderDao.cascadeSoftDelete` |
 | 批量组 `batchMove/batchMoveOut/batchDelete/batchDeleteImpact` | 批量面板与拖拽投放共用；DAO 循环后**单次** `notify()` |
 | `importHtml/previewHtml/exportJson/exportHtml` | 导入预览、分批事务导入（可取消、失败清单）与两种导出 |
 | `saveEdits` | 标题/备注/摘录/标签单事务写入，只 `notify()` 一次 |
-| `queryPage` | SQL 过滤 + 排序 + 分页（搜索/标签/文件夹/回收站；`folderId` 为直属等值过滤） |
+| `queryPage` | SQL 过滤 + 排序 + 分页（搜索/标签/文件夹/回收站；`folderId` 为直属等值过滤）；关键词非空时另对当前页 ids 查 `bookmark_body`，用 `common/Snippet.ets` 填 `BookmarkPage.bodyHits`（id→片段） |
 | `listConflicts/resolveConflict/countConflicts` | 冲突记录查询、恢复本地或采用远端 |
 | `purgeExpired/purge/purgeFromRemote/clearAll` | 统一由仓库删除快照文件；`purgeExpired` 在书签之后处理过期文件夹（先墓碑后 `purgeLocal`） |
 | `listAll/get/summary/listTags/listAllFolders/...` | 只读查询 |
@@ -199,7 +211,7 @@ folder 的 `kind`）执行 `ALTER TABLE ... ADD COLUMN`，异常直接忽略（�
 |---|---|
 | `filesDir/snapshots/<id>.txt` | 正文结构化快照（`FLOWPAGE-ARTICLE-3`，含块类型/文本/链接区间/图片块），上限 200 KiB（按字符截断）；不参与同步 |
 | `filesDir/snapshots/images/<id>/` | 正文图片本地缓存（阅读时懒下载），随书签快照一并删除；不参与同步 |
-| RDB `flowpage.db` | 书签、文件夹、标签、冲突、墓碑、同步状态表 |
+| RDB `flowpage.db` | 书签、文件夹、标签、冲突、墓碑、同步状态表、正文索引表 |
 | preferences `flowpage_settings` | `theme_mode`、`reading_size` |
 | preferences `flowpage_sync` | `webdav_config`（含加密密码与服务器指纹）、`last_sync`、旧版兼容键 |
 | preferences `flowpage_card` | 今日/最近卡片快照 |

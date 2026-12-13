@@ -8,18 +8,12 @@ import { TagCount } from '../../model/Tag';
 import { Tombstone } from '../../model/Tombstone';
 import { StreamFilter } from '../../common/Constants';
 import { domainOf } from '../../common/UrlUtil';
+import { escapeLike } from '../../common/SqlLike';
 import { Database } from './Database';
 
 class WhereClause {
   sql: string = '';
   args: relationalStore.ValueType[] = [];
-}
-
-function escapeLike(value: string): string {
-  let text = value.split('\\').join('\\\\');
-  text = text.split('%').join('\\%');
-  text = text.split('_').join('\\_');
-  return text;
 }
 
 export class BookmarkDao {
@@ -290,7 +284,9 @@ export class BookmarkDao {
     }
     const keyword = query.keyword.trim().toLowerCase();
     if (keyword.length > 0) {
-      parts.push('search_text LIKE ? ESCAPE \'\\\'');
+      parts.push('(search_text LIKE ? ESCAPE \'\\\' OR id IN ' +
+        '(SELECT bookmark_id FROM bookmark_body WHERE body LIKE ? ESCAPE \'\\\'))');
+      where.args.push(`%${escapeLike(keyword)}%`);
       where.args.push(`%${escapeLike(keyword)}%`);
     }
     where.sql = parts.join(' AND ');
