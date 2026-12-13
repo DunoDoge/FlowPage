@@ -7,6 +7,7 @@ import { SyncConfigStore } from '../core/sync/SyncConfigStore';
 import { SyncEngine, SyncReport } from '../core/sync/SyncEngine';
 import { SyncErrorText } from '../core/sync/SyncErrorText';
 import { SyncRecord } from '../core/sync/SyncRecord';
+import { SnapshotSyncSettings } from '../core/sync/SnapshotSyncSettings';
 import { PageHeader } from '../components/PageHeader';
 
 @ComponentV2
@@ -21,6 +22,7 @@ export struct SyncPage {
   @Local configPassword: string = '';
   @Local configured: boolean = false;
   @Local connected: boolean = false;
+  @Local syncSnapshots: boolean = false;
   @Local syncing: boolean = false;
   @Local testing: boolean = false;
   @Local credentialInvalid: boolean = false;
@@ -60,9 +62,15 @@ export struct SyncPage {
         }
       }
       this.lastSync = SyncConfigStore.lastSync(context);
+      this.syncSnapshots = SnapshotSyncSettings.isEnabled(context);
     } catch (error) {
       this.status = '同步配置读取失败，请重试。';
     }
+  }
+
+  private toggleSnapshotSync(enabled: boolean): void {
+    this.syncSnapshots = enabled;
+    SnapshotSyncSettings.setEnabled(getContext(this), enabled);
   }
 
   private async loadSummary(): Promise<void> {
@@ -256,7 +264,7 @@ export struct SyncPage {
               .fontSize(14)
               .fontColor($r('app.color.ink'))
               .width('100%')
-            Text('本地数据库是唯一事实源。同步只上传链接与标签，不上传正文快照。')
+            Text('本地数据库是唯一事实源。默认只同步链接与标签；正文快照可在下方按需开启。')
               .fontSize(12)
               .fontColor($r('app.color.ink_secondary'))
               .lineHeight(19)
@@ -361,6 +369,27 @@ export struct SyncPage {
                 .lineHeight(18)
                 .width('100%')
             }
+
+            Row() {
+              Column({ space: 3 }) {
+                Text('同步正文快照')
+                  .fontSize(14)
+                  .fontColor($r('app.color.ink'))
+                Text('开启后正文快照随同步增量上传，换设备可直接取回，会占用远端存储；阅读位置始终只在本机。')
+                  .fontSize(11)
+                  .fontColor($r('app.color.ink_tertiary'))
+                  .lineHeight(17)
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+              Toggle({ type: ToggleType.Switch, isOn: this.syncSnapshots })
+                .selectedColor($r('app.color.ink'))
+                .onChange((isOn: boolean) => {
+                  this.toggleSnapshotSync(isOn);
+                })
+            }
+            .width('100%')
+            .constraintSize({ minHeight: 44 })
 
             Text('凭据保存在应用沙箱内；正式使用请用 HTTPS。')
               .fontSize(10)

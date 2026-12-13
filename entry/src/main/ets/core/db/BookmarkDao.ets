@@ -527,6 +527,16 @@ export class BookmarkDao {
     await store.executeSql('UPDATE bookmark SET remote_etag = \'\'', []);
   }
 
+  // Snapshot fields are derived data, not part of the synced record: persist the
+  // path/status/time without bumping rev/updated_at/dirty (no item re-upload).
+  async setSnapshot(id: string, path: string, status: number, snapshotAt: number): Promise<void> {
+    const store = Database.getStore();
+    await store.executeSql(
+      'UPDATE bookmark SET snapshot_path = ?, snapshot_status = ?, snapshot_at = ? WHERE id = ?',
+      [path, status, snapshotAt, id]
+    );
+  }
+
   async insertConflict(bookmarkId: string, localJson: string, remoteJson: string, reason: string): Promise<void> {
     const store = Database.getStore();
     const values: relationalStore.ValuesBucket = {

@@ -12,11 +12,14 @@
     └── v1/
         ├── items/<bookmark-id>.json       # 一条书签一个文件
         ├── folders/<folder-id>.json       # 一个文件夹一个文件
+        ├── snapshots/<bookmark-id>.txt    # opt-in 正文快照，一笺一文件（默认不同步）
         └── tombstones/<entity-id>.json    # 彻底删除的墓碑（书签与文件夹共用）
 ```
 
-`ensureBase()` 依次 MKCOL 这五层目录；`405` 视为已存在。文件名使用 `encodeURIComponent(id)`。
-正文快照、标签表结构、冲突记录都**不在远端**；远端只存 `SyncRecord` / `FolderSyncRecord` 的 JSON。
+`ensureBase()` 依次 MKCOL `FlowPage/v1` 与 items/folders/tombstones；`405` 视为已存在。`snapshots/`
+目录只在「同步正文快照」开启且有文件待传时按需 MKCOL（关闭态零快照请求）。文件名使用
+`encodeURIComponent(id)`。标签表结构、冲突记录始终不在远端；`SyncRecord` / `FolderSyncRecord` 为 JSON，
+快照文件与本地字节一致（`FLOWPAGE-ARTICLE-4`）。
 
 ## 2. WebDavTransport
 
@@ -72,11 +75,25 @@
 ```
 test → ensureBase → listItems / listFolders / listTombstones
   → 处理远端墓碑（书签与文件夹同一张墓碑表，uuid 不会撞）
-  → syncCollection(书签)：缺失则下载；存在则规划；仅本地则上传
   → syncCollection(文件夹)：同一套三阶段循环，经 EntityHooks 注入差异
-  → 发布本地墓碑并删除远端对应文件（items 与 folders 都查）
+  → syncCollection(书签)：缺失则下载；存在则规划；仅本地则上传
+  → 快照阶段（开关开启）：PROPFIND snapshots/ 维护远端索引 → 台账 diff → 逐文件 PUT
+  → 发布本地墓碑并删除远端对应文件（items / folders / snapshots 都查）
   → setLastSync + FlowRepository.afterSync() → 中文汇总
 ```
+
+- **开关**：`flowpage_settings.sync_snapshots`，默认 `false`；每轮开始时读一次，关闭时本轮完全不碰
+  `snapshots/`（零请求、零索引写入）。开关位于同步页 WebDAV 配置区。
+- **快照上传**：扫 `filesDir/snapshots/*.txt`，以 `size:mtime` 与 `sync_state.snap_ledger:<id>` 比对，
+  变化/新增项才 PUT；成功即时回写台账与 `snap_remote:<id>`（同轮索引可用），失败计数、下一轮重试。
+- **远端索引**：每轮一次 `PROPFIND snapshots/`，把远端存在的快照写入 `sync_state.snap_remote:<id>`
+  （新增/变更覆盖、远端消失删行）；**只记清单不下载内容**。
+- **按需拉取**：打开一个本地无可读快照的书签且索引命中时，才 GET → `SnapshotStore` 落盘 →
+  回写台账（避免下一轮回传）→ 写 `bookmark_body` 正文索引 → `notify()` 进入阅读。本地已有快照
+  （或在盘文件存在）永不因远端而覆盖（本地优先）；失败回落现状并提示，可重试。
+- **墓碑清理**：开关开启时，墓碑阶段删除远端 `items` / `folders` 的同时删除 `snapshots/<id>.txt`
+  （仅对我们上传过的快照 id 发 DELETE），并清 `snap_ledger:` / `snap_remote:` 行；关闭时保留孤儿。
+- 阅读位置 `flowpage_reader` 始终只存本机，不参与任何上传。
 
 - **远端墓碑**：本地同 id 存在书签则 `purgeFromRemote()`、存在文件夹则 `purgeFolderFromRemote()`
   （删本地、快照、本地墓碑）；本地有同 id 墓碑则移除；远端 `items/` 或 `folders/` 仍有对应文件则 DELETE。

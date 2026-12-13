@@ -3,6 +3,13 @@ import { common } from '@kit.AbilityKit';
 import { ArticleDocument } from '../../model/Article';
 import { ArticleCodec } from './ArticleCodec';
 
+// size:mtime identity used by the upload ledger. Snapshots are write-once, so
+// this is enough to tell "already uploaded" from "changed" without a request.
+export class SnapshotFileInfo {
+  id: string = '';
+  signature: string = '';
+}
+
 export class SnapshotStore {
   private static ensureDir(context: common.Context): string {
     const dir = `${context.filesDir}/snapshots`;
@@ -168,5 +175,46 @@ export class SnapshotStore {
       return '';
     }
     return dir;
+  }
+
+  static listFiles(context: common.Context): SnapshotFileInfo[] {
+    const dir = SnapshotStore.dirForRead(context);
+    const files: SnapshotFileInfo[] = [];
+    if (dir.length === 0) {
+      return files;
+    }
+    try {
+      const names = fs.listFileSync(dir);
+      for (let i = 0; i < names.length; i++) {
+        if (!names[i].endsWith('.txt')) {
+          continue;
+        }
+        const info = new SnapshotFileInfo();
+        info.id = names[i].substring(0, names[i].length - 4);
+        info.signature = SnapshotStore.signatureOf(`${dir}/${names[i]}`);
+        if (info.signature.length > 0) {
+          files.push(info);
+        }
+      }
+    } catch (error) {
+      return files;
+    }
+    return files;
+  }
+
+  static signature(context: common.Context, id: string): string {
+    return SnapshotStore.signatureOf(SnapshotStore.pathFor(context, id));
+  }
+
+  private static signatureOf(path: string): string {
+    try {
+      if (!fs.accessSync(path)) {
+        return '';
+      }
+      const stat = fs.statSync(path);
+      return `${stat.size}:${stat.mtime}`;
+    } catch (error) {
+      return '';
+    }
   }
 }

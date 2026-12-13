@@ -24,6 +24,7 @@ class StoredFile {
 class FakeTransport implements SyncTransport {
   files: Map<string, StoredFile> = new Map<string, StoredFile>();
   folderFiles: Map<string, StoredFile> = new Map<string, StoredFile>();
+  snapshots: Map<string, StoredFile> = new Map<string, StoredFile>();
   tombstones: Set<string> = new Set<string>();
   failDelete: boolean = false;
   // Ordered upload calls across collections: 'folder:<id>' / 'item:<id>'.
@@ -172,6 +173,37 @@ class FakeTransport implements SyncTransport {
 
   async removeFolder(name: string): Promise<void> {
     await this.removeFromMap(this.folderFiles, name);
+  }
+
+  async ensureSnapshotsDir(): Promise<void> {
+  }
+
+  async putSnapshot(id: string, content: string): Promise<void> {
+    this.trackPut('snapshot', id);
+    await this.writeMap(this.snapshots, id, content);
+    this.putsDone = this.putsDone + 1;
+  }
+
+  async getSnapshot(id: string): Promise<WebDavResponse> {
+    if (this.throttled()) {
+      throw new Error('THROTTLED_ABORT');
+    }
+    return this.readMap(this.snapshots, id);
+  }
+
+  async deleteSnapshot(id: string): Promise<void> {
+    this.snapshots.delete(id);
+  }
+
+  async propfindSnapshots(): Promise<RemoteItem[]> {
+    return this.listMap(this.snapshots);
+  }
+
+  seedSnapshot(id: string, content: string, etag: string): void {
+    const stored = new StoredFile();
+    stored.json = content;
+    stored.etag = etag;
+    this.snapshots.set(id, stored);
   }
 
   seed(name: string, json: string, etag: string): void {

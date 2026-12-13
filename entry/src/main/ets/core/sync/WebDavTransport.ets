@@ -400,4 +400,60 @@ export class WebDavTransport implements SyncTransport {
   async removeFolder(name: string): Promise<void> {
     await this.collectionRemove('folders', name);
   }
+
+  // Snapshots live as one text file per bookmark; all verbs reuse request() so
+  // retry/pacing/circuit semantics are shared with the record collections.
+  async ensureSnapshotsDir(): Promise<void> {
+    await this.ensureCollection('FlowPage/v1/snapshots');
+  }
+
+  async putSnapshot(id: string, content: string): Promise<void> {
+    const response = await this.request(
+      'PUT',
+      `FlowPage/v1/snapshots/${encodeURIComponent(id)}.txt`,
+      content,
+      {
+        'Content-Type': 'text/plain; charset=utf-8'
+      }
+    );
+    if (response.status !== 201 && response.status !== 200 && response.status !== 204) {
+      throw new Error(`PUT_${response.status}`);
+    }
+  }
+
+  async getSnapshot(id: string): Promise<WebDavResponse> {
+    return this.request('GET', `FlowPage/v1/snapshots/${encodeURIComponent(id)}.txt`, '', {});
+  }
+
+  async deleteSnapshot(id: string): Promise<void> {
+    const response = await this.request(
+      'DELETE',
+      `FlowPage/v1/snapshots/${encodeURIComponent(id)}.txt`,
+      '',
+      {}
+    );
+    if (response.status !== 204 && response.status !== 200 && response.status !== 404) {
+      throw new Error(`DELETE_${response.status}`);
+    }
+  }
+
+  async propfindSnapshots(): Promise<RemoteItem[]> {
+    const response = await this.request('PROPFIND', 'FlowPage/v1/snapshots/', PROPFIND_BODY, {
+      'Depth': '1',
+      'Content-Type': 'application/xml; charset=utf-8'
+    });
+    if (response.status === 404) {
+      return [];
+    }
+    if (response.status === 401) {
+      throw new Error('AUTH_401');
+    }
+    if (response.status === 403) {
+      throw new Error('AUTH_403');
+    }
+    if (response.status !== 207 && response.status !== 200) {
+      throw new Error(`PROPFIND_${response.status}`);
+    }
+    return WebDavXml.parseSnapshotItems(response.body);
+  }
 }

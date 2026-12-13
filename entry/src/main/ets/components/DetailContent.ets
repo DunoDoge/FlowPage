@@ -225,11 +225,8 @@ export struct DetailContent {
       return;
     }
     this.articleKey = key;
-    if (bookmark.snapshotPath.length === 0) {
-      this.article = new ArticleDocument();
-      this.articleLoading = false;
-      return;
-    }
+    // Always go through the repository: it decides between the local snapshot
+    // and the opt-in lazy fetch, so a fresh device can pull the body on open.
     this.articleLoading = true;
     try {
       const loaded = await FlowRepository.get().loadArticle(bookmark);

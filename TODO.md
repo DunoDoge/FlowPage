@@ -7,7 +7,7 @@
 ## 高优先级（性价比排序）
 
 - [x] **快照全文搜索**：列表搜索只覆盖元数据（`Bookmark.searchText` = 标题/摘要/站点/URL/备注/摘录/标签，见 `model/Bookmark.ets:56`），快照正文不进搜索索引。数据已全部在本机（`filesDir/snapshots/`），补索引即可对齐 Raindrop Pro / Cubox / Pinboard 的全文检索能力，纯本地工程、无隐私代价。已立项：[openspec/changes/body-search/](./openspec/changes/body-search/)（2026-12-13 完成）
-- [ ] **阅读位置 / 快照的选择性同步**：快照不参与 WebDAV 同步，换设备后正文需重新抓取；知乎/微博等反爬平台在新设备可能抓不到，只能手动「打开并提取」。可考虑快照按需拉取（P2P 或远端可选目录）或至少同步阅读位置。已立项：[openspec/changes/snapshot-sync/](./openspec/changes/snapshot-sync/)
+- [x] **阅读位置 / 快照的选择性同步**：快照不参与 WebDAV 同步，换设备后正文需重新抓取；知乎/微博等反爬平台在新设备可能抓不到，只能手动「打开并提取」。已实现 opt-in 快照同步（增量上传 + 按需拉取；阅读位置仍只存本机）。已立项：[openspec/changes/snapshot-sync/](./openspec/changes/snapshot-sync/)（2026-12-13 完成）
 - [ ] **每日笺反吃灰深化**：服务卡片只有基础版（今日笺 2×2 / 最近 2×4），无重读提醒调度（如按收藏时长/未读状态加权推送）。已立项：[openspec/changes/daily-pick/](./openspec/changes/daily-pick/)
 
 ## 结构性短板（受 PRD 非目标约束，需先复核边界）
