@@ -23,6 +23,8 @@ import { BodyTextService } from '../core/service/BodyTextService';
 import { BookmarkHtmlParser } from '../core/parser/BookmarkHtmlParser';
 import { FolderSyncRecord } from '../core/sync/FolderSyncRecord';
 import { SyncRecord } from '../core/sync/SyncRecord';
+import { SyncTransport } from '../core/sync/SyncTransport';
+import { SnapshotSyncService } from '../core/sync/SnapshotSyncService';
 import { AppState } from '../common/AppState';
 import { BookmarkSource, SnapshotStatus } from '../common/Constants';
 import { ReaderPrefs } from '../common/ReaderPrefs';
@@ -1058,11 +1060,43 @@ export class FlowRepository {
     return true;
   }
 
-  async loadArticle(bookmark: Bookmark): Promise<ArticleDocument> {
-    if (bookmark.snapshotPath.length === 0) {
+  async loadArticle(bookmark: Bookmark, transport?: SyncTransport): Promise<ArticleDocument> {
+    if (bookmark.snapshotPath.length > 0 && SnapshotStore.isReadable(bookmark.snapshotPath)) {
+      return SnapshotStore.readArticle(bookmark.snapshotPath);
+    }
+    if (this.context === undefined) {
       return new ArticleDocument();
     }
-    return SnapshotStore.readArticle(bookmark.snapshotPath);
+    // Local-first: an existing canonical file on disk blocks any remote fetch,
+    // even when the DB path column is stale/empty.
+    const canonical = SnapshotStore.pathFor(this.context, bookmark.id);
+    if (SnapshotStore.isReadable(canonical)) {
+      return SnapshotStore.readArticle(canonical);
+    }
+    // Respect a user who turned auto-snapshot off for this bookmark.
+    if (bookmark.snapshotStatus === SnapshotStatus.OFF) {
+      return new ArticleDocument();
+    }
+    // Only fetch when no readable local snapshot exists and the remote index
+    // (switch on) lists one. Existing snapshots are never replaced.
+    const fetched = await SnapshotSyncService.tryFetch(this.context, bookmark.id, transport);
+    if (fetched.path.length === 0) {
+      if (fetched.failed) {
+        AppState.shared.toast('正文快照下载失败，稍后再试');
+      }
+      return new ArticleDocument();
+    }
+    const article = SnapshotStore.readArticle(fetched.path);
+    const snapshotAt = Date.now();
+    await this.dao.setSnapshot(bookmark.id, fetched.path, SnapshotStatus.DONE, snapshotAt);
+    bookmark.snapshotPath = fetched.path;
+    bookmark.snapshotStatus = SnapshotStatus.DONE;
+    bookmark.snapshotAt = snapshotAt;
+    if (article.blocks.length > 0) {
+      await this.indexSnapshotBody(bookmark.id, article, snapshotAt);
+    }
+    this.notify();
+    return article;
   }
 
   async setStarred(id: string, starred: boolean): Promise<void> {

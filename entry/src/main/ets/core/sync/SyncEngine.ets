@@ -11,6 +11,10 @@ import { FolderSyncRecord } from './FolderSyncRecord';
 import { SyncTransport } from './SyncTransport';
 import { RemoteItem } from './WebDavTypes';
 import { WebDavTransport } from './WebDavTransport';
+import { SyncStateDao } from '../db/SyncStateDao';
+import { SnapshotStore } from '../service/SnapshotStore';
+import { SnapshotSyncSettings } from './SnapshotSyncSettings';
+import { SnapshotSyncService } from './SnapshotSyncService';
 
 export class SyncReport {
   uploaded: number = 0;
@@ -236,6 +240,78 @@ export class SyncEngine {
     }
   }
 
+  // Opt-in snapshot phase: refresh the remote index (one PROPFIND) then upload
+  // only files whose size:mtime differs from the local ledger. No snapshot
+  // content is downloaded here; lazy fetch happens on open.
+  private static async syncSnapshots(
+    transport: SyncTransport,
+    context: common.Context,
+    stateDao: SyncStateDao,
+    report: SyncReport
+  ): Promise<void> {
+    try {
+      const remoteItems = await transport.propfindSnapshots();
+      const remoteIds = new Set<string>();
+      for (let i = 0; i < remoteItems.length; i++) {
+        const id = remoteItems[i].name;
+        if (id.length === 0) {
+          continue;
+        }
+        remoteIds.add(id);
+        await stateDao.set(SnapshotSyncService.remoteKey(id), remoteItems[i].etag);
+      }
+      const knownRemoteKeys = await stateDao.keysByPrefix(SnapshotSyncService.REMOTE_PREFIX);
+      for (let i = 0; i < knownRemoteKeys.length; i++) {
+        const id = SnapshotSyncService.idOfRemoteKey(knownRemoteKeys[i]);
+        if (!remoteIds.has(id)) {
+          await stateDao.delete(knownRemoteKeys[i]);
+        }
+      }
+    } catch (error) {
+      SyncEngine.rethrowThrottleAbort(error);
+      SyncEngine.fail(report, error);
+    }
+
+    const files = SnapshotStore.listFiles(context);
+    let dirReady = false;
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      try {
+        const ledger = await stateDao.get(SnapshotSyncService.ledgerKey(file.id));
+        if (ledger === file.signature) {
+          continue;
+        }
+        const content = SnapshotStore.read(SnapshotStore.pathFor(context, file.id));
+        if (content.length === 0) {
+          continue;
+        }
+        if (!dirReady) {
+          await transport.ensureSnapshotsDir();
+          dirReady = true;
+        }
+        await transport.putSnapshot(file.id, content);
+        await stateDao.set(SnapshotSyncService.ledgerKey(file.id), file.signature);
+        // Same-round index write-back so a local clear + reopen works before
+        // the next round's PROPFIND. Overwritten by the real etag next round.
+        await stateDao.set(SnapshotSyncService.remoteKey(file.id), file.signature);
+        report.uploaded = report.uploaded + 1;
+      } catch (error) {
+        SyncEngine.rethrowThrottleAbort(error);
+        SyncEngine.fail(report, error);
+      }
+    }
+  }
+
+  private static async removeRemoteSnapshot(
+    transport: SyncTransport,
+    stateDao: SyncStateDao,
+    id: string
+  ): Promise<void> {
+    await transport.deleteSnapshot(id);
+    await stateDao.delete(SnapshotSyncService.ledgerKey(id));
+    await stateDao.delete(SnapshotSyncService.remoteKey(id));
+  }
+
   static async sync(context: common.Context): Promise<SyncReport> {
     if (SyncEngine.running) {
       throw new Error('BUSY');
@@ -258,6 +334,9 @@ export class SyncEngine {
 
   static async run(transport: SyncTransport, context: common.Context): Promise<SyncReport> {
     const report = new SyncReport();
+    // Read once per round: toggling mid-sync must not change this round.
+    const snapshotSyncEnabled = SnapshotSyncSettings.isEnabled(context);
+    const syncStateDao = new SyncStateDao();
     await transport.test();
     await transport.ensureBase();
     const remoteItems = await transport.listItems();
@@ -328,6 +407,20 @@ export class SyncEngine {
           } catch (error) {
             SyncEngine.rethrowThrottleAbort(error);
             SyncEngine.fail(report, error);
+          }
+        }
+        if (snapshotSyncEnabled) {
+          // Only ids we actually uploaded carry snapshot state; folder ids and
+          // never-synced bookmarks would otherwise emit a pointless 404 DELETE
+          // every round.
+          const tracked = await syncStateDao.get(SnapshotSyncService.remoteKey(id));
+          if (tracked !== undefined) {
+            try {
+              await SyncEngine.removeRemoteSnapshot(transport, syncStateDao, id);
+            } catch (error) {
+              SyncEngine.rethrowThrottleAbort(error);
+              SyncEngine.fail(report, error);
+            }
           }
         }
       }
@@ -435,6 +528,19 @@ export class SyncEngine {
       }
     }
 
+    // Snapshot uploads sit between bookmarks and tombstones: a bookmark must
+    // exist remotely before its body is meaningful, and deletions must follow.
+    if (!throttled && snapshotSyncEnabled) {
+      try {
+        await SyncEngine.syncSnapshots(transport, context, syncStateDao, report);
+      } catch (error) {
+        if (!SyncEngine.isThrottleAbort(error)) {
+          SyncEngine.rethrowAsError(error);
+        }
+        throttled = true;
+      }
+    }
+
     if (!throttled) {
       try {
         for (let i = 0; i < tombstones.length; i++) {
@@ -466,6 +572,16 @@ export class SyncEngine {
             try {
               await transport.removeFolder(id);
               report.deleted = report.deleted + 1;
+            } catch (error) {
+              SyncEngine.rethrowThrottleAbort(error);
+              await repo.markTombstoneFailed(tombstone.id, SyncErrorText.describeError(error));
+              SyncEngine.fail(report, error);
+              continue;
+            }
+          }
+          if (snapshotSyncEnabled) {
+            try {
+              await SyncEngine.removeRemoteSnapshot(transport, syncStateDao, id);
             } catch (error) {
               SyncEngine.rethrowThrottleAbort(error);
               await repo.markTombstoneFailed(tombstone.id, SyncErrorText.describeError(error));

@@ -41,9 +41,10 @@
 |---|---|---|
 | [0001](./0001-local-first-rdb-source-of-truth.md) | 本地优先，RDB 为唯一事实源 | Accepted |
 | [0002](./0002-webdav-sync-lww-tombstone.md) | WebDAV 为主同步通道，ETag 增量 + LWW | Accepted |
-| [0003](./0003-snapshot-local-never-synced.md) | 正文快照仅存本机，不参与同步 | Accepted |
+| [0003](./0003-snapshot-local-never-synced.md) | 正文快照仅存本机，不参与同步 | Superseded by 0009（快照半部分） |
 | [0004](./0004-soft-delete-tombstone-no-resurrect.md) | 软删除 30 天 + 墓碑防复活 | Accepted |
 | [0005](./0005-state-management-v2.md) | 状态管理 V2，桌面卡片例外 V1 | Accepted |
 | [0006](./0006-zero-runtime-dependencies.md) | 零第三方运行时依赖 | Accepted |
 | [0007](./0007-single-hap-module.md) | 单 HAP 模块，不拆 HAR/HSP | Accepted |
 | [0008](./0008-paper-minimal-visual.md) | 极简纸感黑白视觉方向 | Accepted |
+| [0009](./0009-snapshot-opt-in-sync.md) | 正文快照 opt-in 同步，阅读位置仍本机 | Accepted |

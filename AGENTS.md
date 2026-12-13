@@ -200,9 +200,10 @@ Index (breakpoint 700/1000vp) ─▶ StreamHome / DetailContent / TagsPage / Syn
   唯一索引负责去重。新增入口不要自己比较原始字符串。
 - 正文快照是 `filesDir/snapshots/<id>.txt` 的结构化文本（`FLOWPAGE-ARTICLE-4` 版本头；文本块第三字段是
   `start,end,encodeURIComponent(url)` 链接区间，`img` 行为地址/替代文本/原生宽高，`video` 行为平台标识/播放页
-  地址/vid/封面/标题/时长/简介——简介是第 8 追加字段，存量 7 字段行读出空简介不报错），**不上传同步**；同步只传
-  链接、元数据、标签和状态。`FLOWPAGE-ARTICLE-1/2/3` 仍可读但无图片视频；旧文章需“重新抓取”或“打开并提取”一次才有媒体。
-  根书签阅读位置存本机 `flowpage_reader`，不参与同步。
+  地址/vid/封面/标题/时长/简介——简介是第 8 追加字段，存量 7 字段行读出空简介不报错）；**默认不同步**，仅当
+  开启「同步正文快照」后按 opt-in 增量上传（见下文 snapshot-sync 条），关闭态同步只传链接、元数据、标签和状态。
+  `FLOWPAGE-ARTICLE-1/2/3` 仍可读但无图片视频；旧文章需“重新抓取”或“打开并提取”一次才有媒体。
+  根书签阅读位置存本机 `flowpage_reader`，始终不参与同步。
 - **正文索引（body-search）**：RDB 侧表 `bookmark_body(bookmark_id PK, body, snapshot_at)` 存快照正文纯文本
   （`plainText().toLowerCase()`，仅文字块；图片/视频字段不入），列表关键词搜索经 `BookmarkDao.buildWhere` 的
   `(search_text LIKE ? OR id IN (SELECT bookmark_id FROM bookmark_body WHERE body LIKE ?))` 命中正文。
@@ -319,6 +320,17 @@ Index (breakpoint 700/1000vp) ─▶ StreamHome / DetailContent / TagsPage / Syn
   硬限流窗口靠早停兜底；正常服务器零额外等待。
 - 同轮集合同步顺序：文件夹先于书签（`SyncEngine.run()`），避免服务商限流时大批书签上传耗尽配额导致
   文件夹阶段持续饥饿（云端 folders 目录空）。能力规格见 `openspec/specs/webdav-sync/`。
+- **快照 opt-in 同步（snapshot-sync）**：开关 `flowpage_settings.sync_snapshots` 默认 false，每轮开始读一次；
+  关闭态零快照请求。远端 `FlowPage/v1/snapshots/<id>.txt`（一笺一文件、与本地字节一致），目录按需 MKCOL。
+  上传阶段在书签之后、墓碑之前：`SnapshotStore.listFiles` 的 `size:mtime` 对 `sync_state.snap_ledger:<id>`
+  台账 diff，变化/新增才 PUT，成功写台账并同时写 `snap_remote:<id>`（同轮索引可用）。每轮一次
+  `propfindSnapshots()` 维护 `snap_remote:<id>`（新增/变更覆盖、远端消失删行），只记清单不下载。
+  打开链路在 `FlowRepository.loadArticle`：本地无可读快照（DB path 与 canonical 文件都判）且索引命中才
+  `getSnapshot` → `SnapshotStore.save` → 台账 → `bookmark_body` → `notify()`；本地优先绝不覆盖，
+  `snapshotStatus=OFF` 跳过，失败 toast 回落。墓碑两处阶段（远端墓碑与本地墓碑推送）删除远端快照并清
+  `snap_ledger:`/`snap_remote:`（仅对上传过的 id 发 DELETE，避免 folder id 与重复 404）。传输层五个
+  snapshots 动词全部复用 `request()` 的重试/Pacer/熔断。阅读位置仍只存本机。能力规格见
+  `openspec/specs/snapshot-sync/`，决策见 `docs/adr/0009-snapshot-opt-in-sync.md`。
 - 数据库没有版本号/事务迁移框架：建表用 `CREATE TABLE IF NOT EXISTS`，加列同时改 `Database.SQL_BOOKMARK`
   并在 `Database.applySchema()` 的 `addColumn()` 列表补一条吞异常的 `ALTER TABLE`（现有 `dirty` /
   `link_status` / `link_checked_at` / `domain` 即此模式）；`SyncStoreTest` 用旧表结构验证迁移幂等。

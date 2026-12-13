@@ -1,17 +1,27 @@
 import { RemoteItem } from './WebDavTypes';
 
+// Module-level reuse: PROPFIND parsing runs every sync round.
+const ETAG_RE: RegExp = new RegExp('<[^>]*getetag[^>]*>([^<]*)<', 'i');
+const RESPONSE_RE: RegExp = new RegExp('<[^>]*response[^>]*>[\\s\\S]*?</[^>]*response>', 'gi');
+const HREF_RE: RegExp = new RegExp('<[^>]*href[^>]*>([^<]*)<', 'i');
+const SPACE_RE: RegExp = new RegExp('%20', 'g');
+const AMP_RE: RegExp = new RegExp('&amp;', 'g');
+const LT_RE: RegExp = new RegExp('&lt;', 'g');
+const GT_RE: RegExp = new RegExp('&gt;', 'g');
+const QUOT_RE: RegExp = new RegExp('&quot;', 'g');
+
 export class WebDavXml {
   static decodeEntities(value: string): string {
     let text = value;
-    text = text.replace(new RegExp('&amp;', 'g'), '&');
-    text = text.replace(new RegExp('&lt;', 'g'), '<');
-    text = text.replace(new RegExp('&gt;', 'g'), '>');
-    text = text.replace(new RegExp('&quot;', 'g'), '"');
+    text = text.replace(AMP_RE, '&');
+    text = text.replace(LT_RE, '<');
+    text = text.replace(GT_RE, '>');
+    text = text.replace(QUOT_RE, '"');
     return text;
   }
 
   static parseEtag(xml: string): string {
-    const match = new RegExp('<[^>]*getetag[^>]*>([^<]*)<', 'i').exec(xml);
+    const match = ETAG_RE.exec(xml);
     if (match === null) {
       return '';
     }
@@ -19,14 +29,23 @@ export class WebDavXml {
   }
 
   static parseItems(xml: string): RemoteItem[] {
+    return WebDavXml.parseItemsBySuffix(xml, '.json');
+  }
+
+  // Snapshots use one .txt file per bookmark instead of the record .json naming.
+  static parseSnapshotItems(xml: string): RemoteItem[] {
+    return WebDavXml.parseItemsBySuffix(xml, '.txt');
+  }
+
+  private static parseItemsBySuffix(xml: string, suffix: string): RemoteItem[] {
     const items: RemoteItem[] = [];
-    const blocks = xml.match(new RegExp('<[^>]*response[^>]*>[\\s\\S]*?</[^>]*response>', 'gi'));
+    const blocks = xml.match(RESPONSE_RE);
     if (blocks === null) {
       return items;
     }
     for (let i = 0; i < blocks.length; i++) {
       const block = blocks[i];
-      const hrefMatch = new RegExp('<[^>]*href[^>]*>([^<]*)<', 'i').exec(block);
+      const hrefMatch = HREF_RE.exec(block);
       if (hrefMatch === null) {
         continue;
       }
@@ -37,17 +56,17 @@ export class WebDavXml {
       const noQuery = href.split('?')[0];
       const segments = noQuery.split('/');
       let name = segments[segments.length - 1];
-      name = name.replace(new RegExp('%20', 'g'), ' ');
+      name = name.replace(SPACE_RE, ' ');
       try {
         name = decodeURIComponent(name);
       } catch (error) {
         continue;
       }
-      if (!name.endsWith('.json')) {
+      if (!name.endsWith(suffix)) {
         continue;
       }
       const item = new RemoteItem();
-      item.name = name.substring(0, name.length - 5);
+      item.name = name.substring(0, name.length - suffix.length);
       item.etag = WebDavXml.parseEtag(block);
       items.push(item);
     }

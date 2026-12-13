@@ -13,4 +13,9 @@ export interface SyncTransport {
   getFolder(name: string): Promise<WebDavResponse>;
   putFolder(name: string, json: string, etag: string): Promise<string>;
   removeFolder(name: string): Promise<void>;
+  ensureSnapshotsDir(): Promise<void>;
+  putSnapshot(id: string, content: string): Promise<void>;
+  getSnapshot(id: string): Promise<WebDavResponse>;
+  deleteSnapshot(id: string): Promise<void>;
+  propfindSnapshots(): Promise<RemoteItem[]>;
 }
