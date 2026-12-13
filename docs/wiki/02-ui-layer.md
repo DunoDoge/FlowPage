@@ -65,6 +65,36 @@
   其余交 `FlowRepository.batchMove()` 提交，与批量移动共用一条路径。
 - 无拖拽路径（菜单「移动到」）复用 [FolderPicker.ets](../../entry/src/main/ets/components/FolderPicker.ets)。
 
+### 停靠侧栏（SideNav）与高度预算
+
+`>= 1000vp` 的最左列由 [NavigationRail.ets](../../entry/src/main/ets/components/NavigationRail.ets)（导出 `SideNav`）
+渲染：自上而下依次为目的地导航（`NavList`）、智能视图（`SmartViews`）、文件夹树（`FolderPanel`，
+`layoutWeight(1)` 占剩余）、标签分区（`TagSection`）与同步摘要（`SyncSection`），随 `refreshTick` 刷新。
+自由窗拖矮时标签区按高度预算先让位——树保底、同步行常驻：
+
+- 常量与纯函数集中在 [RailBudget.ets](../../entry/src/main/ets/common/RailBudget.ets)：
+  `TAG_CAP_MAX=200`（标签滚动区上限，即历史 `maxHeight`）、`TAG_CHROME=41`（标签分区头 + 分隔线）、
+  `TAG_MIN_ROW=40`（单行标签高度，也是整块卸载阈值）、`TREE_FLOOR=170`（树保底；规格底线是分区头 +
+  至少一行树行，按三行留目标）、`SYNC_H=44`、`RAIL_MISC=5`（同步区分隔线）。
+  `railTagScrollCap(railHeight, navHeight, smartHeight)` 扣除树保底与常驻块后把剩余 clamp 到
+  `[0, TAG_CAP_MAX]`；`railHeight<=0` 视为未测得，乐观返回满额——高窗首帧不闪卸载标签区。
+- 测量点只有三处：SideNav 根 Column、`NavList`、`SmartViews` 的 `onAreaChange`（薄包装 Column 承载）；
+  **不测文件夹树 wrapper**——树高依赖预算结果，测它会反馈振荡。测量值只作渲染预算，不参与数据加载或同步逻辑。
+- 分档行为：预算充足时标签满额；收缩区间经 `TagSection` 的 `@Param maxScrollHeight` 压缩滚动区；
+  预算 < `TAG_MIN_ROW` 时 `TagSection` 整块不渲染（含分区头），树占全部剩余高度、`SyncSection` 始终贴底。
+  卸载不丢数据——重挂载时 `aboutToAppear` 重新 `listTags()`，计数随 `refreshTick` 保持最新。
+- 设备端用例 `RailBudget.test.ets`（注册于 `List.test.ets`）覆盖满额、线性收缩、归零边界、clamp
+  连续性与乐观默认。
+- **分区收起**（rail-section-collapse）：智能视图 / 文件夹树 / 标签三分区头行（40vp）可点收起。
+  三组件各有 `collapsible` 布尔 `@Param`（默认 false，仅停靠栏传 true；抽屉挂载点零改动、<1000vp 无收起
+  入口），头行与分隔线保留、内容整块不渲染，chevron 在 `sys.symbol.chevron_down`/`chevron_right` 间切换；
+  收起状态收在 [RailSettings.ets](../../entry/src/main/ets/common/RailSettings.ets) 单例（preferences 三键
+  `rail_smart_collapsed`/`rail_folders_collapsed`/`rail_tags_collapsed`，写穿持久化、重启保持）。收起智能视图
+  后测量 wrapper 实测高缩为头行，`railTagScrollCap` 的 `smartHeight` 随之变小、标签预算立即放大——标签区
+  可因收起而重新挂载。收起文件夹时树骨架仍占 `layoutWeight(1)`（留白），滚动位停泊
+  `AppState.folderPanelScrollY`、重展开恢复；书签拖拽发起时文件夹分区自动展开并持久化。设备端用例
+  `RailSettings.test.ets`（注册于 `List.test.ets`）覆盖缺省键回默认、写穿持久化与往返恢复。
+
 ## 4. 详情页与阅读模式
 
 [DetailContent.ets](../../entry/src/main/ets/components/DetailContent.ets) 同时用于手机（`compact=true`）和
