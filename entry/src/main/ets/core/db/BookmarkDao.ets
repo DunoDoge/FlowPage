@@ -332,6 +332,23 @@ export class BookmarkDao {
     return bookmarks;
   }
 
+  // "Dust pool": the oldest unread, unarchived, undeleted bookmarks. This is the
+  // operational definition of sitting unread for a long time.
+  async listDustPool(limit: number): Promise<Bookmark[]> {
+    const store = Database.getStore();
+    const resultSet = await store.querySql(
+      'SELECT * FROM bookmark WHERE deleted = 0 AND archived = 0 AND read_state = 0 ' +
+      'ORDER BY created_at ASC LIMIT ?',
+      [limit]
+    );
+    const bookmarks: Bookmark[] = [];
+    while (resultSet.goToNextRow()) {
+      bookmarks.push(this.readRow(resultSet));
+    }
+    resultSet.close();
+    return bookmarks;
+  }
+
   async summaryCounts(): Promise<LibraryCounts> {
     const store = Database.getStore();
     const counts = new LibraryCounts();

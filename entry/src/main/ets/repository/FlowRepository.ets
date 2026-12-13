@@ -49,13 +49,16 @@ import {
 } from '../common/PlatformLink';
 import {
   CARD_KEY_CANDIDATES,
+  CARD_KEY_PICK_DATE,
   CARD_KEY_RECENT_LINES,
   CARD_KEY_TODAY_DOMAIN,
   CARD_KEY_TODAY_ID,
+  CARD_KEY_TODAY_PICK_ID,
   CARD_KEY_TODAY_TITLE,
   CARD_KEY_TOTAL_COUNT,
   CARD_PREFERENCES_NAME
 } from '../core/service/CardSnapshot';
+import { dateKeyOf, resolvePick } from '../common/DailyPick';
 
 const SETTINGS_NAME: string = 'flowpage_settings';
 const AUTO_SNAPSHOT_KEY: string = 'auto_snapshot';
@@ -371,25 +374,45 @@ export class FlowRepository {
     if (this.context === undefined) {
       return;
     }
-    const active = await this.dao.listForCard(10);
+    // The "最近" 2x4 card keeps the newest items; the today pick prefers the
+    // dust pool and only falls back to the newest list when all are read.
+    const recent = await this.dao.listForCard(10);
+    const dust = await this.dao.listDustPool(50);
+    const pool: Bookmark[] = dust.length > 0 ? dust : recent;
     const counts = await this.dao.summaryCounts();
-    let today: Bookmark | undefined = undefined;
-    if (active.length > 0) {
-      const index = new Date().getDate() % active.length;
-      today = active[index];
-    }
     const store = preferences.getPreferencesSync(this.context, { name: CARD_PREFERENCES_NAME });
+    const now = Date.now();
+    const poolIds: string[] = [];
+    const poolLines: string[] = [];
+    for (let i = 0; i < pool.length; i++) {
+      poolIds.push(pool[i].id);
+      poolLines.push(cardLineOf(pool[i].title, domainOf(pool[i].url), pool[i].id));
+    }
+    const lastPickRaw = store.getSync(CARD_KEY_TODAY_PICK_ID, '');
+    const lastDateRaw = store.getSync(CARD_KEY_PICK_DATE, '');
+    const lastPickId = typeof lastPickRaw === 'string' ? lastPickRaw : '';
+    const lastPickDate = typeof lastDateRaw === 'string' ? lastDateRaw : '';
+    const pickId = resolvePick(poolIds, lastPickId, lastPickDate, now);
+    let today: Bookmark | undefined = undefined;
+    for (let i = 0; i < pool.length; i++) {
+      if (pool[i].id === pickId) {
+        today = pool[i];
+        break;
+      }
+    }
     store.putSync(CARD_KEY_TODAY_TITLE, today !== undefined ? cardTitleOf(today.title) : '纸还空着');
     store.putSync(CARD_KEY_TODAY_DOMAIN, today !== undefined ? domainOf(today.url) : '');
     store.putSync(CARD_KEY_TODAY_ID, today !== undefined ? today.id : '');
+    store.putSync(CARD_KEY_TODAY_PICK_ID, pickId);
+    store.putSync(CARD_KEY_PICK_DATE, dateKeyOf(now));
     store.putSync(CARD_KEY_TOTAL_COUNT, `${counts.total}`);
-    const lines: string[] = [];
-    for (let i = 0; i < active.length; i++) {
-      lines.push(cardLineOf(active[i].title, domainOf(active[i].url), active[i].id));
+    const recentLines: string[] = [];
+    for (let i = 0; i < recent.length; i++) {
+      recentLines.push(cardLineOf(recent[i].title, domainOf(recent[i].url), recent[i].id));
     }
-    const recentLimit = lines.length < 3 ? lines.length : 3;
-    store.putSync(CARD_KEY_RECENT_LINES, lines.slice(0, recentLimit).join('\n'));
-    store.putSync(CARD_KEY_CANDIDATES, lines.join('\n'));
+    const recentLimit = recentLines.length < 3 ? recentLines.length : 3;
+    store.putSync(CARD_KEY_RECENT_LINES, recentLines.slice(0, recentLimit).join('\n'));
+    store.putSync(CARD_KEY_CANDIDATES, poolLines.join('\n'));
     await store.flush();
   }
 
