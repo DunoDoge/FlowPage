@@ -92,6 +92,15 @@ const SQL_TOMBSTONE: string =
   'last_error TEXT NOT NULL DEFAULT \'\'' +
   ')';
 
+// Side table: snapshot body text for keyword search. Kept out of bookmark so
+// the list/sync SELECT * paths never haul tens of KB per row.
+const SQL_BOOKMARK_BODY: string =
+  'CREATE TABLE IF NOT EXISTS bookmark_body (' +
+  'bookmark_id TEXT PRIMARY KEY, ' +
+  'body TEXT NOT NULL, ' +
+  'snapshot_at INTEGER NOT NULL' +
+  ')';
+
 const SQL_INDEXES: string[] = [
   'CREATE UNIQUE INDEX IF NOT EXISTS idx_bookmark_url_key ON bookmark(url_key)',
   'CREATE INDEX IF NOT EXISTS idx_bookmark_stream ON bookmark(deleted, archived, created_at DESC)',
@@ -136,6 +145,7 @@ export class Database {
     await store.executeSql(SQL_CONFLICT);
     await store.executeSql(SQL_SYNC_STATE);
     await store.executeSql(SQL_TOMBSTONE);
+    await store.executeSql(SQL_BOOKMARK_BODY);
     await Database.addColumn(store, 'dirty INTEGER NOT NULL DEFAULT 1');
     await Database.addColumn(store, 'link_status INTEGER NOT NULL DEFAULT 0');
     await Database.addColumn(store, 'link_checked_at INTEGER NOT NULL DEFAULT 0');
@@ -193,5 +203,6 @@ export class Database {
     await store.executeSql('DELETE FROM conflict');
     await store.executeSql('DELETE FROM sync_state');
     await store.executeSql('DELETE FROM tombstone');
+    await store.executeSql('DELETE FROM bookmark_body');
   }
 }

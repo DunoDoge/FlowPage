@@ -19,4 +19,7 @@ export class BookmarkQuery {
 export class BookmarkPage {
   items: Bookmark[] = [];
   hasMore: boolean = false;
+  // id -> matched body snippet. A present key means the row's snapshot body
+  // matched the keyword; an empty snippet still marks a body hit.
+  bodyHits: Map<string, string> = new Map<string, string>();
 }

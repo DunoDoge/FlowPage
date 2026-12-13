@@ -18,6 +18,10 @@ export struct BookmarkRow {
   @Param selectedBookmarkIds: string[] = [];
   @Param selectedFolderIds: string[] = [];
   @Param dragEnabled: boolean = true;
+  // Body-search hit: a non-empty snippet replaces the description line and
+  // carries the "正文命中" badge. Defaults keep the non-search row unchanged.
+  @Param bodyHit: boolean = false;
+  @Param bodySnippet: string = '';
   @Event onOpen: (id: string) => void = (id: string) => {};
   @Event onToggleStar: (id: string, starred: boolean) => void = (id: string, starred: boolean) => {};
   @Event onMoveFocus: (delta: number) => void = (delta: number) => {};
@@ -115,7 +119,9 @@ export struct BookmarkRow {
       Column() {
         this.TitleText()
 
-        if (this.bookmark.description.length > 0) {
+        if (this.bodyHit) {
+          this.BodyHitText()
+        } else if (this.bookmark.description.length > 0) {
           this.DescriptionText()
         }
 
@@ -295,6 +301,44 @@ export struct BookmarkRow {
     .maxLines(1)
     .textOverflow({ overflow: TextOverflow.Ellipsis })
     .width('100%')
+    .margin({ top: 4 })
+  }
+
+  // The badge is independent of the snippet: a body hit with an empty snippet
+  // falls back to the original description line but keeps the marker.
+  private hitLineText(): string {
+    return this.bodySnippet.length > 0 ? this.bodySnippet : this.bookmark.description;
+  }
+
+  @Builder
+  BodyHitText() {
+    Row({ space: 6 }) {
+      Text('正文命中')
+        .fontSize(10)
+        .fontColor($r('app.color.ink_secondary'))
+        .backgroundColor($r('app.color.highlight'))
+        .padding({ left: 4, right: 4, top: 1, bottom: 1 })
+        .borderRadius(2)
+        .flexShrink(0)
+      Text() {
+        ForEach(highlightSegments(this.hitLineText(), this.keyword), (segment: HighlightSegment) => {
+          Span(segment.text)
+            .fontSize(13)
+            .fontColor($r('app.color.ink_secondary'))
+            .fontWeight(segment.matched ? FontWeight.Bold : FontWeight.Normal)
+            .textBackgroundStyle(segment.matched
+              ? { color: $r('app.color.highlight') }
+              : { color: Color.Transparent })
+        }, (segment: HighlightSegment, index: number) => `${index}:${segment.matched}:${segment.text}`)
+      }
+      .fontSize(13)
+      .lineHeight(20)
+      .maxLines(2)
+      .textOverflow({ overflow: TextOverflow.Ellipsis })
+      .layoutWeight(1)
+    }
+    .width('100%')
+    .alignItems(VerticalAlign.Top)
     .margin({ top: 4 })
   }
 }

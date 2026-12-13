@@ -101,6 +101,7 @@ export struct StreamHome {
   @Local sortPressed: number = -1;
   @Local batchHovered: boolean = false;
   @Local batchPressed: boolean = false;
+  @Local bodyHits: Map<string, string> = new Map<string, string>();
   @Local composeHovered: boolean = false;
   @Local composePressed: boolean = false;
   @Local clearTagHovered: boolean = false;
@@ -207,6 +208,7 @@ export struct StreamHome {
         return;
       }
       this.filtered = page.items;
+      this.bodyHits = page.bodyHits;
       this.hasMore = page.hasMore;
       this.focusIndex = 0;
       this.pruneSelection(page.items);
@@ -257,6 +259,14 @@ export struct StreamHome {
         next.push(page.items[i]);
       }
       this.filtered = next;
+      const mergedHits = new Map<string, string>();
+      this.bodyHits.forEach((value: string, key: string): void => {
+        mergedHits.set(key, value);
+      });
+      page.bodyHits.forEach((value: string, key: string): void => {
+        mergedHits.set(key, value);
+      });
+      this.bodyHits = mergedHits;
       this.hasMore = page.hasMore;
     } catch (error) {
       if (generation === this.loadGeneration) {
@@ -286,6 +296,15 @@ export struct StreamHome {
       }
     }
     return false;
+  }
+
+  private bodySnippetOf(id: string): string {
+    const snippet = this.bodyHits.get(id);
+    return snippet !== undefined ? snippet : '';
+  }
+
+  private rowKey(item: Bookmark): string {
+    return `${item.id}:${item.rev}:${item.updatedAt}:${this.bodySnippetOf(item.id)}`;
   }
 
   private pruneSelection(items: Bookmark[]): void {
@@ -1163,6 +1182,8 @@ export struct StreamHome {
                   selectedBookmarkIds: this.appState.selectedBookmarkIds,
                   selectedFolderIds: this.appState.selectedFolderIds,
                   dragEnabled: !item.deleted,
+                  bodyHit: this.bodyHits.has(item.id),
+                  bodySnippet: this.bodySnippetOf(item.id),
                   onOpen: (id: string) => {
                     this.showActions = false;
                     this.onOpen(id);
@@ -1203,7 +1224,7 @@ export struct StreamHome {
               )
             }
             .swipeAction(this.swipeOptions(item))
-          }, (item: Bookmark) => `${item.id}:${item.rev}:${item.updatedAt}`)
+          }, (item: Bookmark) => this.rowKey(item))
         }
         .width('100%')
         .layoutWeight(1)

@@ -24,6 +24,7 @@ import platformLinkTest from './PlatformLink.test'
 import platformIntakeTest from './PlatformIntake.test'
 import douyinNoteTest from './DouyinNote.test'
 import webExtractPlannerTest from './WebExtractPlanner.test'
+import bodySearchTest from './BodySearch.test'
 
 export default function testsuite() {
   webDavXmlTest()
@@ -52,4 +53,5 @@ export default function testsuite() {
   platformIntakeTest()
   douyinNoteTest()
   webExtractPlannerTest()
+  bodySearchTest()
 }

@@ -12,12 +12,14 @@ import { Folder, FolderNode } from '../model/Folder';
 import { TagCount } from '../model/Tag';
 import { Tombstone } from '../model/Tombstone';
 import { BookmarkDao } from '../core/db/BookmarkDao';
+import { BodyIndexDao, BodyIndexEntry, BodySnapshotRow, BodyTextRow } from '../core/db/BodyIndexDao';
 import { FolderDao, buildFolderTree } from '../core/db/FolderDao';
 import { Database } from '../core/db/Database';
 import { MetadataService } from '../core/service/MetadataService';
 import { BilibiliMetadata } from '../core/service/BilibiliMetadata';
 import { PlatformLinkResolver } from '../core/service/PlatformLinkResolver';
 import { SnapshotStore } from '../core/service/SnapshotStore';
+import { BodyTextService } from '../core/service/BodyTextService';
 import { BookmarkHtmlParser } from '../core/parser/BookmarkHtmlParser';
 import { FolderSyncRecord } from '../core/sync/FolderSyncRecord';
 import { SyncRecord } from '../core/sync/SyncRecord';
@@ -27,6 +29,7 @@ import { ReaderPrefs } from '../common/ReaderPrefs';
 import { ArticleSignature } from '../common/ArticleSignature';
 import { cardLineOf, cardTitleOf } from '../common/CardFormat';
 import { domainOf, normalizeUrl } from '../common/UrlUtil';
+import { extractSnippet } from '../common/Snippet';
 import { isBlockedPage } from '../common/BlockedPage';
 import { canReplaceMetadataTitle } from '../common/XhsNote';
 import { shouldWriteBilibiliOpusSnapshot } from '../common/BilibiliOpus';
@@ -140,10 +143,12 @@ function escapeHtml(input: string): string {
 export class FlowRepository {
   private static readonly instance: FlowRepository = new FlowRepository();
   private dao: BookmarkDao = new BookmarkDao();
+  private bodyIndexDao: BodyIndexDao = new BodyIndexDao();
   private folderDao: FolderDao = new FolderDao();
   private context: common.Context | undefined = undefined;
   private cardSnapshotRunning: boolean = false;
   private cardSnapshotPending: boolean = false;
+  private bodyBackfillRunning: boolean = false;
 
   static get(): FlowRepository {
     return FlowRepository.instance;
@@ -155,6 +160,7 @@ export class FlowRepository {
     await this.dao.backfillDomains();
     await this.purgeExpired();
     this.scheduleCardSnapshot();
+    this.scheduleBodyBackfill();
   }
 
   private requireContext(): common.Context {
@@ -287,6 +293,76 @@ export class FlowRepository {
         this.scheduleCardSnapshot();
       }
     }
+  }
+
+  // Fire-and-forget: init() must not wait for a minute-scale conversion of the
+  // existing snapshot library. The pass is idempotent and resumes next launch.
+  private scheduleBodyBackfill(): void {
+    if (this.bodyBackfillRunning) {
+      return;
+    }
+    this.bodyBackfillRunning = true;
+    this.backfillBodyIndex().then((): void => {
+      this.bodyBackfillRunning = false;
+    }).catch((error: Object): void => {
+      this.bodyBackfillRunning = false;
+      hilog.warn(0x0000, 'flowpage', 'Body index backfill failed reason=%{public}s', JSON.stringify(error));
+    });
+  }
+
+  // Indexes snapshots that predate bookmark_body (or lost their row). Returns
+  // the number of rows written; a second run over the same data writes zero.
+  async backfillBodyIndex(): Promise<number> {
+    if (this.context === undefined) {
+      return 0;
+    }
+    let written = 0;
+    for (;;) {
+      const candidates = await this.bodyIndexDao.listSnapshottedRows();
+      if (candidates.length === 0) {
+        break;
+      }
+      const indexedAt = await this.bodyIndexDao.indexedSnapshotAtById();
+      const missing: BodySnapshotRow[] = [];
+      for (let i = 0; i < candidates.length; i++) {
+        const known = indexedAt.get(candidates[i].id);
+        if (known === undefined || known < candidates[i].snapshotAt) {
+          missing.push(candidates[i]);
+        }
+      }
+      if (missing.length === 0) {
+        break;
+      }
+      let wroteThisPass = false;
+      for (let start = 0; start < missing.length; start = start + 100) {
+        const end = start + 100 < missing.length ? start + 100 : missing.length;
+        const batch = missing.slice(start, end);
+        const entries: BodyIndexEntry[] = [];
+        for (let i = 0; i < batch.length; i++) {
+          const content = SnapshotStore.read(batch[i].snapshotPath);
+          if (content.length === 0) {
+            continue;
+          }
+          const text = await BodyTextService.extractAsync(content);
+          const entry = new BodyIndexEntry();
+          entry.id = batch[i].id;
+          entry.body = text;
+          entry.snapshotAt = batch[i].snapshotAt;
+          entries.push(entry);
+        }
+        if (entries.length === 0) {
+          continue;
+        }
+        await this.bodyIndexDao.upsertManyGuarded(entries);
+        written = written + entries.length;
+        wroteThisPass = true;
+      }
+      // Unreadable files can never be indexed; stop instead of looping forever.
+      if (!wroteThisPass) {
+        break;
+      }
+    }
+    return written;
   }
 
   private async writeCardSnapshot(): Promise<void> {
@@ -629,6 +705,19 @@ export class FlowRepository {
       rows.pop();
     }
     page.items = rows;
+    const keyword = query.keyword.trim();
+    if (keyword.length > 0 && rows.length > 0) {
+      const ids: string[] = [];
+      for (let i = 0; i < rows.length; i++) {
+        ids.push(rows[i].id);
+      }
+      const hits: BodyTextRow[] = await this.bodyIndexDao.searchBodies(ids, keyword);
+      const snippets = new Map<string, string>();
+      for (let i = 0; i < hits.length; i++) {
+        snippets.set(hits[i].id, extractSnippet(hits[i].body, keyword));
+      }
+      page.bodyHits = snippets;
+    }
     return page;
   }
 
@@ -636,6 +725,16 @@ export class FlowRepository {
     const start = new Date();
     start.setHours(0, 0, 0, 0);
     return this.dao.countCreatedSince(start.getTime());
+  }
+
+  // Snapshot is the source of truth; a failed index write must not sink the
+  // metadata/extract write. The startup backfill repairs the missing row.
+  private async indexSnapshotBody(id: string, article: ArticleDocument, snapshotAt: number): Promise<void> {
+    try {
+      await this.bodyIndexDao.upsertGuardedBySnapshotAt(id, article.plainText().toLowerCase(), snapshotAt);
+    } catch (error) {
+      hilog.warn(0x0000, 'flowpage', 'Failed to index snapshot body id=%{public}s', id);
+    }
   }
 
   async get(id: string): Promise<Bookmark | undefined> {
@@ -873,6 +972,7 @@ export class FlowRepository {
       bookmark.snapshotPath = path;
       bookmark.snapshotStatus = SnapshotStatus.DONE;
       bookmark.snapshotAt = Date.now();
+      await this.indexSnapshotBody(bookmark.id, metadata.article, bookmark.snapshotAt);
       if (ArticleSignature.differs(previous, metadata.article)) {
         ReaderPrefs.clearPosition(this.requireContext(), bookmark.id);
       }
@@ -912,6 +1012,7 @@ export class FlowRepository {
     bookmark.snapshotPath = path;
     bookmark.snapshotStatus = SnapshotStatus.DONE;
     bookmark.snapshotAt = Date.now();
+    await this.indexSnapshotBody(bookmark.id, article, bookmark.snapshotAt);
     const currentTitle = bookmark.title.trim();
     const fallback = domainOf(bookmark.url);
     const providedTitle = title.trim();
@@ -1099,6 +1200,7 @@ export class FlowRepository {
       SnapshotStore.removeById(this.context, id);
       ReaderPrefs.clearPosition(this.context, id);
     }
+    await this.bodyIndexDao.deleteById(id);
     await this.dao.purge(id);
   }
 
@@ -1145,6 +1247,7 @@ export class FlowRepository {
       SnapshotStore.removeById(this.context, id);
       ReaderPrefs.clearPosition(this.context, id);
     }
+    await this.bodyIndexDao.deleteById(id);
     await this.dao.removeTombstone(id);
   }
 
@@ -1508,6 +1611,7 @@ export class FlowRepository {
     if (this.context !== undefined) {
       SnapshotStore.clearAll(this.context);
     }
+    await this.bodyIndexDao.clearAll();
     await this.dao.clearAll();
     this.notify();
   }
