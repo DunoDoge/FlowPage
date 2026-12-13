@@ -16,6 +16,8 @@ import folderTest from './Folder.test'
 import folderDropTest from './FolderDrop.test'
 import folderHomeTest from './FolderHome.test'
 import windowChromeTest from './WindowChrome.test'
+import railBudgetTest from './RailBudget.test'
+import railSettingsTest from './RailSettings.test'
 import shareOutTest from './ShareOut.test'
 import toastTest from './Toast.test'
 import platformLinkTest from './PlatformLink.test'
@@ -42,6 +44,8 @@ export default function testsuite() {
   folderDropTest()
   folderHomeTest()
   windowChromeTest()
+  railBudgetTest()
+  railSettingsTest()
   shareOutTest()
   toastTest()
   platformLinkTest()

@@ -13,7 +13,7 @@
 | 状态 | `@ObservedV2` + `@Trace` + `@ComponentV2` + `@Local` / `@Param` / `@Event` / `@Monitor` |
 | 数据 | RDB `flowpage.db`（7 表 + 9 索引）、preferences、`filesDir/snapshots/*.txt` |
 | 同步 | WebDAV（Basic Auth），ETag 增量 + LWW；书签/文件夹/墓碑三类实体；无分布式 KV、无账号体系 |
-| 测试 | `@ohos/hypium`，`entry/src/ohosTest` 21 个套件 / 249 个用例，仅设备端 |
+| 测试 | `@ohos/hypium`，`entry/src/ohosTest` 26 个套件 / 368 个用例，仅设备端 |
 
 ## 构建与验证（顺序有讲究）
 
@@ -130,6 +130,24 @@ Index (breakpoint 700/1000vp) ─▶ StreamHome / DetailContent / TagsPage / Syn
   资料库查询必须等 `AppState.libraryReady`（仓库 init 完成后置位，否则 `Database.getStore()` 抛错被吞、
   界面停留 0 计数/加载态）；抽屉侧首查再推迟到抽屉首次打开（`deferUntilDrawerOpen`/`docked=false` +
   `folderDrawerOpen` 门控），停靠栏 eager——启动查询窗口让给首页首屏（真机实测树查询会压后列表首绘）。
+- 停靠栏短窗高度预算：自由窗拖矮时按 `common/RailBudget.ets` 纯函数
+  `railTagScrollCap(railHeight, navHeight, smartHeight)` 让位——先扣导航/智能视图实测高、树保底
+  `TREE_FLOOR=170`、同步行 `SYNC_H=44` 与其余常驻常量（`RAIL_MISC=5`、`TAG_CHROME=41`），剩余 clamp 到
+  `[0, TAG_CAP_MAX=200]`；测量点只量 SideNav 根与 `NavList`/`SmartViews` 常驻块（`onAreaChange` 薄包装），
+  **勿量文件夹树 wrapper**——树高依赖预算结果，测它会反馈振荡。预算 ≥`TAG_MIN_ROW=40` 时经 `TagSection`
+  的 `@Param maxScrollHeight` 压缩标签滚动区，不足 40 整块卸载（含分区头；重挂随 `refreshTick` 重查计数）；
+  `SyncSection` 无条件渲染贴底、树 `layoutWeight(1)` 吃满剩余；`railHeight<=0` 未测得时乐观按满额渲染
+  （首帧不闪卸载）。设备端套件 `RailBudget.test.ets`（注册于 `List.test.ets`）。
+- 停靠栏分区收起：智能视图/文件夹树/标签三分区头行可点收起——`SmartViews`/`FolderPanel`/`TagSection`
+  各有 `collapsible` 布尔 `@Param`（默认 false，仅 `NavigationRail` 传 true；抽屉两处挂载零改动，
+  <1000vp 无收起入口），头行 40vp + 分隔线保留、内容整块不渲染，chevron `sys.symbol.chevron_down`/
+  `chevron_right` 两态、热区整行；状态收在 `common/RailSettings.ets` 单例（preferences 三键
+  `rail_smart_collapsed`/`rail_folders_collapsed`/`rail_tags_collapsed`，写穿持久化、重启保持）。收起智能视图
+  即测量 wrapper 实测高缩为头行——`railTagScrollCap` 的 `smartHeight` 变小、标签预算立即放大（TagSection
+  可因收起而重挂载；测量点包住的是 SmartViews 常驻块，与「勿量树」不冲突）。收起文件夹时树内容不渲染但
+  外层 `layoutWeight(1)` 骨架留白，滚动位停泊 `AppState.folderPanelScrollY`、重展开恢复；书签拖拽发起
+  （`dragSession.begin`）自动展开文件夹分区并持久化。设备端套件 `RailSettings.test.ets`
+  （注册于 `List.test.ets`）。
 - 悬浮页签：载体为 `@kit.UIDesignKit` 的 `HdsTabs`（`import { HdsTabs, HdsTabsFloatingStyle, hdsMaterial }
   from '@kit.UIDesignKit'`；<700vp 嵌在 `Navigation` 内、700–999vp 嵌在右栏 `Row` 内，嵌套原型已验证）。
   `systemMaterialEffect` 用 ADAPTIVE 档（PC/2in1 免 `getSystemMaterialTypes()` 查询），材质只作用于页签栏

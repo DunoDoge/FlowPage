@@ -6,6 +6,7 @@ import { FolderDragSession } from '../common/FolderDragSession';
 import { BookmarkPlacement, FolderDropPlan, planFolderDrop } from '../common/FolderDropRules';
 import { Pane, StreamFilter } from '../common/Constants';
 import { FlowRepository } from '../repository/FlowRepository';
+import { RailSettings } from '../common/RailSettings';
 import { FolderPicker } from './FolderPicker';
 
 class PanelRow {
@@ -25,8 +26,12 @@ class PanelRow {
 export struct FolderPanel {
   @Param isWide: boolean = false;
   @Param docked: boolean = true;
+  // Rail copies (collapsible) turn the header row into a collapse toggle
+  // backed by RailSettings; drawer copies keep the inert header.
+  @Param collapsible: boolean = false;
 
   @Local appState: AppState = AppState.shared;
+  @Local rail: RailSettings = RailSettings.shared;
   @Local dragSession: FolderDragSession = FolderDragSession.shared;
   @Local rows: PanelRow[] = [];
   @Local loading: boolean = true;
@@ -48,6 +53,8 @@ export struct FolderPanel {
   @Local pressedId: string = '';
   @Local allHovered: boolean = false;
   @Local allPressed: boolean = false;
+  @Local headerHovered: boolean = false;
+  @Local headerPressed: boolean = false;
   private nodes: FolderNode[] = [];
   private scroller: Scroller = new Scroller();
   private panelTop: number = 0;
@@ -97,15 +104,35 @@ export struct FolderPanel {
 
   // A drop ends the session before batchMove notifies, so normal refreshes
   // flow again; a cancelled drag only flushes a deferred sync refresh.
+  // Session start auto-expands a collapsed rail section (same intent as the
+  // collapsed-sidebar drag auto-expand) and keeps it expanded afterwards.
   @Monitor('dragSession.active')
   onDragActiveChanged(): void {
-    if (!this.dragSession.active) {
+    if (this.dragSession.active) {
+      if (this.collapsible && this.rail.foldersCollapsed) {
+        this.rail.toggleFolders(getContext(this));
+      }
+    } else {
       this.dropTargetId = '';
       this.rootHover = false;
       if (this.pendingRefresh) {
         this.pendingRefresh = false;
         this.load();
       }
+    }
+  }
+
+  // Expanding remounts the tree Scroll at offset zero; the parked offset
+  // (AppState.folderPanelScrollY) survived the unmount because onDidScroll
+  // never fired while the tree was gone, so replay the same delayed restore
+  // the first load uses. A cold-start-collapsed copy expanded while load()
+  // is still in flight has no rows for scrollTo yet — leave restoredScroll
+  // alone and let load() completion do the restore.
+  @Monitor('rail.foldersCollapsed')
+  onFoldersCollapsedChanged(): void {
+    if (this.collapsible && !this.rail.foldersCollapsed && !this.loading) {
+      this.restoredScroll = true;
+      this.restoreParkedScroll();
     }
   }
 
@@ -134,14 +161,20 @@ export struct FolderPanel {
     }
     this.appState.pruneFolderSelection(ids);
     this.rebuildRows();
-    if (!this.restoredScroll) {
+    // First restore only while this copy's tree is mounted; a rail copy that
+    // cold-starts collapsed defers to the expand monitor's restore.
+    if (!this.restoredScroll && (!this.collapsible || !this.rail.foldersCollapsed)) {
       this.restoredScroll = true;
-      const parked = this.appState.folderPanelScrollY;
-      if (parked > 0) {
-        setTimeout(() => {
-          this.scroller.scrollTo({ xOffset: 0, yOffset: parked });
-        }, 60);
-      }
+      this.restoreParkedScroll();
+    }
+  }
+
+  private restoreParkedScroll(): void {
+    const parked = this.appState.folderPanelScrollY;
+    if (parked > 0) {
+      setTimeout(() => {
+        this.scroller.scrollTo({ xOffset: 0, yOffset: parked });
+      }, 60);
     }
   }
 
@@ -554,6 +587,11 @@ export struct FolderPanel {
             .margin({ left: 6 })
         }
         Blank()
+        if (this.collapsible) {
+          SymbolGlyph(this.rail.foldersCollapsed ? $r('sys.symbol.chevron_right') : $r('sys.symbol.chevron_down'))
+            .fontSize(14)
+            .fontColor([$r('app.color.ink_secondary')])
+        }
         if (!this.docked) {
           Text('×')
             .fontSize(18)
@@ -571,48 +609,78 @@ export struct FolderPanel {
       }
       .width('100%')
       .height(40)
-      .padding({ left: this.docked ? 10 : 8, right: 4 })
+      .padding({ left: this.docked ? 10 : 8, right: this.collapsible ? 8 : 4 })
       .alignItems(VerticalAlign.Center)
+      .backgroundColor(this.collapsible && (this.headerHovered || this.headerPressed)
+        ? $r('app.color.surface_alt')
+        : Color.Transparent)
+      .accessibilityText(this.collapsible
+        ? (this.rail.foldersCollapsed ? '展开文件夹' : '收起文件夹')
+        : '')
+      .focusable(this.collapsible)
+      .onClick(() => {
+        if (this.collapsible) {
+          this.rail.toggleFolders(getContext(this));
+        }
+      })
+      .onKeyEvent((event: KeyEvent) => {
+        if (this.collapsible && event.type === KeyType.Down &&
+          (event.keyCode === KeyCode.KEYCODE_ENTER || event.keyCode === KeyCode.KEYCODE_SPACE)) {
+          this.rail.toggleFolders(getContext(this));
+        }
+      })
+      .onHover((isHover: boolean) => {
+        this.headerHovered = isHover;
+      })
+      .onTouch((event: TouchEvent) => {
+        if (event.type === TouchType.Down) {
+          this.headerPressed = true;
+        } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+          this.headerPressed = false;
+        }
+      })
 
       Divider()
         .strokeWidth(1)
         .color($r('app.color.line'))
 
-      if (this.moveTargetId.length > 0) {
-        this.MoveView()
-      } else if (this.loading) {
-        Text('正在整理…')
-          .fontSize(12)
-          .fontColor($r('app.color.ink_tertiary'))
-          .padding({ left: 20, top: 12 })
-      } else {
-        Scroll(this.scroller) {
-          Column() {
-            this.AllRow()
-            if (this.dragSession.active) {
-              this.RootDropRow()
-            }
-            ForEach(this.rows, (row: PanelRow) => {
-              this.FolderRowView(row)
-              if (this.createOpen && this.createParentId === row.folder.id) {
-                this.CreateEditor(row.depth + 1)
+      if (!this.collapsible || !this.rail.foldersCollapsed) {
+        if (this.moveTargetId.length > 0) {
+          this.MoveView()
+        } else if (this.loading) {
+          Text('正在整理…')
+            .fontSize(12)
+            .fontColor($r('app.color.ink_tertiary'))
+            .padding({ left: 20, top: 12 })
+        } else {
+          Scroll(this.scroller) {
+            Column() {
+              this.AllRow()
+              if (this.dragSession.active) {
+                this.RootDropRow()
               }
-            }, (row: PanelRow) =>
-              `${row.folder.id}|${row.folder.name}|${row.totalCount}|${row.depth}|${row.expanded}`)
-            this.RootCreateRow()
+              ForEach(this.rows, (row: PanelRow) => {
+                this.FolderRowView(row)
+                if (this.createOpen && this.createParentId === row.folder.id) {
+                  this.CreateEditor(row.depth + 1)
+                }
+              }, (row: PanelRow) =>
+                `${row.folder.id}|${row.folder.name}|${row.totalCount}|${row.depth}|${row.expanded}`)
+              this.RootCreateRow()
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
+            .padding({ bottom: 10 })
           }
+          .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.None)
+          .align(Alignment.TopStart)
+          .layoutWeight(1)
           .width('100%')
-          .alignItems(HorizontalAlign.Start)
-          .padding({ bottom: 10 })
+          .onDidScroll(() => {
+            this.appState.folderPanelScrollY = this.scroller.currentOffset().yOffset;
+          })
         }
-        .scrollBar(BarState.Off)
-        .edgeEffect(EdgeEffect.None)
-        .align(Alignment.TopStart)
-        .layoutWeight(1)
-        .width('100%')
-        .onDidScroll(() => {
-          this.appState.folderPanelScrollY = this.scroller.currentOffset().yOffset;
-        })
       }
     }
     .width('100%')

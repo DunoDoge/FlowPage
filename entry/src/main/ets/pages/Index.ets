@@ -5,6 +5,7 @@ import { HdsTabs, HdsTabsFloatingStyle, HdsBarStyle, hdsMaterial } from '@kit.UI
 import { AppState } from '../common/AppState';
 import { NAV_ITEMS, Pane } from '../common/Constants';
 import { showStrip, STRIP_HEIGHT_VP } from '../common/WindowChrome';
+import { RailSettings } from '../common/RailSettings';
 import { FolderDragSession } from '../common/FolderDragSession';
 import { Bookmark } from '../model/Bookmark';
 import { FlowRepository } from '../repository/FlowRepository';
@@ -182,6 +183,7 @@ struct Index {
     this.mdListener.on('change', this.onMediumChange);
     this.lgListener.on('change', this.onLargeChange);
     this.restoreTheme();
+    RailSettings.shared.load(getContext(this));
     this.initRepository();
     // Pane may have been routed before attach (cold-start import handoff);
     // @Monitor does not replay pre-attach changes, so sync once here.

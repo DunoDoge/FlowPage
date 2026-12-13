@@ -1,5 +1,7 @@
+import { KeyCode } from '@kit.InputKit';
 import { AppState } from '../common/AppState';
 import { Pane, StreamFilter } from '../common/Constants';
+import { RailSettings } from '../common/RailSettings';
 import { LibrarySummary, FlowRepository } from '../repository/FlowRepository';
 
 class SmartViewOption {
@@ -30,11 +32,17 @@ export struct SmartViews {
   // stream page (real-device feedback: tab content painted late). Rail
   // copies stay eager — the rail is visible from the first frame.
   @Param deferUntilDrawerOpen: boolean = false;
+  // Rail copies (collapsible) turn the header row into a collapse toggle
+  // backed by RailSettings; drawer copies keep the inert header.
+  @Param collapsible: boolean = false;
   @Local started: boolean = false;
   @Local appState: AppState = AppState.shared;
+  @Local rail: RailSettings = RailSettings.shared;
   @Local summary: LibrarySummary = new LibrarySummary();
   @Local hovered: number = -1;
   @Local pressed: number = -1;
+  @Local headerHovered: boolean = false;
+  @Local headerPressed: boolean = false;
 
   aboutToAppear(): void {
     if (!this.deferUntilDrawerOpen && this.appState.libraryReady) {
@@ -105,67 +113,103 @@ export struct SmartViews {
           .fontSize(13)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.ink'))
+        Blank()
+        if (this.collapsible) {
+          SymbolGlyph(this.rail.smartCollapsed ? $r('sys.symbol.chevron_right') : $r('sys.symbol.chevron_down'))
+            .fontSize(14)
+            .fontColor([$r('app.color.ink_secondary')])
+        }
       }
       .width('100%')
       .height(40)
-      .padding({ left: 10 })
+      .padding({ left: 10, right: this.collapsible ? 8 : 0 })
       .alignItems(VerticalAlign.Center)
+      .backgroundColor(this.collapsible && (this.headerHovered || this.headerPressed)
+        ? $r('app.color.surface_alt')
+        : Color.Transparent)
+      .accessibilityText(this.collapsible
+        ? (this.rail.smartCollapsed ? '展开智能视图' : '收起智能视图')
+        : '')
+      .focusable(this.collapsible)
+      .onClick(() => {
+        if (this.collapsible) {
+          this.rail.toggleSmart(getContext(this));
+        }
+      })
+      .onKeyEvent((event: KeyEvent) => {
+        if (this.collapsible && event.type === KeyType.Down &&
+          (event.keyCode === KeyCode.KEYCODE_ENTER || event.keyCode === KeyCode.KEYCODE_SPACE)) {
+          this.rail.toggleSmart(getContext(this));
+        }
+      })
+      .onHover((isHover: boolean) => {
+        this.headerHovered = isHover;
+      })
+      .onTouch((event: TouchEvent) => {
+        if (event.type === TouchType.Down) {
+          this.headerPressed = true;
+        } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+          this.headerPressed = false;
+        }
+      })
 
       Divider()
         .strokeWidth(1)
         .color($r('app.color.line'))
 
-      Column() {
-        ForEach(SMART_VIEWS, (option: SmartViewOption) => {
-          Row() {
-            if (this.appState.homeFilter === option.value) {
-              Row()
-                .width(2)
-                .height(20)
-                .backgroundColor($r('app.color.ink'))
-                .borderRadius(1)
+      if (!this.collapsible || !this.rail.smartCollapsed) {
+        Column() {
+          ForEach(SMART_VIEWS, (option: SmartViewOption) => {
+            Row() {
+              if (this.appState.homeFilter === option.value) {
+                Row()
+                  .width(2)
+                  .height(20)
+                  .backgroundColor($r('app.color.ink'))
+                  .borderRadius(1)
+              }
+              SymbolGlyph(option.icon)
+                .fontSize(16)
+                .fontColor([this.appState.homeFilter === option.value
+                  ? $r('app.color.ink')
+                  : $r('app.color.ink_secondary')])
+                .margin({ left: LABEL_INSET })
+              Text(option.label)
+                .fontSize(14)
+                .fontColor(this.appState.homeFilter === option.value ? $r('app.color.ink') : $r('app.color.ink_secondary'))
+                .fontWeight(this.appState.homeFilter === option.value ? FontWeight.Medium : FontWeight.Normal)
+                .margin({ left: 8 })
+              Blank()
+              Text(`${this.countOf(option.value)}`)
+                .fontSize(12)
+                .fontColor($r('app.color.ink_tertiary'))
+                .margin({ right: 12 })
             }
-            SymbolGlyph(option.icon)
-              .fontSize(16)
-              .fontColor([this.appState.homeFilter === option.value
-                ? $r('app.color.ink')
-                : $r('app.color.ink_secondary')])
-              .margin({ left: LABEL_INSET })
-            Text(option.label)
-              .fontSize(14)
-              .fontColor(this.appState.homeFilter === option.value ? $r('app.color.ink') : $r('app.color.ink_secondary'))
-              .fontWeight(this.appState.homeFilter === option.value ? FontWeight.Medium : FontWeight.Normal)
-              .margin({ left: 8 })
-            Blank()
-            Text(`${this.countOf(option.value)}`)
-              .fontSize(12)
-              .fontColor($r('app.color.ink_tertiary'))
-              .margin({ right: 12 })
-          }
-          .width('100%')
-          .height(44)
-          .alignItems(VerticalAlign.Center)
-          .accessibilityText(`筛选：${option.label}，${this.countOf(option.value)} 条`)
-          .focusable(true)
-          .backgroundColor(this.pressed === option.value || this.hovered === option.value
-            ? $r('app.color.surface_alt')
-            : Color.Transparent)
-          .onHover((isHover: boolean) => {
-            this.hovered = isHover ? option.value : -1;
-          })
-          .onTouch((event: TouchEvent) => {
-            if (event.type === TouchType.Down) {
-              this.pressed = option.value;
-            } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-              this.pressed = -1;
-            }
-          })
-          .onClick(() => {
-            this.pick(option.value);
-          })
-        }, (option: SmartViewOption) => `${option.value}`)
+            .width('100%')
+            .height(44)
+            .alignItems(VerticalAlign.Center)
+            .accessibilityText(`筛选：${option.label}，${this.countOf(option.value)} 条`)
+            .focusable(true)
+            .backgroundColor(this.pressed === option.value || this.hovered === option.value
+              ? $r('app.color.surface_alt')
+              : Color.Transparent)
+            .onHover((isHover: boolean) => {
+              this.hovered = isHover ? option.value : -1;
+            })
+            .onTouch((event: TouchEvent) => {
+              if (event.type === TouchType.Down) {
+                this.pressed = option.value;
+              } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+                this.pressed = -1;
+              }
+            })
+            .onClick(() => {
+              this.pick(option.value);
+            })
+          }, (option: SmartViewOption) => `${option.value}`)
+        }
+        .width('100%')
       }
-      .width('100%')
     }
     .width('100%')
   }

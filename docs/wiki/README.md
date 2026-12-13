@@ -75,7 +75,7 @@ entry/src/main/ets/
 ├── formability/      FormExtensionAbility（服务卡片）
 ├── pages/            Index、SharePage（仅有的两个页面路由）；标签/同步/设置是组件
 ├── components/       StreamHome、DetailContent、ReaderView、ReadingShell、InboxSheet、BookmarkRow、FolderPanel、FolderPicker、NavigationRail（导出 SideNav）
-├── common/           AppState、FolderDragSession、FolderDropRules、Constants、UrlUtil、ReaderSegments、ReaderPrefs、DateUtil
+├── common/           AppState、FolderDragSession、FolderDropRules、Constants、UrlUtil、ReaderSegments、ReaderPrefs、DateUtil、RailBudget
 ├── model/            Bookmark、Folder、Tag、Tombstone、Article、ReadingEntry、导入与元数据结果
 ├── repository/       FlowRepository（单例）
 ├── core/db/          Database、BookmarkDao、FolderDao
