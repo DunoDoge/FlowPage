@@ -18,6 +18,9 @@ export class Bookmark {
   @Trace snapshotStatus: number = SnapshotStatus.PENDING;
   @Trace snapshotAt: number = 0;
   @Trace searchText: string = '';
+  // Derived locally from the title; read back for letter grouping only. Never
+  // serialized to WebDAV.
+  @Trace titleInitial: string = '';
   @Trace source: number = BookmarkSource.MANUAL;
   @Trace folderId: string = '';
   @Trace readState: number = ReadState.UNREAD;

@@ -20,6 +20,8 @@ const SQL_BOOKMARK: string =
   'snapshot_status INTEGER NOT NULL DEFAULT 0, ' +
   'snapshot_at INTEGER NOT NULL DEFAULT 0, ' +
   'search_text TEXT NOT NULL DEFAULT \'\', ' +
+  'title_sort_key TEXT NOT NULL DEFAULT \'\', ' +
+  'title_initial TEXT NOT NULL DEFAULT \'\', ' +
   'source INTEGER NOT NULL DEFAULT 0, ' +
   'folder_id TEXT NOT NULL DEFAULT \'\', ' +
   'read_state INTEGER NOT NULL DEFAULT 0, ' +
@@ -107,6 +109,7 @@ const SQL_INDEXES: string[] = [
   'CREATE INDEX IF NOT EXISTS idx_bookmark_starred ON bookmark(deleted, starred, created_at DESC)',
   'CREATE INDEX IF NOT EXISTS idx_bookmark_read ON bookmark(deleted, read_state, created_at DESC)',
   'CREATE INDEX IF NOT EXISTS idx_bookmark_domain ON bookmark(deleted, domain)',
+  'CREATE INDEX IF NOT EXISTS idx_bookmark_sort_key ON bookmark(deleted, archived, title_initial, title_sort_key)',
   'CREATE INDEX IF NOT EXISTS idx_bookmark_folder ON bookmark(deleted, folder_id)',
   'CREATE UNIQUE INDEX IF NOT EXISTS idx_tag_name_key ON tag(name_key)',
   'CREATE INDEX IF NOT EXISTS idx_bookmark_tag_tag ON bookmark_tag(tag_id)',
@@ -151,6 +154,8 @@ export class Database {
     await Database.addColumn(store, 'link_checked_at INTEGER NOT NULL DEFAULT 0');
     await Database.addColumn(store, 'domain TEXT NOT NULL DEFAULT \'\'');
     await Database.addColumn(store, 'folder_id TEXT NOT NULL DEFAULT \'\'');
+    await Database.addColumn(store, 'title_sort_key TEXT NOT NULL DEFAULT \'\'');
+    await Database.addColumn(store, 'title_initial TEXT NOT NULL DEFAULT \'\'');
     await Database.addFolderColumn(store, 'kind TEXT NOT NULL DEFAULT \'\'');
     await Database.dropColumn(store, 'folder_path');
     try {

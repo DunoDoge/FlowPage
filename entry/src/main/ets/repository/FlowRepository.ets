@@ -154,6 +154,8 @@ export class FlowRepository {
   private cardSnapshotRunning: boolean = false;
   private cardSnapshotPending: boolean = false;
   private bodyBackfillRunning: boolean = false;
+  private sortKeyBackfillRunning: boolean = false;
+  private sortKeyBackfillScheduled: boolean = false;
 
   static get(): FlowRepository {
     return FlowRepository.instance;
@@ -166,6 +168,37 @@ export class FlowRepository {
     await this.purgeExpired();
     this.scheduleCardSnapshot();
     this.scheduleBodyBackfill();
+    this.scheduleSortKeyBackfill();
+  }
+
+  private scheduleSortKeyBackfill(): void {
+    // One pass per process: new rows get keys on write, so a second init (test
+    // suites do this) must not start another pass racing Database.reset().
+    if (this.sortKeyBackfillScheduled) {
+      return;
+    }
+    this.sortKeyBackfillScheduled = true;
+    this.sortKeyBackfillRunning = true;
+    this.backfillSortKeys().then((): void => {
+      this.sortKeyBackfillRunning = false;
+    }).catch((error: Object): void => {
+      this.sortKeyBackfillRunning = false;
+      this.sortKeyBackfillScheduled = false;
+      hilog.warn(0x0000, 'flowpage', 'Sort key backfill failed reason=%{public}s', JSON.stringify(error));
+    });
+  }
+
+  // Idempotent: a second pass over a fully keyed library writes zero rows.
+  async backfillSortKeys(): Promise<number> {
+    let written = 0;
+    for (;;) {
+      const touched = await this.dao.backfillSortKeys(200);
+      if (touched === 0) {
+        break;
+      }
+      written += touched;
+    }
+    return written;
   }
 
   private requireContext(): common.Context {
@@ -744,6 +777,14 @@ export class FlowRepository {
       page.bodyHits = snippets;
     }
     return page;
+  }
+
+  async listInitialCounts(query: BookmarkQuery): Promise<Map<string, number>> {
+    return this.dao.listInitialCounts(query);
+  }
+
+  async countBeforeInitial(query: BookmarkQuery, initial: string): Promise<number> {
+    return this.dao.countBeforeInitial(query, initial);
   }
 
   async countToday(): Promise<number> {

@@ -136,7 +136,8 @@ export default function syncStoreTest() {
       await Database.applySchema(legacy);
       await Database.applySchema(legacy);
       const resultSet = await legacy.querySql(
-        'SELECT domain, dirty, link_status, link_checked_at, folder_id, source FROM bookmark WHERE id = ?',
+        'SELECT domain, dirty, link_status, link_checked_at, folder_id, source, title_sort_key, title_initial ' +
+        'FROM bookmark WHERE id = ?',
         ['legacy']
       );
       expect(resultSet.goToFirstRow()).assertTrue();
@@ -146,6 +147,8 @@ export default function syncStoreTest() {
       expect(resultSet.getLong(resultSet.getColumnIndex('link_checked_at'))).assertEqual(0);
       expect(resultSet.getString(resultSet.getColumnIndex('folder_id'))).assertEqual('');
       expect(resultSet.getLong(resultSet.getColumnIndex('source'))).assertEqual(0);
+      expect(resultSet.getString(resultSet.getColumnIndex('title_sort_key'))).assertEqual('');
+      expect(resultSet.getString(resultSet.getColumnIndex('title_initial'))).assertEqual('');
       resultSet.close();
       // folder_path either got dropped (modern SQLite) or remains inert; both are safe,
       // and applySchema above must not have thrown either way.

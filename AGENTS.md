@@ -11,7 +11,7 @@
 | 平台 | HarmonyOS Stage 模型，API 26，phone / tablet / 2in1 |
 | 模块 | 仅 `entry`（HAP）；无 HAR、无多端模块、无第三方运行时依赖 |
 | 状态 | `@ObservedV2` + `@Trace` + `@ComponentV2` + `@Local` / `@Param` / `@Event` / `@Monitor` |
-| 数据 | RDB `flowpage.db`（8 表 + 9 索引）、preferences、`filesDir/snapshots/*.txt` |
+| 数据 | RDB `flowpage.db`（8 表 + 10 索引）、preferences、`filesDir/snapshots/*.txt` |
 | 同步 | WebDAV（Basic Auth），ETag 增量 + LWW；书签/文件夹/墓碑三类实体；无分布式 KV、无账号体系 |
 | 测试 | `@ohos/hypium`，`entry/src/ohosTest` 26 个套件 / 368 个用例，仅设备端 |
 
@@ -167,6 +167,16 @@ Index (breakpoint 700/1000vp) ─▶ StreamHome / DetailContent / TagsPage / Syn
 - 主页头部不放统计条/批量/粘贴/筛选：「批量」在排序行行尾（`BatchButton`，全断点同位）；主页**没有**筛选
   chips 行（真机反馈后移除），智能视图是主列表筛选唯一入口；剪贴板粘贴入口在收笺
   面板（`InboxSheet`）URL 行内的 `PasteButton`（安全组件，点击即获读取授权，读出首个 URL 回填输入框）。
+- **流笺排序（stream-sorting）**：排序为单一 44vp 控件（当前值 + chevron）经 `bindPopup` 展开菜单，四项为
+  最新 / 最早 / 标题 A–Z / 域名；当前项勾选，选择写 `flowpage_settings` 的 `stream_sort`
+  （`StreamSortSettings` 单例，本地偏好、不参与同步）。标题模式按 `bookmark.title_sort_key` 排序
+  （`SortKey`：i18n `Transliterator` Any-Latn→Latin-ASCII、小写、空标题回落域名/URL），
+  `title_initial` 为 A–Z 或 `#`，`ORDER BY (title_initial = '#') ASC, title_sort_key ASC, created_at DESC, id ASC`；
+  列表用 `ListItemGroup` 粘性组头 + 右侧 A–Z/`#` 索引条（无数据字母禁用）。索引跳转按当前
+  `buildWhere` 的偏移计数重载一页并重置 `listOffset`，`loadMore` 用 `listOffset + filtered.length`，
+  不加载全库。两列均为本地派生数据：`toBucket` 统一写入（`setTitle` 裸 SQL 路径也须补写）、
+  启动 `scheduleSortKeyBackfill` 幂等回填、MUST NOT 加入 `SyncRecord`。能力规格见
+  `openspec/specs/stream-sorting/`。自定义手动顺序/拖拽重排不在该能力内。
 - **收笺面板动效（inbox-motion）**：`InboxSheet` 在 `Index` **常驻挂载**（勿改回 `if (showInbox)` 条件挂载），
   内部 `InboxPhase` 相位机（closed/entering/open/exiting/launching）由 `@Monitor('appState.showInbox')` 驱动；
   `AppState.showInbox` 仍是唯一意图源，退场口味（launch 发射感/dismiss 下滑）是组件内 `launchExit` 私有状态。

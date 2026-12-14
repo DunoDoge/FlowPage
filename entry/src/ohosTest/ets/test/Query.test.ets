@@ -8,7 +8,7 @@ import { BookmarkDao } from '../../../main/ets/core/db/BookmarkDao';
 import { Bookmark } from '../../../main/ets/model/Bookmark';
 import { BookmarkQuery, BookmarkSort } from '../../../main/ets/model/BookmarkQuery';
 import { FlowRepository } from '../../../main/ets/repository/FlowRepository';
-import { BookmarkSource, StreamFilter } from '../../../main/ets/common/Constants';
+import { BookmarkSource, ReadState, StreamFilter } from '../../../main/ets/common/Constants';
 
 function seedBuckets(count: number, keyword: string): relationalStore.ValuesBucket[] {
   const buckets: relationalStore.ValuesBucket[] = [];
@@ -122,6 +122,174 @@ export default function queryTest() {
         expect(sorted.items[0].url.indexOf('a.com') >= 0).assertTrue();
         expect(sorted.items[1].url.indexOf('b.com') >= 0).assertTrue();
       }
+    });
+
+    it('sortsByTitlePinyinWithHashLast', 0, async () => {
+      const shanghai = Bookmark.create('https://sh.example.com/a', '上海', BookmarkSource.MANUAL);
+      shanghai.createdAt = Date.now();
+      const beijing = Bookmark.create('https://bj.example.com/a', '北京', BookmarkSource.MANUAL);
+      beijing.createdAt = Date.now() + 1;
+      const anhui = Bookmark.create('https://ah.example.com/a', '安徽', BookmarkSource.MANUAL);
+      anhui.createdAt = Date.now() + 2;
+      const numeric = Bookmark.create('https://num.example.com/a', '123 条', BookmarkSource.MANUAL);
+      numeric.createdAt = Date.now() + 3;
+      const batch: Bookmark[] = [shanghai, beijing, anhui, numeric];
+      await dao.insertBatch(batch);
+      const query = new BookmarkQuery();
+      query.sort = BookmarkSort.TITLE_ASC;
+      const sorted = await FlowRepository.get().queryPage(query, 0, 10);
+      expect(sorted.items.length).assertEqual(4);
+      if (sorted.items.length === 4) {
+        expect(sorted.items[0].title).assertEqual('安徽');
+        expect(sorted.items[1].title).assertEqual('北京');
+        expect(sorted.items[2].title).assertEqual('上海');
+        expect(sorted.items[3].title).assertEqual('123 条');
+        expect(sorted.items[0].titleInitial).assertEqual('A');
+        expect(sorted.items[3].titleInitial).assertEqual('#');
+      }
+    });
+
+    it('titleIndexCountsRespectFilters', 0, async () => {
+      const apple = Bookmark.create('https://apple.example.com/a', 'Apple', BookmarkSource.MANUAL);
+      apple.readState = ReadState.READ;
+      const avocado = Bookmark.create('https://avocado.example.com/a', 'Avocado', BookmarkSource.MANUAL);
+      avocado.readState = ReadState.READ;
+      avocado.folderId = 'f1';
+      const banana = Bookmark.create('https://banana.example.com/a', 'Banana', BookmarkSource.MANUAL);
+      banana.readState = ReadState.UNREAD;
+      banana.folderId = 'f1';
+      const berry = Bookmark.create('https://berry.example.com/a', 'Berry', BookmarkSource.MANUAL);
+      berry.readState = ReadState.READ;
+      const cat = Bookmark.create('https://cat.example.com/a', 'Cat', BookmarkSource.MANUAL);
+      cat.readState = ReadState.READ;
+      const numeric = Bookmark.create('https://n.example.com/a', '123', BookmarkSource.MANUAL);
+      numeric.readState = ReadState.READ;
+      await dao.insertBatch([apple, avocado, banana, berry, cat, numeric]);
+      const repo = FlowRepository.get();
+      const all = new BookmarkQuery();
+      all.sort = BookmarkSort.TITLE_ASC;
+      expect(await repo.countBeforeInitial(all, 'B')).assertEqual(2);
+      expect(await repo.countBeforeInitial(all, '#')).assertEqual(5);
+      const counts = await repo.listInitialCounts(all);
+      const aCount = counts.get('A');
+      const bCount = counts.get('B');
+      const cCount = counts.get('C');
+      const hashCount = counts.get('#');
+      expect(aCount !== undefined && aCount === 2).assertTrue();
+      expect(bCount !== undefined && bCount === 2).assertTrue();
+      expect(cCount !== undefined && cCount === 1).assertTrue();
+      expect(hashCount !== undefined && hashCount === 1).assertTrue();
+
+      const unread = new BookmarkQuery();
+      unread.filter = StreamFilter.UNREAD;
+      expect(await repo.countBeforeInitial(unread, 'B')).assertEqual(0);
+      expect(await repo.countBeforeInitial(unread, '#')).assertEqual(1);
+      const unreadCounts = await repo.listInitialCounts(unread);
+      const unreadB = unreadCounts.get('B');
+      expect(unreadB !== undefined && unreadB === 1).assertTrue();
+      expect(unreadCounts.get('A') === undefined).assertTrue();
+
+      const keyword = new BookmarkQuery();
+      keyword.keyword = 'berry';
+      expect(await repo.countBeforeInitial(keyword, 'B')).assertEqual(0);
+      const keywordCounts = await repo.listInitialCounts(keyword);
+      const keywordB = keywordCounts.get('B');
+      expect(keywordB !== undefined && keywordB === 1).assertTrue();
+
+      const folder = new BookmarkQuery();
+      folder.folderId = 'f1';
+      expect(await repo.countBeforeInitial(folder, 'C')).assertEqual(2);
+      const folderCounts = await repo.listInitialCounts(folder);
+      const folderA = folderCounts.get('A');
+      const folderB = folderCounts.get('B');
+      expect(folderA !== undefined && folderA === 1).assertTrue();
+      expect(folderB !== undefined && folderB === 1).assertTrue();
+    });
+
+    it('titleKeyUpdatesWhenTitleChanges', 0, async () => {
+      const bookmark = Bookmark.create('https://edit.example.com/a', '上海', BookmarkSource.MANUAL);
+      await dao.insert(bookmark);
+      let loaded = await dao.findById(bookmark.id);
+      expect(loaded === undefined).assertFalse();
+      if (loaded !== undefined) {
+        expect(loaded.titleInitial).assertEqual('S');
+      }
+      await dao.setTitle(bookmark.id, '安徽');
+      loaded = await dao.findById(bookmark.id);
+      expect(loaded === undefined).assertFalse();
+      if (loaded !== undefined) {
+        expect(loaded.titleInitial).assertEqual('A');
+      }
+      await dao.editContent(bookmark.id, '北京', '', '', []);
+      loaded = await dao.findById(bookmark.id);
+      expect(loaded === undefined).assertFalse();
+      if (loaded !== undefined) {
+        expect(loaded.titleInitial).assertEqual('B');
+      }
+    });
+
+    it('backfillsSortKeysIdempotently', 0, async () => {
+      await insertBuckets(seedBuckets(3, 'backfill'));
+      const repo = FlowRepository.get();
+      const first = await repo.backfillSortKeys();
+      expect(first >= 3).assertTrue();
+      const second = await repo.backfillSortKeys();
+      expect(second).assertEqual(0);
+      const query = new BookmarkQuery();
+      query.sort = BookmarkSort.TITLE_ASC;
+      const rows = await repo.queryPage(query, 0, 10);
+      expect(rows.items.length).assertEqual(3);
+      for (let i = 0; i < rows.items.length; i++) {
+        expect(rows.items[i].titleInitial.length > 0).assertTrue();
+      }
+    });
+
+    it('preBackfillRowsJoinHashBucketAtEnd', 0, async () => {
+      const apple = Bookmark.create('https://apple.example.com/a', 'Apple', BookmarkSource.MANUAL);
+      await dao.insert(apple);
+      const pending: relationalStore.ValuesBucket = {
+        'id': 'pending-empty-key',
+        'url': 'https://pending.example.com/a',
+        'url_key': 'https://pending.example.com/a',
+        'title': '北京',
+        'search_text': '北京',
+        'created_at': Date.now(),
+        'updated_at': Date.now()
+      };
+      await insertBuckets([pending]);
+      const repo = FlowRepository.get();
+      const query = new BookmarkQuery();
+      query.sort = BookmarkSort.TITLE_ASC;
+      const rows = await repo.queryPage(query, 0, 10);
+      expect(rows.items.length).assertEqual(2);
+      if (rows.items.length === 2) {
+        expect(rows.items[0].title).assertEqual('Apple');
+        expect(rows.items[1].id).assertEqual('pending-empty-key');
+        expect(rows.items[1].titleInitial).assertEqual('');
+      }
+      expect(await repo.countBeforeInitial(query, '#')).assertEqual(1);
+      const counts = await repo.listInitialCounts(query);
+      const aCount = counts.get('A');
+      const hashCount = counts.get('#');
+      expect(aCount !== undefined && aCount === 1).assertTrue();
+      expect(hashCount !== undefined && hashCount === 1).assertTrue();
+    });
+
+    it('emptyTitleAndUrlUseSentinelAndBackfillIsNoop', 0, async () => {
+      const bookmark = new Bookmark();
+      bookmark.id = 'empty-sentinel';
+      bookmark.url = '';
+      bookmark.urlKey = '';
+      bookmark.title = '';
+      bookmark.createdAt = Date.now();
+      bookmark.updatedAt = bookmark.createdAt;
+      await dao.insert(bookmark);
+      const loaded = await dao.findById(bookmark.id);
+      expect(loaded === undefined).assertFalse();
+      if (loaded !== undefined) {
+        expect(loaded.titleInitial).assertEqual('#');
+      }
+      expect(await FlowRepository.get().backfillSortKeys()).assertEqual(0);
     });
 
     it('escapesLikeWildcards', 0, async () => {
