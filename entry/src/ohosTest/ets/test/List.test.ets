@@ -29,6 +29,8 @@ import snapshotSyncTest from './SnapshotSync.test'
 import dailyPickTest from './DailyPick.test'
 import sortKeyTest from './SortKey.test'
 import streamSortSettingsTest from './StreamSortSettings.test'
+import urlKeyVectorsTest from './UrlKeyVectors.test'
+import urlKeyCollisionTest from './UrlKeyCollision.test'
 
 export default function testsuite() {
   webDavXmlTest()
@@ -62,4 +64,6 @@ export default function testsuite() {
   dailyPickTest()
   sortKeyTest()
   streamSortSettingsTest()
+  urlKeyVectorsTest()
+  urlKeyCollisionTest()
 }

@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>流笺书签镜像</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <div class="shell">
+    <header class="brand">
+      <img class="brand-icon" src="../icons/icon-48.png" alt="流笺" width="44" height="44">
+      <div class="brand-text">
+        <h1>流笺书签镜像</h1>
+        <p>把浏览器文件夹子树与流笺库双向同步</p>
+      </div>
+      <span id="stateBadge" class="badge">未配置</span>
+    </header>
+
+    <main>
+      <section class="card">
+        <div class="card-head">
+          <h2>WebDAV 连接</h2>
+          <span id="connectionDot" class="dot" title="连接状态"></span>
+        </div>
+        <label class="field">服务器地址
+          <input id="baseUrl" type="url" placeholder="https://dav.jianguoyun.com/dav/" autocomplete="off">
+        </label>
+        <div class="grid-2">
+          <label class="field">账号
+            <input id="user" type="text" autocomplete="username">
+          </label>
+          <label class="field">密码
+            <input id="password" type="password" autocomplete="current-password" placeholder="留空沿用已保存密码">
+          </label>
+        </div>
+        <div class="row">
+          <button id="test" class="ghost" type="button">测试连接</button>
+          <button id="grant" class="ghost small hidden" type="button">授权访问该站点</button>
+          <span id="testResult" class="hint"></span>
+        </div>
+        <p id="permissionWarning" class="warning hidden"></p>
+      </section>
+
+      <section class="card">
+        <h2>镜像根</h2>
+        <p class="hint">只同步所选子树，子树以外的书签不会被改动。书签栏与其他书签是浏览器的默认文件夹。</p>
+        <div class="root-list">
+          <label class="root-option" id="rootToolbar">
+            <input type="radio" name="rootMode" value="toolbar">
+            <span class="root-main">
+              <span class="root-title">书签栏</span>
+              <span class="root-meta" id="toolbarMeta">默认文件夹</span>
+            </span>
+          </label>
+          <label class="root-option" id="rootUnfiled">
+            <input type="radio" name="rootMode" value="unfiled">
+            <span class="root-main">
+              <span class="root-title">其他书签</span>
+              <span class="root-meta" id="unfiledMeta">默认文件夹</span>
+            </span>
+          </label>
+          <label class="root-option" id="rootCustom">
+            <input type="radio" name="rootMode" value="custom">
+            <span class="root-main">
+              <span class="root-title">自定义文件夹</span>
+              <select id="customRoot" disabled>
+                <option value="">选择文件夹…</option>
+              </select>
+            </span>
+          </label>
+        </div>
+        <p id="rootWarning" class="warning hidden"></p>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>同步与备份</h2>
+          <button id="refresh" class="ghost small" type="button">刷新</button>
+        </div>
+        <dl class="stats">
+          <div><dt>镜像台账</dt><dd id="countBookmarks">—</dd></div>
+          <div><dt>文件夹</dt><dd id="countFolders">—</dd></div>
+          <div><dt>上次同步</dt><dd id="lastSync">—</dd></div>
+        </dl>
+        <p id="syncMessage" class="hint"></p>
+        <p id="errorBox" class="error hidden"></p>
+        <div class="backup-row">
+          <span id="backupText">暂无接管备份</span>
+          <button id="rollback" class="ghost danger" type="button">回退到接管前</button>
+        </div>
+      </section>
+
+      <section class="card actions">
+        <button id="save" class="primary" type="button">保存并开始同步</button>
+        <button id="sync" class="ghost" type="button">立即同步</button>
+      </section>
+
+      <details class="card advanced">
+        <summary>高级诊断</summary>
+        <p class="hint">用于排查不同浏览器书签树 id 的差异；内容不包含密码。</p>
+        <div class="row">
+          <button id="diagnose" class="ghost small" type="button">复制书签树诊断</button>
+          <span id="diagnoseResult" class="hint"></span>
+        </div>
+        <pre id="diagnostics"></pre>
+      </details>
+    </main>
+  </div>
+  <script type="module" src="options.js"></script>
+</body>
+</html>

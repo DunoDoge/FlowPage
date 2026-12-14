@@ -22,6 +22,12 @@ import { SnapshotStore } from '../core/service/SnapshotStore';
 import { BodyTextService } from '../core/service/BodyTextService';
 import { BookmarkHtmlParser } from '../core/parser/BookmarkHtmlParser';
 import { FolderSyncRecord } from '../core/sync/FolderSyncRecord';
+import {
+  carryExtensionLocalFields,
+  carrySnapshotFields,
+  isExtensionDevice,
+  remoteWinsUrlKeyCollision
+} from '../core/sync/ExtensionPeer';
 import { SyncRecord } from '../core/sync/SyncRecord';
 import { SyncTransport } from '../core/sync/SyncTransport';
 import { SnapshotSyncService } from '../core/sync/SnapshotSyncService';
@@ -490,10 +496,31 @@ export class FlowRepository {
         bookmark.linkCheckedAt = existing.linkCheckedAt;
       }
       this.carryLocalFields(bookmark, existing, record.schema);
+      // The extension only transmits browser-expressible fields; keep the
+      // app-only state instead of applying the record's defaults.
+      if (isExtensionDevice(record.deviceId)) {
+        carryExtensionLocalFields(bookmark, existing);
+      }
       bookmark.rev = existing.rev + 1;
+      if (bookmark.urlKey !== existing.urlKey) {
+        // Moving an existing id onto a URL that another local row owns hits the
+        // same unique index as the insert path; converge instead of failing.
+        const updateClash = await this.dao.findByUrlKey(bookmark.urlKey);
+        if (updateClash !== undefined && updateClash.id !== existing.id) {
+          return await this.resolveUrlKeyCollisionOnUpdate(existing, updateClash, record, bookmark);
+        }
+      }
       await this.dao.update(bookmark);
     } else {
-      await this.dao.insert(bookmark);
+      const collision = await this.dao.findByUrlKey(bookmark.urlKey);
+      if (collision !== undefined && collision.id !== bookmark.id) {
+        const keptRemote = await this.resolveUrlKeyCollision(collision, record, bookmark);
+        if (!keptRemote) {
+          return false;
+        }
+      } else {
+        await this.dao.insert(bookmark);
+      }
     }
     // A remote record that lands a bookmark live (peer restore, or an edit
     // newer than a local cascade delete) must also un-dangle its folder
@@ -502,6 +529,75 @@ export class FlowRepository {
     if (!bookmark.deleted && bookmark.folderId.length > 0) {
       await this.folderDao.restoreChain(bookmark.folderId);
     }
+    return true;
+  }
+
+  // Two clients can describe the same URL under different ids: url_key is a
+  // unique index, so without this convergence the loser's insert would fail
+  // the whole sync round (design D6). LWW picks the survivor; the loser gets a
+  // tombstone so the peer deletes its copy on a later round. Returns true when
+  // the remote row was kept and inserted.
+  private async resolveUrlKeyCollision(
+    local: Bookmark,
+    record: SyncRecord,
+    bookmark: Bookmark
+  ): Promise<boolean> {
+    await this.dao.insertConflict(
+      local.id,
+      SyncRecord.fromBookmark(local).toJson(),
+      record.toJson(),
+      'url-key-collision'
+    );
+    if (!remoteWinsUrlKeyCollision(local.updatedAt, record.updatedAt)) {
+      // Local wins. The remote file is skipped from now on because the id is
+      // tombstoned; the tombstone phase uploads it and removes the file on the
+      // next round.
+      await this.dao.addTombstone(record.id, record.id);
+      return false;
+    }
+    if (isExtensionDevice(record.deviceId)) {
+      carryExtensionLocalFields(bookmark, local);
+    }
+    // Keep the loser's snapshot file and body index with the survivor (the
+    // path is id-keyed but remains readable), then drop the losing row so the
+    // unique url_key index accepts the winner.
+    carrySnapshotFields(bookmark, local);
+    await this.bodyIndexDao.copyTo(local.id, bookmark.id);
+    await this.bodyIndexDao.deleteById(local.id);
+    await this.dao.purge(local.id);
+    await this.dao.insert(bookmark);
+    return true;
+  }
+
+  // The remote record's id already exists locally but its URL now collides
+  // with another local row. LWW picks between the incoming record and the row
+  // that owns the URL; the loser leaves a tombstone either way.
+  private async resolveUrlKeyCollisionOnUpdate(
+    existing: Bookmark,
+    clash: Bookmark,
+    record: SyncRecord,
+    bookmark: Bookmark
+  ): Promise<boolean> {
+    await this.dao.insertConflict(
+      existing.id,
+      SyncRecord.fromBookmark(existing).toJson(),
+      record.toJson(),
+      'url-key-collision'
+    );
+    if (!remoteWinsUrlKeyCollision(clash.updatedAt, record.updatedAt)) {
+      // The row that already owns the URL wins. The incoming identity had the
+      // same id as `existing`, so that row (and its remote file) must go.
+      await this.dao.purge(existing.id);
+      return false;
+    }
+    if (isExtensionDevice(record.deviceId)) {
+      carryExtensionLocalFields(bookmark, clash);
+    }
+    carrySnapshotFields(bookmark, clash);
+    await this.bodyIndexDao.copyTo(clash.id, existing.id);
+    await this.bodyIndexDao.deleteById(clash.id);
+    await this.dao.purge(clash.id);
+    await this.dao.update(bookmark);
     return true;
   }
 

@@ -66,6 +66,20 @@ export class BodyIndexDao {
     await store.executeSql('DELETE FROM bookmark_body WHERE bookmark_id = ?', [bookmarkId]);
   }
 
+  // url_key collision merge: the surviving bookmark takes a new id and must
+  // keep the body index of the row it replaces (same snapshot file).
+  async copyTo(fromId: string, toId: string): Promise<void> {
+    if (fromId === toId) {
+      return;
+    }
+    const store = Database.getStore();
+    await store.executeSql(
+      'INSERT OR REPLACE INTO bookmark_body (bookmark_id, body, snapshot_at) ' +
+        'SELECT ?, body, snapshot_at FROM bookmark_body WHERE bookmark_id = ?',
+      [toId, fromId]
+    );
+  }
+
   async deleteMany(ids: string[]): Promise<void> {
     if (ids.length === 0) {
       return;

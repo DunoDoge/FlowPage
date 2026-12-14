@@ -1,6 +1,7 @@
 import { Bookmark } from '../../model/Bookmark';
 import { BookmarkSource, SnapshotStatus } from '../../common/Constants';
 import { normalizeUrl } from '../../common/UrlUtil';
+import { isExtensionDevice } from './ExtensionPeer';
 
 export class SyncRecord {
   schema: number = 3;
@@ -50,7 +51,10 @@ export class SyncRecord {
     record.archived = bookmark.archived;
     record.deleted = bookmark.deleted;
     record.rev = bookmark.rev;
-    record.deviceId = bookmark.deviceId;
+    // A downloaded row keeps the origin it came from, but an app edit must not
+    // re-emit 'ext:' — peers would treat the upload as browser-origin and
+    // ignore its app-only fields.
+    record.deviceId = isExtensionDevice(bookmark.deviceId) ? '' : bookmark.deviceId;
     record.linkStatus = bookmark.linkStatus;
     record.linkCheckedAt = bookmark.linkCheckedAt;
     return record;

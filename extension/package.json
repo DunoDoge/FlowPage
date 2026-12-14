@@ -1,0 +1,14 @@
+{
+  "name": "flowpage-extension",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "FlowPage browser bookmark mirror (MV3), built outside the HAP.",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "build": "node scripts/build.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -9,11 +9,11 @@
 |---|---|
 | 包名 / 版本 | `com.dunodoge.flowpage` / 1.0.0（`AppScope/app.json5`） |
 | 平台 | HarmonyOS Stage 模型，API 26，phone / tablet / 2in1 |
-| 模块 | 仅 `entry`（HAP）；无 HAR、无多端模块、无第三方运行时依赖 |
+| 模块 | 仅 `entry`（HAP）；无 HAR、无多端模块、无第三方运行时依赖。另有独立 MV3 扩展 `extension/`（不参与 hvigor） |
 | 状态 | `@ObservedV2` + `@Trace` + `@ComponentV2` + `@Local` / `@Param` / `@Event` / `@Monitor` |
 | 数据 | RDB `flowpage.db`（8 表 + 10 索引）、preferences、`filesDir/snapshots/*.txt` |
 | 同步 | WebDAV（Basic Auth），ETag 增量 + LWW；书签/文件夹/墓碑三类实体；无分布式 KV、无账号体系 |
-| 测试 | `@ohos/hypium`，`entry/src/ohosTest` 26 个套件 / 368 个用例，仅设备端 |
+| 测试 | `@ohos/hypium`，`entry/src/ohosTest` 28 个套件 / 380 个用例，仅设备端 |
 
 ## 构建与验证（顺序有讲究）
 
@@ -25,6 +25,12 @@ hvigorw --version                 # 必须 >= 7.26.8
 hvigorw assembleHap               # 产物 entry/build/default/outputs/default/entry-default-signed.hap
 codelinter -c code-linter.json5   # 当前 0 error / 1 warn（PageHeader 自定义组件建议改 @Builder）/ 1 条 startIcon 性能建议
 ```
+
+- 浏览器扩展是独立工程：`cd extension && npm test`（node --test，纯逻辑/内存传输/内存 IndexedDB）
+  + `npm run build`（产出 `extension/dist/` 供 Chrome「加载已解压扩展程序」）。它不参与 hvigor 构建，
+  `dist/`、`node_modules/` 已 gitignore。共享身份向量的 App 侧副本在
+  `entry/src/ohosTest/resources/rawfile/url_key_vectors.json`，必须与 `contracts/url-key-vectors.json`
+  逐字节一致（扩展测试会断言两者相同；改向量必须两侧同步）。
 
 - 若 `hvigorw` 不在 PATH，本机位于
   `/data/service/hnp/hmos-clt.org/hmos-clt_1.0.0/hvigor/bin/hvigorw`；`DEVECO_SDK_HOME` 未导出时先
@@ -340,6 +346,24 @@ Index (breakpoint 700/1000vp) ─▶ StreamHome / DetailContent / TagsPage / Syn
   文件夹面板三个内联使用点不传参行为零变化；未点底部「移到这里」确认条离开零归属写入——只暂存不落库
   （confirmMode 下「新建文件夹」是真写入，离开仍保留；`onWillDismiss` 放行 + `onDisappear` 复位）。
   能力规格见 `openspec/specs/stream-row-actions/`、`openspec/specs/bookmark-folders/`。
+- **浏览器书签镜像（browser-bookmark-sync）**：`extension/`（MV3，独立构建）作为 WebDAV 的第三个对端，
+  按 `FlowPage/v1` 合同读写 items/folders/tombstones；镜像根可选书签栏/其他书签/任意文件夹，接管前把子树
+  备份到 IndexedDB（不上行），回退 = 暂停同步 → 恢复备份 → 清台账重认领（不得向远端发 DELETE/墓碑）。
+  镜像根在流笺侧用一个根级文件夹表示（书签栏 `kind='toolbar'`、其他书签 `kind='unfiled'`、普通文件夹
+  `kind=''`，按 kind/同名 find-or-create）；流笺根级条目直接落在镜像根下并保留原 `folderId`。默认根必须按
+  固定 id `'1'/'2'`、成对默认标题，或回退到合成根（**不得只按根下前两个文件夹**）——华为浏览器
+  6.11.2.300 根下直接是用户顶层文件夹（学习/开发/…），没有默认文件夹节点，合成根即「书签栏（全部书签）」；
+  保存/接管前校验根存在且为文件夹，失效根阻止备份，同步中父节点失效回落到镜像根并计入「修正」，浏览器
+  位置越界（`Index out of bounds`）改为省略 index 重试；下载侧同父同名流笺文件夹共享已映射浏览器文件夹（alias），
+  不再创建第二个浏览器文件夹（旧版误接管的重复「学习」由此收敛）。
+  图标由 `AppScope/resources/base/media/foreground.png` 派生 16/32/48/128；设置页三段式含连接测试与
+  书签树诊断（`extension/options/`）。
+  上行只写 `url/title/folderId/createdAt/updatedAt/rev/deviceId`，`deviceId` 固定 `ext:<uuid>`；下行不改
+  阅读态/星标/标签/备注/摘录/快照。扩展侧 LWW 用本地事件时间 `dirtyAt` 与远端 `updatedAt` 比较，412 保持
+  dirty 下轮再收敛；浏览器事件只置脏 + `alarms` 周期同步。App 侧 `upsertFromRemote` 对「不同 id 同
+  `url_key`」按 LWW 收敛（败者墓碑 + conflict 记录，快照/正文索引随胜者保留），并对 `ext:` 记录保留
+  App 专有字段；`SyncRecord.fromBookmark` 上传时不回传 `ext:` 身份。身份链两端共用
+  `contracts/url-key-vectors.json`（`normalizeUrl` + 六平台 `canonicalize/platformKeyOf` + 短链展开后形态）。
 - 上传竞态：PUT 前记录 `rev + updatedAt`，成功后仅当仍匹配才回填 ETag 并清 `dirty`；不匹配说明同步期间
   又被编辑，必须保持 dirty。
 - 传输层瞬时失败重试（`WebDavTransport.request()` 内，覆盖所有动词）：429/502/503/504 与 `NET_*` 网络错误
