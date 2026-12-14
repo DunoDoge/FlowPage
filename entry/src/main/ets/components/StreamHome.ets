@@ -1,12 +1,20 @@
 import { KeyCode } from '@kit.InputKit';
 import { unifiedDataChannel, uniformTypeDescriptor } from '@kit.ArkData';
 import { Bookmark } from '../model/Bookmark';
-import { BookmarkQuery, BookmarkSort } from '../model/BookmarkQuery';
+import {
+  BOOKMARK_SORT_OPTIONS,
+  BookmarkPage,
+  BookmarkQuery,
+  BookmarkSort,
+  BookmarkSortOption,
+  sortLabelOf
+} from '../model/BookmarkQuery';
 import { AppState, ToastAction } from '../common/AppState';
 import { BookmarkSource, ReadState, StreamFilter } from '../common/Constants';
 import { FolderDragSession } from '../common/FolderDragSession';
 import { extractAllUrls } from '../common/UrlUtil';
 import { ShareLink, ShareOut } from '../common/ShareOut';
+import { StreamSortSettings } from '../common/StreamSortSettings';
 import { LibrarySummary, BatchImpact, BatchOutcome, FlowRepository } from '../repository/FlowRepository';
 import { BookmarkRow } from './BookmarkRow';
 import { FolderPicker } from './FolderPicker';
@@ -17,6 +25,75 @@ import { SubtitleStatus } from './SubtitleStatus';
 // body has no chip row (real-device feedback revision, task 7.1).
 
 const PAGE_SIZE: number = 50;
+const LETTER_INDEX: string[] = [
+  'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M',
+  'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', '#'
+];
+
+class GroupEntry {
+  bookmark: Bookmark = new Bookmark();
+  index: number = 0;
+}
+
+class BookmarkGroup {
+  initial: string = '';
+  // Built from every row's rowKey so ForEach rebuilds the group when any inner
+  // row's visible fields change, not just the first row.
+  signature: string = '';
+  items: GroupEntry[] = [];
+}
+
+// Sort menu row: manual hover/press feedback plus a checkmark for the active
+// mode (stateStyles leaves pressed backgrounds stuck on plain rows).
+@ComponentV2
+struct SortMenuRow {
+  @Param value: number = 0;
+  @Param label: string = '';
+  @Param selected: boolean = false;
+  @Event onPick: (value: number) => void = (value: number) => {};
+  @Local hovered: boolean = false;
+  @Local pressed: boolean = false;
+
+  build() {
+    Row({ space: 8 }) {
+      Text(this.label)
+        .fontSize(14)
+        .fontColor($r('app.color.ink'))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(1)
+      if (this.selected) {
+        SymbolGlyph($r('sys.symbol.checkmark'))
+          .fontSize(16)
+          .fontColor([$r('app.color.ink')])
+      }
+    }
+    .width('100%')
+    .height(44)
+    .padding({ left: 10, right: 10 })
+    .borderRadius(8)
+    .backgroundColor(this.pressed || this.hovered ? $r('app.color.surface_alt') : Color.Transparent)
+    .onHover((isHover: boolean) => {
+      this.hovered = isHover;
+    })
+    .onTouch((event: TouchEvent) => {
+      if (event.type === TouchType.Down) {
+        this.pressed = true;
+      } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+        this.pressed = false;
+      }
+    })
+    .accessibilityText(this.label)
+    .focusable(true)
+    .onClick(() => this.onPick(this.value))
+    .onKeyEvent((event: KeyEvent) => {
+      if (event.type === KeyType.Down &&
+        (event.keyCode === KeyCode.KEYCODE_ENTER || event.keyCode === KeyCode.KEYCODE_SPACE)) {
+        this.onPick(this.value);
+      }
+    })
+  }
+}
 
 // Single-column row of the row action popup. Manual hover/press feedback per
 // the interaction-feedback spec (stateStyles leaves pressed bg stuck).
@@ -97,8 +174,11 @@ export struct StreamHome {
   // its own transient state here.
   @Local hamburgerHovered: boolean = false;
   @Local hamburgerPressed: boolean = false;
-  @Local sortHovered: number = -1;
-  @Local sortPressed: number = -1;
+  @Local sortHovered: boolean = false;
+  @Local sortPressed: boolean = false;
+  @Local showSortMenu: boolean = false;
+  @Local listOffset: number = 0;
+  @Local initialCounts: Map<string, number> = new Map<string, number>();
   @Local batchHovered: boolean = false;
   @Local batchPressed: boolean = false;
   @Local bodyHits: Map<string, string> = new Map<string, string>();
@@ -118,6 +198,8 @@ export struct StreamHome {
   private streamScroller: ListScroller = new ListScroller();
 
   aboutToAppear(): void {
+    StreamSortSettings.shared.load(getContext(this));
+    this.sort = StreamSortSettings.shared.sort;
     this.load();
   }
 
@@ -203,15 +285,20 @@ export struct StreamHome {
       } else {
         this.folderLabel = '';
       }
-      const page = await repo.queryPage(this.currentQuery(), 0, PAGE_SIZE);
+      const query = this.currentQuery();
+      const page = await repo.queryPage(query, 0, PAGE_SIZE);
       if (generation !== this.loadGeneration) {
         return;
       }
-      this.filtered = page.items;
-      this.bodyHits = page.bodyHits;
-      this.hasMore = page.hasMore;
-      this.focusIndex = 0;
-      this.pruneSelection(page.items);
+      const counts = this.sort === BookmarkSort.TITLE_ASC
+        ? await repo.listInitialCounts(query)
+        : new Map<string, number>();
+      if (generation !== this.loadGeneration) {
+        return;
+      }
+      this.applyPage(page);
+      this.listOffset = 0;
+      this.initialCounts = counts;
       if (this.appState.selectionMode && this.appState.rowSelectionCount() === 0) {
         this.appState.clearRowSelection();
       }
@@ -250,7 +337,7 @@ export struct StreamHome {
     const generation = this.loadGeneration;
     const base = this.filtered;
     try {
-      const page = await FlowRepository.get().queryPage(this.currentQuery(), base.length, PAGE_SIZE);
+      const page = await FlowRepository.get().queryPage(this.currentQuery(), this.listOffset + base.length, PAGE_SIZE);
       if (generation !== this.loadGeneration || this.filtered !== base) {
         return;
       }
@@ -851,10 +938,82 @@ export struct StreamHome {
   }
 
   private selectSort(value: number): void {
-    this.sort = value;
+    StreamSortSettings.shared.setSort(getContext(this), value);
+    this.sort = StreamSortSettings.shared.sort;
+    this.showSortMenu = false;
+    this.sortHovered = false;
+    this.sortPressed = false;
     this.exitSelection();
     this.showActions = false;
     this.load();
+  }
+
+  private applyPage(page: BookmarkPage): void {
+    this.filtered = page.items;
+    this.bodyHits = page.bodyHits;
+    this.hasMore = page.hasMore;
+    this.focusIndex = 0;
+    this.pruneSelection(page.items);
+  }
+
+  private isInitialAvailable(letter: string): boolean {
+    const count = this.initialCounts.get(letter);
+    return count !== undefined && count > 0;
+  }
+
+  private grouped(): BookmarkGroup[] {
+    const groups: BookmarkGroup[] = [];
+    for (let i = 0; i < this.filtered.length; i++) {
+      const item = this.filtered[i];
+      const initial = item.titleInitial.length > 0 ? item.titleInitial : '#';
+      let group = groups.length > 0 ? groups[groups.length - 1] : undefined;
+      if (group === undefined || group.initial !== initial) {
+        const next = new BookmarkGroup();
+        next.initial = initial;
+        groups.push(next);
+        group = next;
+      }
+      const entry = new GroupEntry();
+      entry.bookmark = item;
+      entry.index = i;
+      group.items.push(entry);
+      group.signature = `${group.signature}${this.rowKey(item)}|`;
+    }
+    return groups;
+  }
+
+  private onInitialTap(letter: string): void {
+    if (this.sort !== BookmarkSort.TITLE_ASC || !this.isInitialAvailable(letter)) {
+      return;
+    }
+    this.jumpToInitial(letter);
+  }
+
+  private async jumpToInitial(letter: string): Promise<void> {
+    this.loadGeneration = this.loadGeneration + 1;
+    const generation = this.loadGeneration;
+    this.exitSelection();
+    this.showActions = false;
+    const repo = FlowRepository.get();
+    try {
+      const query = this.currentQuery();
+      const offset = await repo.countBeforeInitial(query, letter);
+      const page = await repo.queryPage(query, offset, PAGE_SIZE);
+      if (generation !== this.loadGeneration) {
+        return;
+      }
+      this.applyPage(page);
+      this.listOffset = offset;
+      setTimeout(() => {
+        if (generation === this.loadGeneration) {
+          this.streamScroller.scrollToIndex(0);
+        }
+      }, 0);
+    } catch (error) {
+      if (generation === this.loadGeneration) {
+        AppState.shared.toast('没有读到本地数据');
+      }
+    }
   }
 
   private moveFocus(delta: number): void {
@@ -938,6 +1097,129 @@ export struct StreamHome {
         }
       })
       .onClick(() => this.toggleSelectionMode())
+  }
+
+  @Builder
+  SortMenuOption(option: BookmarkSortOption) {
+    SortMenuRow({
+      value: option.value,
+      label: option.label,
+      selected: this.sort === option.value,
+      onPick: (value: number) => this.selectSort(value)
+    })
+  }
+
+  @Builder
+  SortMenu() {
+    Column() {
+      ForEach(BOOKMARK_SORT_OPTIONS, (option: BookmarkSortOption) => {
+        this.SortMenuOption(option)
+      }, (option: BookmarkSortOption) => `${option.value}`)
+    }
+    .width(168)
+    .padding({ left: 8, right: 8, top: 6, bottom: 6 })
+  }
+
+  @Builder
+  BookmarkRowItem(item: Bookmark, index: number) {
+    Column() {
+      BookmarkRow({
+        bookmark: item,
+        index: index,
+        keyword: this.keyword,
+        selected: this.isWide && item.id === this.appState.selectedId,
+        selectionMode: this.appState.selectionMode,
+        checked: this.isChecked(item.id),
+        selectedBookmarkIds: this.appState.selectedBookmarkIds,
+        selectedFolderIds: this.appState.selectedFolderIds,
+        dragEnabled: !item.deleted,
+        bodyHit: this.bodyHits.has(item.id),
+        bodySnippet: this.bodySnippetOf(item.id),
+        onOpen: (id: string) => {
+          this.showActions = false;
+          this.onOpen(id);
+        },
+        onToggleStar: (id: string, starred: boolean) => {
+          FlowRepository.get().setStarred(id, starred);
+        },
+        onRequestActions: (id: string) => this.requestActions(id),
+        onToggleSelect: (id: string) => this.toggleSelect(id),
+        onBeginDrag: (id: string) => this.beginDragFromBookmark(id),
+        onDragFinished: () => this.dragSession.end(),
+        onMoveFocus: (delta: number) => this.moveFocus(delta),
+        onFocused: (focused: number) => {
+          this.focusIndex = focused;
+        }
+      })
+      Divider()
+        .strokeWidth(1)
+        .color($r('app.color.line'))
+        .margin({ left: 20, right: 20 })
+    }
+  }
+
+  @Builder
+  ListRow(item: Bookmark, index: number) {
+    ListItem() {
+      this.BookmarkRowItem(item, index)
+    }
+    .bindPopup(
+      this.showActions && !this.appState.selectionMode && this.actionTarget.id === item.id,
+      {
+        builder: this.QuickActionPanel,
+        placement: Placement.Bottom,
+        popupColor: $r('app.color.surface'),
+        enableArrow: true,
+        autoCancel: true,
+        radius: 12,
+        targetSpace: 8,
+        onStateChange: (event: PopupStateChangeParam) => {
+          if (!event.isVisible && this.actionTarget.id === item.id) {
+            this.showActions = false;
+          }
+        }
+      }
+    )
+    .swipeAction(this.swipeOptions(item))
+  }
+
+  @Builder
+  LetterHeader(initial: string) {
+    Row() {
+      Text(initial)
+        .fontSize(12)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.ink_tertiary'))
+    }
+    .width('100%')
+    .height(28)
+    .padding({ left: 20 })
+    .backgroundColor($r('app.color.paper'))
+  }
+
+  @Builder
+  LetterIndexBar() {
+    Column() {
+      ForEach(LETTER_INDEX, (letter: string) => {
+        Text(letter)
+          .fontSize(10)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.isInitialAvailable(letter)
+            ? $r('app.color.ink_secondary')
+            : $r('app.color.ink_tertiary'))
+          .opacity(this.isInitialAvailable(letter) ? 1 : 0.35)
+          .height(14)
+          .width(22)
+          .textAlign(TextAlign.Center)
+          .focusable(true)
+          .accessibilityText(`跳转到 ${letter} 分组`)
+          .onClick(() => this.onInitialTap(letter))
+      }, (letter: string) => letter)
+    }
+    .width(22)
+    .height('100%')
+    .justifyContent(FlexAlign.Center)
+    .margin({ right: 2 })
   }
 
   build() {
@@ -1040,52 +1322,56 @@ export struct StreamHome {
       .width('100%')
       .padding({ left: 20, right: 20, top: 18 })
 
-      Row({ space: 12 }) {
-        Text('排序')
-          .fontSize(11)
-          .fontColor($r('app.color.ink_tertiary'))
-        Text('最新')
-          .fontSize(12)
-          .fontColor(this.sort === BookmarkSort.CREATED_DESC ? $r('app.color.ink') : $r('app.color.ink_tertiary'))
-          .height(44)
-          .padding({ left: 6, right: 6 })
-          .accessibilityText('按创建时间排序')
-          .backgroundColor(this.sortPressed === BookmarkSort.CREATED_DESC || this.sortHovered === BookmarkSort.CREATED_DESC
-            ? $r('app.color.surface_alt')
-            : Color.Transparent)
-          .borderRadius(8)
-          .onHover((isHover: boolean) => {
-            this.sortHovered = isHover ? BookmarkSort.CREATED_DESC : -1;
-          })
-          .onTouch((event: TouchEvent) => {
-            if (event.type === TouchType.Down) {
-              this.sortPressed = BookmarkSort.CREATED_DESC;
-            } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-              this.sortPressed = -1;
+      Row({ space: 8 }) {
+        Row({ space: 6 }) {
+          Text(sortLabelOf(this.sort))
+            .fontSize(12)
+            .fontColor($r('app.color.ink'))
+          SymbolGlyph($r('sys.symbol.chevron_down'))
+            .fontSize(12)
+            .fontColor([$r('app.color.ink_secondary')])
+        }
+        .height(44)
+        .padding({ left: 10, right: 10 })
+        .borderRadius(8)
+        .backgroundColor(this.sortPressed || this.sortHovered || this.showSortMenu
+          ? $r('app.color.surface_alt')
+          : Color.Transparent)
+        .accessibilityText(`排序：${sortLabelOf(this.sort)}`)
+        .focusable(true)
+        .onHover((isHover: boolean) => {
+          this.sortHovered = isHover;
+        })
+        .onTouch((event: TouchEvent) => {
+          if (event.type === TouchType.Down) {
+            this.sortPressed = true;
+          } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+            this.sortPressed = false;
+          }
+        })
+        .onClick(() => {
+          this.showSortMenu = !this.showSortMenu;
+        })
+        .onKeyEvent((event: KeyEvent) => {
+          if (event.type === KeyType.Down &&
+            (event.keyCode === KeyCode.KEYCODE_ENTER || event.keyCode === KeyCode.KEYCODE_SPACE)) {
+            this.showSortMenu = !this.showSortMenu;
+          }
+        })
+        .bindPopup(this.showSortMenu, {
+          builder: this.SortMenu,
+          placement: Placement.Bottom,
+          popupColor: $r('app.color.surface'),
+          enableArrow: true,
+          autoCancel: true,
+          radius: 12,
+          targetSpace: 8,
+          onStateChange: (event: PopupStateChangeParam) => {
+            if (!event.isVisible) {
+              this.showSortMenu = false;
             }
-          })
-          .onClick(() => this.selectSort(BookmarkSort.CREATED_DESC))
-        Text('域名')
-          .fontSize(12)
-          .fontColor(this.sort === BookmarkSort.DOMAIN_ASC ? $r('app.color.ink') : $r('app.color.ink_tertiary'))
-          .height(44)
-          .padding({ left: 6, right: 6 })
-          .accessibilityText('按域名排序')
-          .backgroundColor(this.sortPressed === BookmarkSort.DOMAIN_ASC || this.sortHovered === BookmarkSort.DOMAIN_ASC
-            ? $r('app.color.surface_alt')
-            : Color.Transparent)
-          .borderRadius(8)
-          .onHover((isHover: boolean) => {
-            this.sortHovered = isHover ? BookmarkSort.DOMAIN_ASC : -1;
-          })
-          .onTouch((event: TouchEvent) => {
-            if (event.type === TouchType.Down) {
-              this.sortPressed = BookmarkSort.DOMAIN_ASC;
-            } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-              this.sortPressed = -1;
-            }
-          })
-          .onClick(() => this.selectSort(BookmarkSort.DOMAIN_ASC))
+          }
+        })
         Blank()
         this.BatchButton()
       }
@@ -1168,72 +1454,41 @@ export struct StreamHome {
       } else if (this.filtered.length === 0) {
         this.EmptyView()
       } else {
-        List({ space: 0, scroller: this.streamScroller }) {
-          ForEach(this.filtered, (item: Bookmark, index: number) => {
-            ListItem() {
-              Column() {
-                BookmarkRow({
-                  bookmark: item,
-                  index: index,
-                  keyword: this.keyword,
-                  selected: this.isWide && item.id === this.appState.selectedId,
-                  selectionMode: this.appState.selectionMode,
-                  checked: this.isChecked(item.id),
-                  selectedBookmarkIds: this.appState.selectedBookmarkIds,
-                  selectedFolderIds: this.appState.selectedFolderIds,
-                  dragEnabled: !item.deleted,
-                  bodyHit: this.bodyHits.has(item.id),
-                  bodySnippet: this.bodySnippetOf(item.id),
-                  onOpen: (id: string) => {
-                    this.showActions = false;
-                    this.onOpen(id);
-                  },
-                  onToggleStar: (id: string, starred: boolean) => {
-                    FlowRepository.get().setStarred(id, starred);
-                  },
-                  onRequestActions: (id: string) => this.requestActions(id),
-                  onToggleSelect: (id: string) => this.toggleSelect(id),
-                  onBeginDrag: (id: string) => this.beginDragFromBookmark(id),
-                  onDragFinished: () => this.dragSession.end(),
-                  onMoveFocus: (delta: number) => this.moveFocus(delta),
-                  onFocused: (focused: number) => {
-                    this.focusIndex = focused;
-                  }
-                })
-                Divider()
-                  .strokeWidth(1)
-                  .color($r('app.color.line'))
-                  .margin({ left: 20, right: 20 })
-              }
-              .bindPopup(
-                this.showActions && !this.appState.selectionMode && this.actionTarget.id === item.id,
-                {
-                  builder: this.QuickActionPanel,
-                  placement: Placement.Bottom,
-                  popupColor: $r('app.color.surface'),
-                  enableArrow: true,
-                  autoCancel: true,
-                  radius: 12,
-                  targetSpace: 8,
-                  onStateChange: (event: PopupStateChangeParam) => {
-                    if (!event.isVisible && this.actionTarget.id === item.id) {
-                      this.showActions = false;
-                    }
-                  }
+        Stack({ alignContent: Alignment.End }) {
+          List({ space: 0, scroller: this.streamScroller }) {
+            if (this.sort === BookmarkSort.TITLE_ASC) {
+              ForEach(this.grouped(), (group: BookmarkGroup) => {
+                ListItemGroup({ header: this.LetterHeader(group.initial) }) {
+                  ForEach(group.items, (entry: GroupEntry) => {
+                    this.ListRow(entry.bookmark, entry.index)
+                  }, (entry: GroupEntry) => this.rowKey(entry.bookmark))
                 }
-              )
+              }, (group: BookmarkGroup) => `${group.initial}|${group.signature}`)
+            } else {
+              ForEach(this.filtered, (item: Bookmark, index: number) => {
+                this.ListRow(item, index)
+              }, (item: Bookmark) => this.rowKey(item))
             }
-            .swipeAction(this.swipeOptions(item))
-          }, (item: Bookmark) => this.rowKey(item))
+          }
+          .width('100%')
+          .height('100%')
+          .sticky(StickyStyle.Header)
+          .edgeEffect(EdgeEffect.None)
+          .scrollBar(BarState.Off)
+          .padding({
+            bottom: this.bottomReserve,
+            right: this.sort === BookmarkSort.TITLE_ASC ? 22 : 0
+          })
+          .onReachEnd(() => {
+            this.loadMore();
+          })
+
+          if (this.sort === BookmarkSort.TITLE_ASC) {
+            this.LetterIndexBar()
+          }
         }
         .width('100%')
         .layoutWeight(1)
-        .edgeEffect(EdgeEffect.None)
-        .scrollBar(BarState.Off)
-        .padding({ bottom: this.bottomReserve })
-        .onReachEnd(() => {
-          this.loadMore();
-        })
       }
 
       if (this.appState.selectionMode) {

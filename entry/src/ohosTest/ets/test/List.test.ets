@@ -27,6 +27,8 @@ import webExtractPlannerTest from './WebExtractPlanner.test'
 import bodySearchTest from './BodySearch.test'
 import snapshotSyncTest from './SnapshotSync.test'
 import dailyPickTest from './DailyPick.test'
+import sortKeyTest from './SortKey.test'
+import streamSortSettingsTest from './StreamSortSettings.test'
 
 export default function testsuite() {
   webDavXmlTest()
@@ -58,4 +60,6 @@ export default function testsuite() {
   bodySearchTest()
   snapshotSyncTest()
   dailyPickTest()
+  sortKeyTest()
+  streamSortSettingsTest()
 }

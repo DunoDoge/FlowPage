@@ -1,7 +1,7 @@
 import { relationalStore } from '@kit.ArkData';
 import { util } from '@kit.ArkTS';
 import { Bookmark } from '../../model/Bookmark';
-import { BookmarkQuery } from '../../model/BookmarkQuery';
+import { BookmarkQuery, sortOrderOf } from '../../model/BookmarkQuery';
 import { ConflictRecord } from '../../model/Conflict';
 import { LibraryCounts } from '../../model/LibraryCounts';
 import { TagCount } from '../../model/Tag';
@@ -9,6 +9,7 @@ import { Tombstone } from '../../model/Tombstone';
 import { StreamFilter } from '../../common/Constants';
 import { domainOf } from '../../common/UrlUtil';
 import { escapeLike } from '../../common/SqlLike';
+import { SortKey } from '../../common/SortKey';
 import { Database } from './Database';
 
 class WhereClause {
@@ -18,6 +19,10 @@ class WhereClause {
 
 export class BookmarkDao {
   private toBucket(bookmark: Bookmark): relationalStore.ValuesBucket {
+    const rawKey = SortKey.keyOf(bookmark.title, bookmark.url);
+    // Sentinel matches setSearchField/backfill so an all-empty row never keeps
+    // re-entering the missing-key pass.
+    const sortKey = rawKey.length > 0 ? rawKey : '#';
     const bucket: relationalStore.ValuesBucket = {
       'id': bookmark.id,
       'url': bookmark.url,
@@ -34,6 +39,8 @@ export class BookmarkDao {
       'snapshot_status': bookmark.snapshotStatus,
       'snapshot_at': bookmark.snapshotAt,
       'search_text': bookmark.searchText,
+      'title_sort_key': sortKey,
+      'title_initial': SortKey.initialOf(sortKey),
       'source': bookmark.source,
       'folder_id': bookmark.folderId,
       'read_state': bookmark.readState,
@@ -69,6 +76,7 @@ export class BookmarkDao {
     bookmark.snapshotStatus = rs.getLong(rs.getColumnIndex('snapshot_status'));
     bookmark.snapshotAt = rs.getLong(rs.getColumnIndex('snapshot_at'));
     bookmark.searchText = rs.getString(rs.getColumnIndex('search_text'));
+    bookmark.titleInitial = rs.getString(rs.getColumnIndex('title_initial'));
     bookmark.source = rs.getLong(rs.getColumnIndex('source'));
     bookmark.folderId = rs.getString(rs.getColumnIndex('folder_id'));
     bookmark.readState = rs.getLong(rs.getColumnIndex('read_state'));
@@ -293,16 +301,19 @@ export class BookmarkDao {
     return where;
   }
 
-  async queryPage(query: BookmarkQuery, offset: number, limit: number): Promise<Bookmark[]> {
-    const store = Database.getStore();
-    const where = this.buildWhere(query);
-    const order = query.sort === 1
-      ? 'domain ASC, created_at DESC'
-      : (query.sort === 2 ? 'created_at ASC' : 'created_at DESC');
+  private whereArgs(where: WhereClause): relationalStore.ValueType[] {
     const args: relationalStore.ValueType[] = [];
     for (let i = 0; i < where.args.length; i++) {
       args.push(where.args[i]);
     }
+    return args;
+  }
+
+  async queryPage(query: BookmarkQuery, offset: number, limit: number): Promise<Bookmark[]> {
+    const store = Database.getStore();
+    const where = this.buildWhere(query);
+    const order = sortOrderOf(query.sort);
+    const args = this.whereArgs(where);
     args.push(limit + 1);
     args.push(offset);
     const resultSet = await store.querySql(
@@ -316,6 +327,53 @@ export class BookmarkDao {
     resultSet.close();
     await this.fillTags(bookmarks);
     return bookmarks;
+  }
+
+  // Initials that actually exist under the current filter, with record counts.
+  // Rows still waiting for backfill have an empty initial and are folded into
+  // the '#' bucket so the index bar never shows a phantom blank letter.
+  async listInitialCounts(query: BookmarkQuery): Promise<Map<string, number>> {
+    const store = Database.getStore();
+    const where = this.buildWhere(query);
+    const args = this.whereArgs(where);
+    const resultSet = await store.querySql(
+      `SELECT title_initial, COUNT(*) AS cnt FROM bookmark WHERE ${where.sql} GROUP BY title_initial`,
+      args
+    );
+    const counts = new Map<string, number>();
+    while (resultSet.goToNextRow()) {
+      const raw = resultSet.getString(resultSet.getColumnIndex('title_initial'));
+      const initial = raw.length > 0 ? raw : '#';
+      const previous = counts.get(initial);
+      counts.set(initial, (previous !== undefined ? previous : 0) + resultSet.getLong(resultSet.getColumnIndex('cnt')));
+    }
+    resultSet.close();
+    return counts;
+  }
+
+  // Number of rows ordered before the given initial under the same filter, so
+  // an index tap can jump by offset instead of loading every preceding page.
+  async countBeforeInitial(query: BookmarkQuery, initial: string): Promise<number> {
+    const store = Database.getStore();
+    const where = this.buildWhere(query);
+    const args = this.whereArgs(where);
+    // Empty initials sort into the trailing '#' bucket, so they must not count
+    // as preceding any letter (or as preceding '#' itself).
+    let condition = 'title_initial <> \'#\' AND title_initial <> \'\'';
+    if (initial !== '#') {
+      condition = `${condition} AND title_initial < ?`;
+      args.push(initial);
+    }
+    const resultSet = await store.querySql(
+      `SELECT COUNT(*) AS cnt FROM bookmark WHERE (${where.sql}) AND ${condition}`,
+      args
+    );
+    let count = 0;
+    if (resultSet.goToFirstRow()) {
+      count = resultSet.getLong(resultSet.getColumnIndex('cnt'));
+    }
+    resultSet.close();
+    return count;
   }
 
   async listForCard(limit: number): Promise<Bookmark[]> {
@@ -664,6 +722,16 @@ export class BookmarkDao {
           'UPDATE bookmark SET search_text = ? WHERE id = ?',
           [bookmark.searchText, id]
         );
+        if (column === 'title') {
+          // The in-transaction re-read may still see the pre-update row, so the
+          // key is derived from the value just written, not from bookmark.title.
+          const rawKey = SortKey.keyOf(value, bookmark.url);
+          const key = rawKey.length > 0 ? rawKey : '#';
+          await store.executeSql(
+            'UPDATE bookmark SET title_sort_key = ?, title_initial = ? WHERE id = ?',
+            [key, SortKey.initialOf(key), id]
+          );
+        }
       }
       store.commit();
     } catch (error) {
@@ -1052,6 +1120,49 @@ export class BookmarkDao {
       store.rollBack();
       throw new Error('DB_WRITE_FAILED');
     }
+  }
+
+  // Fills sort keys for rows written before the columns existed. Returns the
+  // number of rows touched; an empty batch means the pass is complete.
+  async backfillSortKeys(limit: number): Promise<number> {
+    const store = Database.getStore();
+    const resultSet = await store.querySql(
+      'SELECT id, title, url FROM bookmark WHERE title_sort_key = \'\' LIMIT ?',
+      [limit]
+    );
+    const ids: string[] = [];
+    const keys: string[] = [];
+    const initials: string[] = [];
+    while (resultSet.goToNextRow()) {
+      const rawKey = SortKey.keyOf(
+        resultSet.getString(resultSet.getColumnIndex('title')),
+        resultSet.getString(resultSet.getColumnIndex('url'))
+      );
+      // A sentinel keeps an all-empty row from staying in the missing set
+      // forever and spinning the backfill loop.
+      const key = rawKey.length > 0 ? rawKey : '#';
+      ids.push(resultSet.getString(resultSet.getColumnIndex('id')));
+      keys.push(key);
+      initials.push(SortKey.initialOf(key));
+    }
+    resultSet.close();
+    if (ids.length === 0) {
+      return 0;
+    }
+    store.beginTransaction();
+    try {
+      for (let i = 0; i < ids.length; i++) {
+        await store.executeSql(
+          'UPDATE bookmark SET title_sort_key = ?, title_initial = ? WHERE id = ?',
+          [keys[i], initials[i], ids[i]]
+        );
+      }
+      store.commit();
+    } catch (error) {
+      store.rollBack();
+      throw new Error('DB_WRITE_FAILED');
+    }
+    return ids.length;
   }
 
   async backfillDomains(): Promise<number> {
