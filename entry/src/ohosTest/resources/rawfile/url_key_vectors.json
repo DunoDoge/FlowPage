@@ -1,0 +1,316 @@
+{
+  "schema": 1,
+  "description": "Shared URL identity contract for the FlowPage app (ArkTS) and the browser extension (JS). Both sides must produce these exact values; see openspec/specs/browser-bookmark-sync/spec.md. intakeUrlKey is normalizeUrl(canonicalize(input)), i.e. the url_key FlowRepository.saveUrl would store after short-link expansion.",
+  "cases": [
+    {
+      "name": "bare-host-fragment-and-query-sort",
+      "input": "example.com/Path?b=2&a=1#frag",
+      "normalizeUrl": "https://example.com/Path?a=1&b=2",
+      "canonicalize": "example.com/Path?b=2&a=1#frag",
+      "platformKey": "",
+      "platform": "none",
+      "shortLink": false,
+      "intakeUrlKey": "https://example.com/Path?a=1&b=2"
+    },
+    {
+      "name": "host-lowercased-path-preserved",
+      "input": "HTTPS://Example.COM/A",
+      "normalizeUrl": "https://example.com/A",
+      "canonicalize": "HTTPS://Example.COM/A",
+      "platformKey": "",
+      "platform": "none",
+      "shortLink": false,
+      "intakeUrlKey": "https://example.com/A"
+    },
+    {
+      "name": "tracking-params-dropped",
+      "input": "https://example.com/x?utm_source=a&utm_medium=b&id=3",
+      "normalizeUrl": "https://example.com/x?id=3",
+      "canonicalize": "https://example.com/x?utm_source=a&utm_medium=b&id=3",
+      "platformKey": "",
+      "platform": "none",
+      "shortLink": false,
+      "intakeUrlKey": "https://example.com/x?id=3"
+    },
+    {
+      "name": "spm-dropped",
+      "input": "https://example.com/x?spm=abc&a=1",
+      "normalizeUrl": "https://example.com/x?a=1",
+      "canonicalize": "https://example.com/x?spm=abc&a=1",
+      "platformKey": "",
+      "platform": "none",
+      "shortLink": false,
+      "intakeUrlKey": "https://example.com/x?a=1"
+    },
+    {
+      "name": "non-http-scheme-rejected",
+      "input": "mailto:a@b.com",
+      "normalizeUrl": "",
+      "canonicalize": "mailto:a@b.com",
+      "platformKey": "",
+      "platform": "none",
+      "shortLink": false,
+      "intakeUrlKey": ""
+    },
+    {
+      "name": "bare-host-port",
+      "input": "example.com:8080/x",
+      "normalizeUrl": "https://example.com:8080/x",
+      "canonicalize": "example.com:8080/x",
+      "platformKey": "",
+      "platform": "none",
+      "shortLink": false,
+      "intakeUrlKey": "https://example.com:8080/x"
+    },
+    {
+      "name": "empty-path-becomes-root",
+      "input": "https://example.com",
+      "normalizeUrl": "https://example.com/",
+      "canonicalize": "https://example.com",
+      "platformKey": "",
+      "platform": "none",
+      "shortLink": false,
+      "intakeUrlKey": "https://example.com/"
+    },
+    {
+      "name": "plain-text-not-a-url",
+      "input": "not a url",
+      "normalizeUrl": "",
+      "canonicalize": "not a url",
+      "platformKey": "",
+      "platform": "none",
+      "shortLink": false,
+      "intakeUrlKey": ""
+    },
+    {
+      "name": "bilibili-video-share-params-stripped",
+      "input": "https://www.bilibili.com/video/BV1xx411c7mD/?spm_id_from=333.999&vd_source=abc&p=2",
+      "normalizeUrl": "https://www.bilibili.com/video/BV1xx411c7mD/?p=2&spm_id_from=333.999&vd_source=abc",
+      "canonicalize": "https://www.bilibili.com/video/BV1xx411c7mD/?p=2",
+      "platformKey": "bilibili:BV1XX411C7MD#p=2",
+      "platform": "bilibili",
+      "shortLink": false,
+      "intakeUrlKey": "https://www.bilibili.com/video/BV1xx411c7mD/?p=2"
+    },
+    {
+      "name": "bilibili-video-default-part",
+      "input": "https://www.bilibili.com/video/BV1xx411c7mD",
+      "normalizeUrl": "https://www.bilibili.com/video/BV1xx411c7mD",
+      "canonicalize": "https://www.bilibili.com/video/BV1xx411c7mD",
+      "platformKey": "bilibili:BV1XX411C7MD#p=1",
+      "platform": "bilibili",
+      "shortLink": false,
+      "intakeUrlKey": "https://www.bilibili.com/video/BV1xx411c7mD"
+    },
+    {
+      "name": "bilibili-av-normalized-to-upper",
+      "input": "https://www.bilibili.com/video/av170001",
+      "normalizeUrl": "https://www.bilibili.com/video/av170001",
+      "canonicalize": "https://www.bilibili.com/video/av170001",
+      "platformKey": "bilibili:AV170001#p=1",
+      "platform": "bilibili",
+      "shortLink": false,
+      "intakeUrlKey": "https://www.bilibili.com/video/av170001"
+    },
+    {
+      "name": "bilibili-bangumi",
+      "input": "https://www.bilibili.com/bangumi/play/ss12345",
+      "normalizeUrl": "https://www.bilibili.com/bangumi/play/ss12345",
+      "canonicalize": "https://www.bilibili.com/bangumi/play/ss12345",
+      "platformKey": "bilibili:ss12345",
+      "platform": "bilibili",
+      "shortLink": false,
+      "intakeUrlKey": "https://www.bilibili.com/bangumi/play/ss12345"
+    },
+    {
+      "name": "bilibili-short-link-before-expansion",
+      "input": "https://b23.tv/abc123",
+      "normalizeUrl": "https://b23.tv/abc123",
+      "canonicalize": "https://b23.tv/abc123",
+      "platformKey": "bilibili:/abc123",
+      "platform": "bilibili",
+      "shortLink": true,
+      "intakeUrlKey": "https://b23.tv/abc123"
+    },
+    {
+      "name": "bilibili-short-link-after-expansion",
+      "input": "https://www.bilibili.com/video/BV1xx411c7mD",
+      "normalizeUrl": "https://www.bilibili.com/video/BV1xx411c7mD",
+      "canonicalize": "https://www.bilibili.com/video/BV1xx411c7mD",
+      "platformKey": "bilibili:BV1XX411C7MD#p=1",
+      "platform": "bilibili",
+      "shortLink": false,
+      "intakeUrlKey": "https://www.bilibili.com/video/BV1xx411c7mD"
+    },
+    {
+      "name": "zhihu-answer-share-params-stripped",
+      "input": "https://www.zhihu.com/question/123/answer/456?utm_source=wechat_session&utm_medium=social",
+      "normalizeUrl": "https://www.zhihu.com/question/123/answer/456",
+      "canonicalize": "https://www.zhihu.com/question/123/answer/456",
+      "platformKey": "zhihu:answer:456",
+      "platform": "zhihu",
+      "shortLink": false,
+      "intakeUrlKey": "https://www.zhihu.com/question/123/answer/456"
+    },
+    {
+      "name": "zhihu-article",
+      "input": "https://zhuanlan.zhihu.com/p/789",
+      "normalizeUrl": "https://zhuanlan.zhihu.com/p/789",
+      "canonicalize": "https://zhuanlan.zhihu.com/p/789",
+      "platformKey": "zhihu:article:789",
+      "platform": "zhihu",
+      "shortLink": false,
+      "intakeUrlKey": "https://zhuanlan.zhihu.com/p/789"
+    },
+    {
+      "name": "zhihu-pin",
+      "input": "https://www.zhihu.com/pin/123456",
+      "normalizeUrl": "https://www.zhihu.com/pin/123456",
+      "canonicalize": "https://www.zhihu.com/pin/123456",
+      "platformKey": "zhihu:pin:123456",
+      "platform": "zhihu",
+      "shortLink": false,
+      "intakeUrlKey": "https://www.zhihu.com/pin/123456"
+    },
+    {
+      "name": "zhihu-video",
+      "input": "https://www.zhihu.com/video/123456",
+      "normalizeUrl": "https://www.zhihu.com/video/123456",
+      "canonicalize": "https://www.zhihu.com/video/123456",
+      "platformKey": "zhihu:video:123456",
+      "platform": "zhihu",
+      "shortLink": false,
+      "intakeUrlKey": "https://www.zhihu.com/video/123456"
+    },
+    {
+      "name": "wechat-mp-long-form-keeps-identity-params",
+      "input": "https://mp.weixin.qq.com/s?__biz=MzA5&mid=265&idx=1&sn=abc&chksm=xxx&scene=21#wechat_redirect",
+      "normalizeUrl": "https://mp.weixin.qq.com/s?__biz=MzA5&chksm=xxx&idx=1&mid=265&scene=21&sn=abc",
+      "canonicalize": "https://mp.weixin.qq.com/s?__biz=MzA5&idx=1&mid=265&sn=abc",
+      "platformKey": "wechat-mp:sn:abc",
+      "platform": "wechat-mp",
+      "shortLink": false,
+      "intakeUrlKey": "https://mp.weixin.qq.com/s?__biz=MzA5&idx=1&mid=265&sn=abc"
+    },
+    {
+      "name": "wechat-mp-short-form-drops-query",
+      "input": "https://mp.weixin.qq.com/s/AbCdEf?foo=1",
+      "normalizeUrl": "https://mp.weixin.qq.com/s/AbCdEf?foo=1",
+      "canonicalize": "https://mp.weixin.qq.com/s/AbCdEf",
+      "platformKey": "wechat-mp:token:AbCdEf",
+      "platform": "wechat-mp",
+      "shortLink": false,
+      "intakeUrlKey": "https://mp.weixin.qq.com/s/AbCdEf"
+    },
+    {
+      "name": "xhs-explore-keeps-token-and-platform",
+      "input": "https://www.xiaohongshu.com/explore/64abc1234567890abcdef123?xsec_token=TOKEN&app_platform=android&share_from_user_hidden=true",
+      "normalizeUrl": "https://www.xiaohongshu.com/explore/64abc1234567890abcdef123?app_platform=android&share_from_user_hidden=true&xsec_token=TOKEN",
+      "canonicalize": "https://www.xiaohongshu.com/explore/64abc1234567890abcdef123?app_platform=android&xsec_token=TOKEN",
+      "platformKey": "xiaohongshu:note:64abc1234567890abcdef123",
+      "platform": "xiaohongshu",
+      "shortLink": false,
+      "intakeUrlKey": "https://www.xiaohongshu.com/explore/64abc1234567890abcdef123?app_platform=android&xsec_token=TOKEN"
+    },
+    {
+      "name": "xhs-discovery-same-note-key",
+      "input": "https://www.xiaohongshu.com/discovery/item/64abc1234567890abcdef123?xsec_token=TOKEN",
+      "normalizeUrl": "https://www.xiaohongshu.com/discovery/item/64abc1234567890abcdef123?xsec_token=TOKEN",
+      "canonicalize": "https://www.xiaohongshu.com/discovery/item/64abc1234567890abcdef123?xsec_token=TOKEN",
+      "platformKey": "xiaohongshu:note:64abc1234567890abcdef123",
+      "platform": "xiaohongshu",
+      "shortLink": false,
+      "intakeUrlKey": "https://www.xiaohongshu.com/discovery/item/64abc1234567890abcdef123?xsec_token=TOKEN"
+    },
+    {
+      "name": "xhs-short-link",
+      "input": "https://xhslink.com/a/abcDEF",
+      "normalizeUrl": "https://xhslink.com/a/abcDEF",
+      "canonicalize": "https://xhslink.com/a/abcDEF",
+      "platformKey": "xiaohongshu:/a/abcdef",
+      "platform": "xiaohongshu",
+      "shortLink": true,
+      "intakeUrlKey": "https://xhslink.com/a/abcDEF"
+    },
+    {
+      "name": "douyin-video-share-params-stripped",
+      "input": "https://www.douyin.com/video/7301234567890123456?previous_page=app_code_link&modeFrom=userPost",
+      "normalizeUrl": "https://www.douyin.com/video/7301234567890123456?modeFrom=userPost&previous_page=app_code_link",
+      "canonicalize": "https://www.douyin.com/video/7301234567890123456",
+      "platformKey": "douyin:aweme:7301234567890123456",
+      "platform": "douyin",
+      "shortLink": false,
+      "intakeUrlKey": "https://www.douyin.com/video/7301234567890123456"
+    },
+    {
+      "name": "douyin-ies-share-same-aweme",
+      "input": "https://www.iesdouyin.com/share/video/7301234567890123456/?region=CN&mid=123",
+      "normalizeUrl": "https://www.iesdouyin.com/share/video/7301234567890123456/?mid=123&region=CN",
+      "canonicalize": "https://www.iesdouyin.com/share/video/7301234567890123456/",
+      "platformKey": "douyin:aweme:7301234567890123456",
+      "platform": "douyin",
+      "shortLink": false,
+      "intakeUrlKey": "https://www.iesdouyin.com/share/video/7301234567890123456/"
+    },
+    {
+      "name": "weibo-pc-mid-path",
+      "input": "https://weibo.com/1234567890/NabcDef123?from=page_100505&mod=TAB",
+      "normalizeUrl": "https://weibo.com/1234567890/NabcDef123?mod=TAB",
+      "canonicalize": "https://weibo.com/1234567890/NabcDef123",
+      "platformKey": "weibo:mid:NabcDef123",
+      "platform": "weibo",
+      "shortLink": false,
+      "intakeUrlKey": "https://weibo.com/1234567890/NabcDef123"
+    },
+    {
+      "name": "weibo-mobile-numeric-status",
+      "input": "https://m.weibo.cn/detail/4987654321098765?from=feed",
+      "normalizeUrl": "https://m.weibo.cn/detail/4987654321098765",
+      "canonicalize": "https://m.weibo.cn/detail/4987654321098765",
+      "platformKey": "weibo:status:4987654321098765",
+      "platform": "weibo",
+      "shortLink": false,
+      "intakeUrlKey": "https://m.weibo.cn/detail/4987654321098765"
+    },
+    {
+      "name": "weibo-article-keeps-id",
+      "input": "https://weibo.com/ttarticle/p/show?id=2309404&mod=zw",
+      "normalizeUrl": "https://weibo.com/ttarticle/p/show?id=2309404&mod=zw",
+      "canonicalize": "https://weibo.com/ttarticle/p/show?id=2309404",
+      "platformKey": "weibo:article:2309404",
+      "platform": "weibo",
+      "shortLink": false,
+      "intakeUrlKey": "https://weibo.com/ttarticle/p/show?id=2309404"
+    },
+    {
+      "name": "weibo-tv-query-keeps-fid",
+      "input": "https://weibo.com/tv/show?fid=1034:4900000000000000&from=old_pc_videoshow",
+      "normalizeUrl": "https://weibo.com/tv/show?fid=1034:4900000000000000",
+      "canonicalize": "https://weibo.com/tv/show?fid=1034:4900000000000000",
+      "platformKey": "weibo:video:1034:4900000000000000",
+      "platform": "weibo",
+      "shortLink": false,
+      "intakeUrlKey": "https://weibo.com/tv/show?fid=1034:4900000000000000"
+    },
+    {
+      "name": "weibo-video-show-keeps-fid",
+      "input": "https://video.weibo.com/show?fid=1034:abcDEF",
+      "normalizeUrl": "https://video.weibo.com/show?fid=1034:abcDEF",
+      "canonicalize": "https://video.weibo.com/show?fid=1034:abcDEF",
+      "platformKey": "weibo:video:1034:abcDEF",
+      "platform": "weibo",
+      "shortLink": false,
+      "intakeUrlKey": "https://video.weibo.com/show?fid=1034:abcDEF"
+    },
+    {
+      "name": "weibo-tv-path-keeps-fid",
+      "input": "https://weibo.com/tv/show/1034:4900000000000000",
+      "normalizeUrl": "https://weibo.com/tv/show/1034:4900000000000000",
+      "canonicalize": "https://weibo.com/tv/show/1034:4900000000000000",
+      "platformKey": "weibo:video:1034:4900000000000000",
+      "platform": "weibo",
+      "shortLink": false,
+      "intakeUrlKey": "https://weibo.com/tv/show/1034:4900000000000000"
+    }
+  ]
+}

@@ -24,3 +24,6 @@ local.properties
 /.qoder
 /.cache
 /.arts
+
+/extension/node_modules
+/extension/dist
