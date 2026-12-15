@@ -93,6 +93,79 @@ export default function readerImageTest() {
       expect(images[0].imageUrl).assertEqual('https://img.example/kept.jpg');
     });
 
+    it('dropsSiteBadgeIconsByName', 0, () => {
+      const html = '<article><p>徽标过滤正文。</p>' +
+        '<img class="vip-article-tag" src="https://img.example/vip.png" width="800" height="600">' +
+        '<img class="identity-icon" src="https://img.example/identity.png" width="800" height="600">' +
+        '<img class="have-heart-img" src="https://img.example/heart.png" width="800" height="600">' +
+        '<img class="article-collect-img" src="https://img.example/collect.png" width="800" height="600">' +
+        '<img class="btn-tag" src="https://img.example/tag.png" width="800" height="600">' +
+        '<img src="https://img.example/kept.jpg" width="800" height="600">' +
+        '</article>';
+      const document = ArticleExtractor.extract(html);
+      const images = imagesOf(document);
+      expect(images.length).assertEqual(1);
+      expect(images[0].imageUrl).assertEqual('https://img.example/kept.jpg');
+    });
+
+    it('dropsSiteUiAssetHostsButKeepsArticleImages', 0, () => {
+      const html = '<article><p>资源域过滤正文。</p>' +
+        '<img src="https://csdnimg.cn/identity/blog5.png" width="800" height="600">' +
+        '<img src="https://i-operation.csdnimg.cn/images/btn.png" width="800" height="600">' +
+        '<img src="https://img-home.csdnimg.cn/images/ad.png" width="800" height="600">' +
+        '<img src="https://profile-avatar.csdnimg.cn/default.jpg" width="800" height="600">' +
+        '<img src="https://i-blog.csdnimg.cn/blog_migrate/x.png" width="800" height="600">' +
+        '<img src="https://img-blog.csdnimg.cn/direct/y.png" width="800" height="600">' +
+        '</article>';
+      const document = ArticleExtractor.extract(html);
+      const images = imagesOf(document);
+      expect(images.length).assertEqual(2);
+      expect(images[0].imageUrl).assertEqual('https://i-blog.csdnimg.cn/blog_migrate/x.png');
+      expect(images[1].imageUrl).assertEqual('https://img-blog.csdnimg.cn/direct/y.png');
+    });
+
+    it('prefersInnerContentContainerOverCsdnShell', 0, () => {
+      const body = paragraphText('真实正文内容，讲解 ArkUI 组件的布局与状态管理。', 12);
+      const html = '<div id="article" class="margin_sides">' +
+        '<h1 class="article_title"><span class="article-type">原创</span>鸿蒙 ArkUI 组件实战</h1>' +
+        '<img class="vip-article-tag" src="https://csdnimg.cn/release/blogv2/dist/mobile/img/vip-article-tag.png">' +
+        '<div class="author-info"><img class="identity-icon" src="https://csdnimg.cn/identity/blog5.png">作者昵称</div>' +
+        '<div id="content_views" class="markdown_views">' +
+        '<p>' + body + '</p>' +
+        '<img src="https://i-blog.csdnimg.cn/blog_migrate/x.png" alt="正文配图">' +
+        '<p>真实正文结尾段落，继续说明组件用法。</p>' +
+        '</div>' +
+        '<img class="btn-tag" src="https://i-operation.csdnimg.cn/images/2d0f18b6deed4c638b69974a7ceb8a11.png">' +
+        '</div>';
+      const document = ArticleExtractor.extract(html);
+      const images = imagesOf(document);
+      expect(images.length).assertEqual(1);
+      expect(images[0].imageUrl).assertEqual('https://i-blog.csdnimg.cn/blog_migrate/x.png');
+      let hasTitle = false;
+      for (let i = 0; i < document.blocks.length; i++) {
+        if (document.blocks[i].text.indexOf('原创') >= 0) {
+          hasTitle = true;
+        }
+      }
+      expect(hasTitle).assertFalse();
+    });
+
+    it('keepsOuterContainerWhenInnerCandidateIsTooSmall', 0, () => {
+      const longBody = paragraphText('这是一段很长的正文内容用于通过容器评分与长度阈值。', 30);
+      const html = '<div id="article">' +
+        '<p>' + longBody + '</p>' +
+        '<div id="post-note">短</div>' +
+        '</div>';
+      const document = ArticleExtractor.extract(html);
+      let found = false;
+      for (let i = 0; i < document.blocks.length; i++) {
+        if (document.blocks[i].text.indexOf('这是一段很长的正文内容') >= 0) {
+          found = true;
+        }
+      }
+      expect(found).assertTrue();
+    });
+
     it('keepsImageQueryParamsUntouched', 0, () => {
       const html = '<article><p>参数保留正文。</p>' +
         '<img src="https://mmbiz.qpic.cn/b.jpg?wx_fmt=jpeg&amp;tp=webp&amp;wxfrom=5&amp;wx_lazy=1" width="800" height="600">' +

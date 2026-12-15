@@ -238,6 +238,90 @@ export default function readerTest() {
       expect(blockTextOf(document).indexOf('正文。')).assertLargerOrEqual(0);
     });
 
+    it('dropsLeadingTagNavAndPromoCard', 0, () => {
+      const intro = repeatedText('真正的正文开场段落，讲解 ArkUI 组件布局与状态管理。', 6);
+      const next = repeatedText('第二段继续说明组件用法与注意事项。', 6);
+      const html = '<div id="content_views" class="markdown_views">' +
+        '<link rel="stylesheet" href="https://csdnimg.cn/release/blogv2/dist/mdeditor/css/x.css">' +
+        '<ul class="gcb-tag-list"><li><span class="gcb-tag">移动开发</span></li>' +
+        '<li><span class="gcb-tag">后端</span></li><li><span class="gcb-tag">API网关</span></li></ul>' +
+        '<a class="has-card gcb-project-card" href="https://gitcode.com/x">' +
+        '<div class="gcb-project-main"><h3 class="gcb-project-title">【免费下载链接】示例项目</h3>' +
+        '<p class="gcb-project-desc">这是推广卡片的描述文字。</p></div></a>' +
+        '<p>' + intro + '</p><p>' + next + '</p></div>';
+      const document = ArticleExtractor.extract(html);
+      const text = blockTextOf(document);
+      expect(text.indexOf('移动开发')).assertEqual(-1);
+      expect(text.indexOf('【免费下载链接】')).assertEqual(-1);
+      expect(text.indexOf('推广卡片的描述文字')).assertEqual(-1);
+      expect(document.blocks.length).assertEqual(2);
+      expect(document.blocks[0].text.indexOf('真正的正文开场段落')).assertEqual(0);
+    });
+
+    it('keepsLeadingSubstantiveParagraph', 0, () => {
+      const intro = repeatedText('这是文章真正的开场段落，直接讲主题。', 10);
+      const next = repeatedText('后续正文内容继续展开。', 10);
+      const html = '<div id="content_views" class="markdown_views">' +
+        '<p>' + intro + '</p><p>' + next + '</p></div>';
+      const document = ArticleExtractor.extract(html);
+      expect(document.blocks[0].text.indexOf('这是文章真正的开场段落')).assertEqual(0);
+    });
+
+    it('doesNotStripMiddleLinksOrShortBlocks', 0, () => {
+      const intro = repeatedText('正文第一段内容足够长用于通过容器评分。', 8);
+      const tail = repeatedText('正文结尾补充内容。', 8);
+      const html = '<div id="content_views" class="markdown_views">' +
+        '<ul class="gcb-tag-list"><li>导航标签</li></ul>' +
+        '<p>' + intro + '</p>' +
+        '<p><a href="https://example.com/x">中间链接文字</a></p>' +
+        '<p>中间短句</p>' +
+        '<p>' + tail + '</p></div>';
+      const document = ArticleExtractor.extract(html);
+      const text = blockTextOf(document);
+      expect(text.indexOf('导航标签')).assertEqual(-1);
+      expect(text.indexOf('中间链接文字')).assertLargerOrEqual(0);
+      expect(text.indexOf('中间短句')).assertLargerOrEqual(0);
+    });
+
+    it('dropsLeadingHeaderMetaAndToc', 0, () => {
+      const white = repeatedText(' ', 400);
+      const body = repeatedText('塔珀自指公式涉及一个函数与一个参数。', 30);
+      const html = '<div id="article" class="margin_sides">' +
+        '<div class="article-header"><h1>代码急转弯——Tupper自指公式</h1>' + white +
+        '<p>原创</p><p>最新推荐文章于 2026-08-01 发布</p>' +
+        '<p>阅读量 6.2k 收藏 8 2赞</p><p>ygys1234 码龄20年 关注</p></div>' +
+        '<div id="content_views" class="markdown_views">' +
+        '<link rel="stylesheet" href="https://csdnimg.cn/release/blogv2/dist/x.css"><p></p>' +
+        '<div class="toc"><h4>代码急转弯——Tupper自指公式</h4><ul>' +
+        '<li><a href="#1">1、塔珀自指公式</a></li>' +
+        '<li><a href="#2">2、如何绘制图片</a></li>' +
+        '<li><a href="#3">3、如何计算参数</a></li></ul></div>' +
+        '<h3>1、塔珀自指公式</h3><p>' + body + '</p></div></div>';
+      const document = ArticleExtractor.extract(html);
+      const text = blockTextOf(document);
+      expect(text.indexOf('阅读量')).assertEqual(-1);
+      expect(text.indexOf('关注')).assertEqual(-1);
+      expect(text.indexOf('码龄')).assertEqual(-1);
+      expect(text.indexOf('代码急转弯——Tupper自指公式')).assertEqual(-1);
+      expect(text.indexOf('塔珀自指公式涉及一个函数')).assertLargerOrEqual(0);
+      expect(document.blocks[0].text.indexOf('1、塔珀自指公式')).assertEqual(0);
+    });
+
+    it('dropsLeadingMetaInsideSelectedContainer', 0, () => {
+      const white = repeatedText(' ', 400);
+      const body = repeatedText('真正正文内容，讲解公式与参数。', 20);
+      const html = '<div id="content_views" class="markdown_views">' +
+        '<div class="article-header"><h1>代码急转弯——Tupper自指公式</h1>' + white +
+        '<p>阅读量 6.2k 收藏 8 2赞</p><p>ygys1234 码龄20年 关注</p></div>' +
+        '<h3>1、塔珀自指公式</h3><p>' + body + '</p></div>';
+      const document = ArticleExtractor.extract(html);
+      const text = blockTextOf(document);
+      expect(text.indexOf('阅读量')).assertEqual(-1);
+      expect(text.indexOf('关注')).assertEqual(-1);
+      expect(text.indexOf('代码急转弯——Tupper自指公式')).assertEqual(-1);
+      expect(document.blocks[0].text.indexOf('1、塔珀自指公式')).assertEqual(0);
+    });
+
     it('extractsCardBodyBeforeOverwritingOldSnapshot', 0, () => {
       const card = repeatedText('唯一正文内容。', 30);
       const comments = repeatedText('评论噪声。', 200);

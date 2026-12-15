@@ -1,6 +1,6 @@
 import { ArticleBlock, ArticleBlockType, ArticleDocument, ArticleLink } from '../../model/Article';
 import { Limits } from '../../common/Constants';
-import { resolveHttpUrl } from '../../common/UrlUtil';
+import { domainOf, resolveHttpUrl } from '../../common/UrlUtil';
 import { platformKindTag, platformVideoOf } from '../../common/PlatformLink';
 
 const LINE_BREAK_MARKER: string = '\uE000';
@@ -17,7 +17,33 @@ const RE_QQ_VIDEO_PAGE: RegExp = new RegExp('^https?://v\\.qq\\.com/(?:txp/)?ifr
 const RE_QQ_VIDEO_VID: RegExp = new RegExp('[?&]vid=([^&]+)', 'i');
 const MIN_IMAGE_EDGE: number = 64;
 const IMAGE_DECOR_TOKENS: string[] = [
-  'emoji', 'emoticon', 'avatar', 'qrcode', 'pixel', 'tracking', 'video', 'player', 'cover'
+  'emoji', 'emoticon', 'avatar', 'qrcode', 'pixel', 'tracking', 'video', 'player', 'cover',
+  'vip', 'tag', 'icon', 'identity', 'badge', 'logo', 'level', 'expert', 'medal', 'honor',
+  'collect', 'heart', 'renew', 'read'
+];
+// Hosts that only serve site chrome (badges, level icons, avatars, ads). Real
+// CSDN article images live on i-blog./img-blog. subdomains, so an exact host
+// match here never touches them.
+const SITE_UI_ASSET_HOSTS: string[] = [
+  'csdnimg.cn', 'i-operation.csdnimg.cn', 'img-home.csdnimg.cn', 'profile-avatar.csdnimg.cn'
+];
+// When a container candidate only wraps a slightly longer sibling (page title,
+// author block, toolbar), prefer the inner real-content container. 300 chars
+// covers CSDN's title+author+toolbar chrome (~191) without swallowing pages
+// whose outer candidate holds the actual article.
+const WRAPPER_TEXT_SLACK: number = 300;
+// A leading <ul>/<ol> whose text is short is a tag/category nav, not a body
+// list. Longer leading lists are treated as real content.
+const LEADING_LIST_MAX_TEXT: number = 160;
+const RE_BLOCK_TAG_OPEN: RegExp = new RegExp(
+  '<\\s*(div|p|h[1-6]|ul|ol|section|article|table|blockquote|pre)\\b', 'i'
+);
+const RE_MEDIA_OPEN: RegExp = new RegExp('<\\s*(img|video|iframe|picture|source|svg)\\b', 'i');
+// Leading blocks whose name marks them as site chrome (table of contents /
+// catalog). Dropped only at the start of the container.
+const LEADING_CHROME_TOKENS: string[] = [
+  'toc', 'catalog', 'catalogue', 'directory', 'mulu',
+  'article-header', 'article-info', 'article-bar', 'article-type', 'blog-info', 'info-box'
 ];
 const MIN_CONTAINER_SCORE: number = 200;
 // Weibo posts are routinely shorter than a normal article container, and the
@@ -232,6 +258,63 @@ function isDecorativeImage(token: string): boolean {
         }
       }
     }
+  }
+  return false;
+}
+
+function isSiteUiAssetUrl(url: string): boolean {
+  const host = domainOf(url);
+  if (host.length === 0) {
+    return false;
+  }
+  return SITE_UI_ASSET_HOSTS.indexOf(host) >= 0;
+}
+
+function isSpaceChar(ch: string): boolean {
+  return ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r';
+}
+
+function leadingTagName(openTag: string): string {
+  if (openTag.charAt(1) === '!') {
+    return '!doctype';
+  }
+  let start = openTag.charAt(1) === '/' ? 2 : 1;
+  while (start < openTag.length && isSpaceChar(openTag.charAt(start))) {
+    start = start + 1;
+  }
+  let end = start;
+  while (end < openTag.length) {
+    const ch = openTag.charAt(end);
+    if (isSpaceChar(ch) || ch === '/' || ch === '>') {
+      break;
+    }
+    end = end + 1;
+  }
+  return openTag.substring(start, end).toLowerCase();
+}
+
+// True when any class/id chunk, or any hyphen/underscore piece of one, is in
+// `tokens`. Whole-chunk matching lets multi-word names like `article-header`
+// match without also matching the bare `header` piece used by real body divs.
+function attrsHaveAnyToken(openTag: string, tokens: string[]): boolean {
+  const attr = JUNK_ATTR_REG;
+  attr.lastIndex = 0;
+  let match = attr.exec(openTag);
+  while (match !== null) {
+    const chunks = match[2].toLowerCase().split(NAME_SPLIT_REG);
+    for (let i = 0; i < chunks.length; i++) {
+      const chunk = chunks[i];
+      if (chunk.length > 0 && tokens.indexOf(chunk) >= 0) {
+        return true;
+      }
+      const pieces = chunk.split(PIECE_SPLIT_REG);
+      for (let j = 0; j < pieces.length; j++) {
+        if (pieces[j].length > 0 && tokens.indexOf(pieces[j]) >= 0) {
+          return true;
+        }
+      }
+    }
+    match = attr.exec(openTag);
   }
   return false;
 }
@@ -502,6 +585,13 @@ function cleanBlockText(input: string, isCode: boolean): string {
 
 function strippedTextLength(html: string): number {
   return html.replace(TAG_STRIP_REG, ' ').trim().length;
+}
+
+// Whitespace-collapsed text length. Raw strippedTextLength is inflated by the
+// whitespace inside heavy markup (katex spans, pretty-printed HTML), which made
+// a wrapper look far bigger than its inner body and defeated inner-preference.
+function normalizedTextLength(html: string): number {
+  return html.replace(TAG_STRIP_REG, ' ').replace(WS_RUN_REG, ' ').trim().length;
 }
 
 function plainTextOf(html: string): string {
@@ -906,7 +996,7 @@ class BlockScanner {
         break;
       }
     }
-    if (url.length === 0) {
+    if (url.length === 0 || isSiteUiAssetUrl(url)) {
       return undefined;
     }
     return ArticleBlock.image(url, attrValueOf(token, 'alt'), width, height);
@@ -1327,9 +1417,111 @@ export class ArticleExtractor {
       }
     }
     if (best.length > 0) {
-      return best;
+      return ArticleExtractor.stripLeadingChrome(ArticleExtractor.preferInnerContainer(best));
     }
+    // The whole-body fallback is left untouched: a short leading list there may
+    // be the only real content, not a tag/nav row.
     return ArticleExtractor.stripMinorTeaserArticles(body);
+  }
+
+  // A wider candidate that only adds page chrome around a slightly smaller
+  // nested candidate is a wrapper, not the article: descend into the inner
+  // content-named container. Walk a few levels so multi-layer shells collapse.
+  private static preferInnerContainer(current: string): string {
+    let chosen = current;
+    for (let pass = 0; pass < 3; pass++) {
+      const inner = ArticleExtractor.largestContentCandidate(chosen);
+      if (inner.length === 0) {
+        break;
+      }
+      // Compare on whitespace-collapsed length: markup whitespace would
+      // otherwise dwarf the small real-text delta a wrapper adds.
+      const innerScore = normalizedTextLength(inner);
+      const outerScore = normalizedTextLength(chosen);
+      if (innerScore <= 0 || innerScore >= outerScore) {
+        break;
+      }
+      if (outerScore - innerScore > WRAPPER_TEXT_SLACK) {
+        break;
+      }
+      if (chosen.indexOf(inner) < 0) {
+        break;
+      }
+      chosen = inner;
+    }
+    return chosen;
+  }
+
+  // Drop leading site chrome from the chosen container before scanning:
+  // block-level anchors (promo/CTA cards) and short leading lists (tag/nav
+  // rows) are chrome; the first other element is the real body start. Done on
+  // HTML because BlockScanner.flush() resets link context per block, so the
+  // "whole block wrapped in <a>" signal never reaches the block sequence.
+  private static stripLeadingChrome(container: string): string {
+    const source = container;
+    let cursor = 0;
+    let guard = 0;
+    while (cursor < source.length && guard < 40) {
+      guard = guard + 1;
+      while (cursor < source.length && isSpaceChar(source.charAt(cursor))) {
+        cursor = cursor + 1;
+      }
+      if (cursor >= source.length || source.charAt(cursor) !== '<') {
+        break;
+      }
+      if (source.substring(cursor, cursor + 4) === '<!--') {
+        const commentEnd = source.indexOf('-->', cursor + 4);
+        if (commentEnd < 0) {
+          break;
+        }
+        cursor = commentEnd + 3;
+        continue;
+      }
+      const openEnd = source.indexOf('>', cursor);
+      if (openEnd < 0) {
+        break;
+      }
+      const openTag = source.substring(cursor, openEnd + 1);
+      const tag = leadingTagName(openTag);
+      if (tag === 'link' || tag === 'meta' || tag === 'base' || tag === '!doctype') {
+        cursor = openEnd + 1;
+        continue;
+      }
+      if (openTag.length > 1 && openTag.charAt(openTag.length - 2) === '/') {
+        break;
+      }
+      if (tag === 'img' || tag === 'br' || tag === 'hr' || tag === 'video' ||
+        tag === 'picture' || tag === 'iframe') {
+        break;
+      }
+      const closeStart = ArticleExtractor.findMatchingClose(source, tag, openEnd + 1);
+      if (closeStart < 0) {
+        break;
+      }
+      const inner = source.substring(openEnd + 1, closeStart);
+      const innerText = normalizedTextLength(inner);
+      const hasMedia = RE_MEDIA_OPEN.test(inner);
+      // Empty placeholders like <p></p> carry no text; skip past them.
+      if (innerText === 0 && !hasMedia) {
+        cursor = ArticleExtractor.closeTagEnd(source, closeStart);
+        continue;
+      }
+      if ((tag === 'ul' || tag === 'ol') && innerText <= LEADING_LIST_MAX_TEXT) {
+        cursor = ArticleExtractor.closeTagEnd(source, closeStart);
+        continue;
+      }
+      if ((tag === 'div' || tag === 'section' || tag === 'nav' || tag === 'aside') &&
+        attrsHaveAnyToken(openTag, LEADING_CHROME_TOKENS)) {
+        cursor = ArticleExtractor.closeTagEnd(source, closeStart);
+        continue;
+      }
+      if (tag === 'a' && RE_BLOCK_TAG_OPEN.test(inner)) {
+        cursor = ArticleExtractor.closeTagEnd(source, closeStart);
+        continue;
+      }
+      break;
+    }
+    return source.substring(cursor);
   }
 
   private static acceptCandidate(score: number, bodyScore: number): boolean {
@@ -1539,11 +1731,15 @@ export class ArticleExtractor {
       const openEnd = match.index + openTag.length;
       if (attrPattern.test(openTag) &&
         !ArticleExtractor.isMetaNamed(openTag) &&
+        !attrsHaveAnyToken(openTag, LEADING_CHROME_TOKENS) &&
         !ArticleExtractor.isJunkNamed(openTag) && !ArticleExtractor.isTeaserNamed(openTag)) {
         const closeStart = ArticleExtractor.findMatchingClose(source, tagName, openEnd);
         if (closeStart >= 0) {
           const inner = source.substring(openEnd, closeStart);
-          const score = strippedTextLength(inner);
+          // Rank on whitespace-collapsed length so a chrome div that matches a
+          // content token (e.g. an #article-header full of katex whitespace)
+          // cannot outrank the real body container.
+          const score = normalizedTextLength(inner);
           if (score > bestScore) {
             bestScore = score;
             best = inner;
