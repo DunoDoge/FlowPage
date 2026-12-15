@@ -259,7 +259,20 @@ Index (breakpoint 700/1000vp) ─▶ StreamHome / DetailContent / TagsPage / Syn
   **最外层**包装节点的 `bindContentCover`（普通 Stack 图层会被阅读层 cover 遮住）：双指/双击缩放、长图滚动、
   左右切本篇图片、长按保存相册（`showAssetsCreationDialog`，零新权限）与分享（`ShareOut.shareImage` 文件记录，异步拉起失败经回调给出可见提示）；查看器颜色统一 `app.color.viewer_*` 成对 token。
   设置项「阅读时加载图片」默认开（`ReaderSettings.loadImages`），关闭后不发起下载、显示已隐藏占位且不打开
-  查看器。能力规格见 `openspec/specs/reader-images/`。
+  查看器。站点徽标/UI 图标三重过滤防进正文：`selectContainer` 选出容器后经 `preferInnerContainer` 内层优先
+  （外层只多包少量 chrome、文本差 ≤`WRAPPER_TEXT_SLACK=300` 时改取内层，CSDN `#content_views` 胜过 `#article` 壳）；
+  `IMAGE_DECOR_TOKENS` 扩到含 `vip/tag/icon/identity/badge/logo/level/expert/medal/honor/collect/heart/renew/read`；
+  `SITE_UI_ASSET_HOSTS` 精确 host 丢 `csdnimg.cn`、`i-operation.csdnimg.cn`、`img-home.csdnimg.cn`、
+  `profile-avatar.csdnimg.cn`——真实正文图在 `i-blog.`/`img-blog.csdnimg.cn` 子域，host 不等故保留。
+  正文前置噪声同样剥离：`ArticleExtractor.stripLeadingChrome` 在 `BlockScanner` 之前对已选容器开头做保守清理——跳过
+  `<link>`/注释/空占位元素，丢弃「内含块级标签的 `<a>`」（推广/CTA 卡片，如 `gcb-project-card`）、「短文本
+  `<ul>`/`<ol>`」（分类/标签导航行）与「名字命中 `toc/catalog/directory/mulu` 的 `div/section/nav/aside`」
+  （文章目录，如 `<div class="toc">`），遇首个其它元素即停（`.ets` 内注释说明为何在 HTML 层而非块序列判定：`flush()`
+  每块重置 `linkOpen`，块上已无「整块被 `<a>` 包裹」信号）。容器「内层优先」比较 MUST 用 `normalizedTextLength`
+  （空白归一化）而非 `strippedTextLength` 原始长度——公式/预排版空白会把外层壳撑大数千字、令 `#content_views`
+  永不下探（真机实测原始差 3980、归一化差 158）。头部发布/阅读量/作者/关注等元信息在外层 `#article`、目录块在内层
+  `#content_views`，靠「归一化下探 + 前置剥离」两者配合才清干净。能力规格见 `openspec/specs/reader-images/` 与
+  `openspec/specs/article-extraction/`。
 - **正文视频（reader-video）**：视频块 `ArticleBlockType.VIDEO=6` 与图片块同语义——`text` 恒空，不计字符、摘要、
   搜索与截断额度；封面/时长/简介等卡面字段不进选择复制。抽取三路：`ArticleExtractor` 识别 `iframe`/`video`/
   微信 poster 图（`videoOfPlayPage` 统一「平台识别→QQ 播放器→丢弃」级联，缺播放页地址必丢）；B站走

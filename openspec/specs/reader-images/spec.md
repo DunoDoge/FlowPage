@@ -8,7 +8,9 @@
 
 ### Requirement: 正文图片抽取
 
-通用站点与公众号的抓取路径 SHALL 从正文容器中抽取图片；知乎与 B站动态/opus 页经浏览器「打开并提取」的渲染后 DOM 走同一抽取规则。图片地址按 `data-src`、`data-original`、`data-actualsrc`、`srcset`、`src` 的优先级取值，`<picture>` 内的 `source srcset` 视为图片候选，并解析为绝对 http(s) 地址。追踪像素、emoji、头像、装饰图标与视频封面 MUST NOT 进入快照；非 http(s) 地址（含 `data:`）MUST 被丢弃；同一地址 MUST NOT 重复记录。
+通用站点与公众号的抓取路径 SHALL 从正文容器中抽取图片；知乎与 B站动态/opus 页经浏览器「打开并提取」的渲染后 DOM 走同一抽取规则。图片地址按 `data-src`、`data-original`、`data-actualsrc`、`srcset`、`src` 的优先级取值，`<picture>` 内的 `source srcset` 视为图片候选，并解析为绝对 http(s) 地址。追踪像素、emoji、头像、装饰图标、站点徽标与视频封面 MUST NOT 进入快照；非 http(s) 地址（含 `data:`）MUST 被丢弃；同一地址 MUST NOT 重复记录。
+
+站点 UI 静态资源图（标题徽标、等级/身份徽标、阅读/收藏/续费图标等）MUST 被过滤，即使它们落在正文容器内；判定 SHALL 同时依据图片元素名称特征与已知 UI 资源域，且 MUST NOT 误伤真实正文图。正文容器的选择见 `article-extraction` 能力。
 
 #### Scenario: 公众号懒加载图
 
@@ -64,6 +66,16 @@
 
 - **WHEN** 图片地址为 `data:` 或 `javascript:` 形态
 - **THEN** 该图片被丢弃，抽取继续
+
+#### Scenario: CSDN 徽标与操作图标不进正文
+
+- **WHEN** 抓取一篇 CSDN 文章，正文区域附近出现 VIP 徽标、博客等级徽标、作者头像、阅读/收藏/续费图标与底部按钮图
+- **THEN** 这些站点 UI 图不产生图片块，真实正文图（如 `i-blog.csdnimg.cn` 下的正文配图）照常进入快照
+
+#### Scenario: 精确域拦截不误伤真实正文图
+
+- **WHEN** 正文容器内既有 `csdnimg.cn`（站点 UI 资源域）的徽标图，也有 `i-blog.csdnimg.cn`（正文图域）的正文配图
+- **THEN** 仅丢弃站点 UI 资源域的图，`i-blog.csdnimg.cn` 的正文配图被保留
 
 ### Requirement: 微博图文同源抽取
 
