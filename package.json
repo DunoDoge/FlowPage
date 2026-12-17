@@ -1,0 +1,13 @@
+{
+  "name": "flowpage-dev-tooling",
+  "version": "0.0.0",
+  "private": true,
+  "description": "开发期提交规范工具链（commitlint），非运行时依赖，不影响 HarmonyOS 构建",
+  "scripts": {
+    "commitlint": "commitlint"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^19.5.0",
+    "@commitlint/config-conventional": "^19.5.0"
+  }
+}
