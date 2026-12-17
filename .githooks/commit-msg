@@ -1,0 +1,31 @@
+#!/bin/sh
+# 按项目 scope 白名单校验提交信息（与 commitlint.config.cjs / CONTRIBUTING.md 一致）。
+# 已安装 commitlint 依赖（node_modules/@commitlint/cli）时优先用 commitlint；
+# 否则回退到本地正则校验，保证未装依赖也能拦住越界 scope。
+msg_file="$1"
+
+if [ -d node_modules/@commitlint/cli ]; then
+  exec npx --no-install commitlint --edit "$msg_file"
+fi
+
+first_line=$(head -n1 "$msg_file")
+
+# 合并 / Revert 等特殊提交放行
+case "$first_line" in
+  "Merge "*|"Revert "*|"revert:"*) exit 0 ;;
+esac
+
+if ! printf '%s' "$first_line" | grep -Eq '^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z-]+\))?!?: .+'; then
+  echo "✖ 提交信息格式不符：需 <type>(<scope>): <subject>" >&2
+  echo "  允许的 type：feat fix docs style refactor perf test build ci chore revert" >&2
+  exit 1
+fi
+
+scope=$(printf '%s' "$first_line" | sed -nE 's/^[a-z]+\(([a-z-]+)\).*/\1/p')
+if [ -n "$scope" ]; then
+  case " ui sync share data widget icon spec release " in
+    *" $scope "*) ;;
+    *) echo "✖ scope '$scope' 不在白名单：ui sync share data widget icon spec release" >&2; exit 1 ;;
+  esac
+fi
+exit 0
