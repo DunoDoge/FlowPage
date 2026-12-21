@@ -4,6 +4,7 @@ import android.content.Context
 import com.dunodoge.flowpage.core.contracts.LibraryRepository
 import com.dunodoge.flowpage.core.contracts.SnapshotStore
 import com.dunodoge.flowpage.core.contracts.getOrNull
+import com.dunodoge.flowpage.core.database.BookmarkSortKeyBackfill
 import com.dunodoge.flowpage.core.database.FlowPageDatabase
 import com.dunodoge.flowpage.core.files.RoomSnapshotStore
 import com.dunodoge.flowpage.core.model.ConnectionId
@@ -26,6 +27,13 @@ class LocalDataModule private constructor(
 
     /** Startup/shutdown compensation for interrupted permanent purges. Returns rows reconciled. */
     suspend fun reconcilePurgeJournalOnStart(): Int = maintenance.reconcilePurgeJournal().getOrNull() ?: 0
+
+    /**
+     * Foreground idempotent backfill of the derived ordering keys (task 5.2). Rows whose title/domain sort
+     * keys are still empty (freshly migrated v2 data) get them computed via ICU4J; re-running yields zero
+     * writes. Never blocks the first frame — callers launch it from a background scope.
+     */
+    suspend fun backfillDerivedSortKeys(): Int = BookmarkSortKeyBackfill(database).runOnce()
 
     companion object {
         fun create(

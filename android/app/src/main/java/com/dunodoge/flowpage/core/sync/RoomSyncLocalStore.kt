@@ -34,6 +34,7 @@ import com.dunodoge.flowpage.core.model.SyncConflict
 import com.dunodoge.flowpage.core.model.SyncEntityType
 import com.dunodoge.flowpage.core.model.VersionStamp
 import com.dunodoge.flowpage.core.model.WriterId
+import com.dunodoge.flowpage.core.text.BookmarkSortKeys
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -105,6 +106,10 @@ class RoomSyncLocalStore(
     private suspend fun writeEntity(record: RemoteRecord) {
         when (val payload = record.payload) {
             is RemoteEntityPayload.Bookmark -> {
+                // Derive the ordering keys at import time too, so a remotely-created bookmark is
+                // sortable immediately (a remote row carries no local derived columns). createdAt takes
+                // the remote version time — a remote row has no separate first-collected stamp.
+                val keys = BookmarkSortKeys.of(payload.value.title, payload.value.url)
                 val entity = BookmarkEntity(
                     id = record.entityId,
                     url = payload.value.url,
@@ -115,6 +120,10 @@ class RoomSyncLocalStore(
                     writerId = record.version.writerId.value,
                     deletedAt = null,
                     purgeAfter = null,
+                    titleInitial = keys.titleInitial,
+                    titleSortKey = keys.titleSortKey,
+                    domainSortKey = keys.domainSortKey,
+                    createdAt = record.version.modifiedAt,
                 )
                 upsertBookmark(entity)
             }
@@ -152,6 +161,14 @@ class RoomSyncLocalStore(
             database.bookmarkDao().insert(entity)
         } else {
             database.bookmarkDao().update(entity)
+            // Derived ordering keys are not part of the foundation update; persist them explicitly so a
+            // remote title change keeps the A–Z/#/domain order correct (task 5.2).
+            database.bookmarkDao().updateSortKeys(
+                entity.id,
+                entity.titleInitial,
+                entity.titleSortKey,
+                entity.domainSortKey,
+            )
         }
     }
 

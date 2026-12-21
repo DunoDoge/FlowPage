@@ -16,7 +16,11 @@ import kotlinx.coroutines.flow.Flow
  * readState/starred/archived/title keys/deletion group) are LOCAL-ONLY (B-04); a full-row `@Update`
  * would let a foundation edit or a remote apply wipe that local state. Callers keep passing a full
  * [BookmarkEntity] (usually `current.copy(...)`); only the foundation columns are persisted here, so a
- * remote apply never clobbers local-only business state. Business writes use dedicated partial updates.
+ * remote apply never clobbers local-only business state.
+ *
+ * Derived ordering keys ([BookmarkEntity.titleInitial]/[titleSortKey]/[domainSortKey]) are written by
+ * dedicated partial updates, NEVER by [update] (docs/collection-schema.md §3.1): [updateSortKeys] for the
+ * idempotent backfill and a title edit, and [updateCaptureColumns] for capture enrichment (task 5.2).
  */
 @Dao
 internal abstract class BookmarkDao {
@@ -115,12 +119,14 @@ internal abstract class BookmarkDao {
 
     /**
      * Post-commit capture enrichment (task 4.5): writes the fallback-aware title (foundation/sync column)
-     * and the local-only [summary] together. Callers pass a version-bumped [rev]/[modifiedAt] only when the
-     * title changed; a summary-only update keeps the current version. Other columns (url/folder/deleted)
-     * are intentionally untouched so a capture can never mutate identity or existence.
+     * and the local-only [summary] together, plus the recomputed ordering keys for the (possibly new)
+     * title. Callers pass a version-bumped [rev]/[modifiedAt] only when the title changed; a summary-only
+     * update keeps the current version. Other columns (url/folder/deleted) are intentionally untouched so
+     * a capture can never mutate identity or existence.
      */
     @Query(
-        "UPDATE bookmarks SET title = :title, summary = :summary, rev = :rev, modifiedAt = :modifiedAt " +
+        "UPDATE bookmarks SET title = :title, summary = :summary, rev = :rev, modifiedAt = :modifiedAt, " +
+            "titleInitial = :titleInitial, titleSortKey = :titleSortKey, domainSortKey = :domainSortKey " +
             "WHERE id = :id",
     )
     abstract suspend fun updateCaptureColumns(
@@ -129,7 +135,35 @@ internal abstract class BookmarkDao {
         summary: String?,
         rev: Long,
         modifiedAt: Long,
+        titleInitial: String,
+        titleSortKey: String,
+        domainSortKey: String,
     )
+
+    /**
+     * Writes only the derived ordering keys (task 5.2): the idempotent backfill and a title edit use this.
+     * Neither the version nor the modification time changes in the backfill case; a title edit calls this
+     * right after [update] in the same transaction. Sort keys are derived data, so this never bumps `rev`
+     * on its own and never enqueues sync.
+     */
+    @Query(
+        "UPDATE bookmarks SET titleInitial = :titleInitial, titleSortKey = :titleSortKey, " +
+            "domainSortKey = :domainSortKey WHERE id = :id",
+    )
+    abstract suspend fun updateSortKeys(
+        id: String,
+        titleInitial: String,
+        titleSortKey: String,
+        domainSortKey: String,
+    )
+
+    /**
+     * Idempotent sort-key backfill candidates: rows whose derived keys are still empty (freshly migrated v2
+     * data or rows imported before the keys existed). Trashed rows are included so the TRASH view sorts
+     * correctly too. Rows already keyed are excluded, so re-running after a successful pass yields nothing.
+     */
+    @Query("SELECT id, title, url FROM bookmarks WHERE titleSortKey = '' OR domainSortKey = '' ORDER BY id ASC")
+    abstract suspend fun findSortKeyBackfillCandidates(): List<SortKeyBackfillCandidate>
 
     @Query("DELETE FROM bookmarks WHERE id = :id")
     abstract suspend fun deleteById(id: String)

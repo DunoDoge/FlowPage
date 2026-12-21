@@ -41,7 +41,9 @@ import com.dunodoge.flowpage.core.model.Retention
 import com.dunodoge.flowpage.core.model.SyncEntityType
 import com.dunodoge.flowpage.core.model.VersionStamp
 import com.dunodoge.flowpage.core.model.WriterId
+import com.dunodoge.flowpage.core.text.BookmarkSortKeys
 import com.dunodoge.flowpage.core.text.LinkNormalizer
+import com.dunodoge.flowpage.core.text.SortKeys
 
 private const val RESULT_SCHEMA_VERSION = 1
 
@@ -127,6 +129,13 @@ internal class LibraryWriteCoordinator(
                 )
             val updated = current.copy(title = change.title, rev = current.rev + 1, modifiedAt = clock())
             database.bookmarkDao().update(updated)
+            val keys = BookmarkSortKeys.of(change.title, current.url)
+            database.bookmarkDao().updateSortKeys(
+                id.value,
+                keys.titleInitial,
+                keys.titleSortKey,
+                keys.domainSortKey,
+            )
             AppResult.Success(updated.toModel())
         },
     )
@@ -484,12 +493,21 @@ internal class LibraryWriteCoordinator(
             val now = clock()
             val newRev = if (titleChanged) current.rev + 1 else current.rev
             val newModifiedAt = if (titleChanged) now else current.modifiedAt
+            val newTitle = title ?: current.title
+            val keys = if (titleChanged) {
+                BookmarkSortKeys.of(newTitle, current.url)
+            } else {
+                SortKeys(current.titleInitial, current.titleSortKey, current.domainSortKey)
+            }
             database.bookmarkDao().updateCaptureColumns(
                 id = id.value,
-                title = title ?: current.title,
+                title = newTitle,
                 summary = summary ?: current.summary,
                 rev = newRev,
                 modifiedAt = newModifiedAt,
+                titleInitial = keys.titleInitial,
+                titleSortKey = keys.titleSortKey,
+                domainSortKey = keys.domainSortKey,
             )
             val appliedVersion = VersionStamp(newModifiedAt, newRev, writerId)
             if (titleChanged) {
@@ -549,12 +567,16 @@ internal class LibraryWriteCoordinator(
                     val now = clock()
                     newRev = current.rev + 1
                     newModifiedAt = now
+                    val keys = BookmarkSortKeys.of(title, current.url)
                     database.bookmarkDao().updateCaptureColumns(
                         id = id.value,
                         title = title,
                         summary = current.summary,
                         rev = newRev,
                         modifiedAt = newModifiedAt,
+                        titleInitial = keys.titleInitial,
+                        titleSortKey = keys.titleSortKey,
+                        domainSortKey = keys.domainSortKey,
                     )
                     enqueueCaptureUpsert(id, VersionStamp(newModifiedAt, newRev, writerId))
                 }
@@ -753,6 +775,7 @@ internal class LibraryWriteCoordinator(
         }
         val now = clock()
         val id = BookmarkId(idGenerator())
+        val keys = BookmarkSortKeys.of(draft.title, normalized.value)
         val entity = BookmarkEntity(
             id = id.value,
             url = normalized.value,
@@ -763,6 +786,10 @@ internal class LibraryWriteCoordinator(
             writerId = writerId.value,
             deletedAt = null,
             purgeAfter = null,
+            titleInitial = keys.titleInitial,
+            titleSortKey = keys.titleSortKey,
+            domainSortKey = keys.domainSortKey,
+            createdAt = now,
         )
         database.bookmarkDao().insert(entity)
         attachTags(id, draft.tagNames, now)

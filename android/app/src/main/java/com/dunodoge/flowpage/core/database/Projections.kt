@@ -28,3 +28,9 @@ internal data class BodyIndexCandidate(
     val bookmarkId: String,
     val snapshotHash: String,
 )
+/** A bookmark whose derived ordering keys are still empty and must be (re)computed (task 5.2). */
+internal data class SortKeyBackfillCandidate(
+    val id: String,
+    val title: String,
+    val url: String,
+)

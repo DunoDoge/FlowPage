@@ -13,21 +13,39 @@ import java.util.Locale
 internal fun bookmarkDomain(url: String): String =
     url.substringAfter("://").substringBefore('/').lowercase(Locale.ROOT)
 
+/**
+ * Total order for the four sort modes (design D07 / task 5.2), every one tie-broken by the stable
+ * bookmark id so the sequence is fully deterministic:
+ * - LATEST / EARLIEST: by the stable first-collected [BookmarkEntity.createdAt] (not `modifiedAt`, which
+ *   moves on every edit); a pre-v3 or remote row without a stamp falls back to `modifiedAt`.
+ * - TITLE: by the persisted ICU4J [BookmarkEntity.titleSortKey], with the `#` bucket (digits/symbols/
+ *   other) pushed to the end via [BookmarkEntity.titleInitial] so A–Z groups precede it.
+ * - DOMAIN: by the persisted ICU4J [BookmarkEntity.domainSortKey].
+ * The `ifEmpty` fallbacks only matter for rows whose keys have not been backfilled yet; they never
+ * invent an order — they fall back to the raw value on the same rule.
+ */
 internal fun sortBookmarks(entities: List<BookmarkEntity>, order: SortOrder): List<BookmarkEntity> =
     when (order) {
         SortOrder.LATEST -> entities.sortedWith(
-            compareByDescending<BookmarkEntity> { it.modifiedAt }.thenBy { it.id },
+            compareByDescending<BookmarkEntity> { it.effectiveCreatedAt() }.thenBy { it.id },
         )
         SortOrder.EARLIEST -> entities.sortedWith(
-            compareBy<BookmarkEntity> { it.modifiedAt }.thenBy { it.id },
+            compareBy<BookmarkEntity> { it.effectiveCreatedAt() }.thenBy { it.id },
         )
         SortOrder.TITLE -> entities.sortedWith(
-            compareBy<BookmarkEntity> { it.title.lowercase(Locale.ROOT) }.thenBy { it.id },
+            compareBy<BookmarkEntity> { it.titleInitial == HASH_INITIAL }
+                .thenBy { it.titleSortKey.ifEmpty { it.title.lowercase(Locale.ROOT) } }
+                .thenBy { it.id },
         )
         SortOrder.DOMAIN -> entities.sortedWith(
-            compareBy<BookmarkEntity> { bookmarkDomain(it.url) }.thenBy { it.id },
+            compareBy<BookmarkEntity> { it.domainSortKey.ifEmpty { bookmarkDomain(it.url) } }.thenBy { it.id },
         )
     }
+
+private const val HASH_INITIAL = "#"
+
+/** Stable first-collected time; a row without a v3 stamp (legacy/remote) falls back to `modifiedAt`. */
+private fun BookmarkEntity.effectiveCreatedAt(): Long = if (createdAt != 0L) createdAt else modifiedAt
 
 /**
  * Flattens a parent/child folder forest into a depth-ordered list for the sidebar. Only non-deleted

@@ -218,6 +218,13 @@ object LibraryQueryReducer {
         }
     }
 
+    /**
+     * Changes the sort order (task 5.2). Sort is not a filter, but switching it must rebuild the result
+     * set / Paging generation so stale pages produced under the old order are discarded (design D07).
+     */
+    fun withSort(query: LibraryQuery, order: SortOrder): LibraryQuery =
+        if (query.sort == order) query else query.copy(sort = order, queryGeneration = query.queryGeneration + 1)
+
     // --- Per-condition clearing (explicit chip dismissals) --------------------------------------
     fun clearFolder(query: LibraryQuery): LibraryQuery = withFolder(query, null)
 

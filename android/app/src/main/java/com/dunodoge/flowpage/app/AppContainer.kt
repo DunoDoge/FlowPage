@@ -198,6 +198,9 @@ class AppContainer(application: Application) {
 
     init {
         appScope.launch { syncConnectionStore.warmUp() }
+        // Fire-and-forget derived sort-key backfill (task 5.2): keys fill in after first paint so the
+        // determininistic A–Z/#/domain order is correct for pre-existing (v2) rows without blocking boot.
+        appScope.launch { runCatching { localData.backfillDerivedSortKeys() } }
         SyncTriggers(syncEngine).start(application)
     }
 }
