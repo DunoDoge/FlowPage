@@ -28,6 +28,17 @@ internal interface BookmarkBodyIndexDao {
     )
     suspend fun searchBookmarkIds(likePattern: String): List<String>
 
+    /**
+     * Which of the given bookmarks are body hits for [likePattern] (task 5.4 paged search): the same
+     * escaped substring rule as [searchBookmarkIds], but narrowed to the rows of one loaded page so the
+     * body-hit marker/snippet can be derived per page without re-scanning the whole index.
+     */
+    @Query(
+        "SELECT bookmarkId FROM bookmark_body_index " +
+            "WHERE bookmarkId IN (:bookmarkIds) AND searchText LIKE :likePattern ESCAPE '\\'",
+    )
+    suspend fun searchBookmarkIdsAmong(bookmarkIds: List<String>, likePattern: String): List<String>
+
     /** Original-case body text for the given bookmarks (only the rows that already matched), for snippets. */
     @Query(
         "SELECT bookmarkId AS bookmarkId, bodyText AS bodyText FROM bookmark_body_index " +

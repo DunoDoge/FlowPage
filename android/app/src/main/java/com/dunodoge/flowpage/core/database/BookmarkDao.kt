@@ -4,6 +4,8 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.RawQuery
+import androidx.sqlite.db.SupportSQLiteQuery
 
 import kotlinx.coroutines.flow.Flow
 
@@ -70,6 +72,19 @@ internal abstract class BookmarkDao {
         "SELECT * FROM bookmarks WHERE deletedAt IS NULL ORDER BY modifiedAt DESC, id ASC LIMIT :limit OFFSET :offset",
     )
     abstract suspend fun activePage(limit: Int, offset: Int): List<BookmarkEntity>
+
+    /**
+     * Keyset pagination surface (task 5.4). The SQL is built by the pagination layer
+     * (`core/library/paging/LibraryPagingSql`) — one indexed ordered page per call, never a full load.
+     * `@RawQuery` is required because the smart-view/folder/tag/keyword filter set and the keyset
+     * boundary are composed dynamically; the generated statement still hits the v4 sort indexes.
+     */
+    @RawQuery
+    abstract suspend fun rawPage(query: SupportSQLiteQuery): List<BookmarkEntity>
+
+    /** First row for a title-group jump (`ORDER BY ... LIMIT 1`), always at most one result. */
+    @RawQuery
+    abstract suspend fun rawFirst(query: SupportSQLiteQuery): BookmarkEntity?
 
     /** B-06: when a folder is soft-deleted, its members move to root (folderId = null); not cascade-deleted. */
     @Query("UPDATE bookmarks SET folderId = NULL, rev = rev + 1, modifiedAt = :now WHERE folderId = :folderId")
