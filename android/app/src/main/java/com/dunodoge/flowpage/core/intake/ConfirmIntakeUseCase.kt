@@ -11,8 +11,10 @@ import com.dunodoge.flowpage.core.contracts.IntakeValidation
 import com.dunodoge.flowpage.core.contracts.LibraryRepository
 import com.dunodoge.flowpage.core.contracts.SaveBookmarkOutcome
 import com.dunodoge.flowpage.core.model.BatchId
+import com.dunodoge.flowpage.core.model.BookmarkId
 import com.dunodoge.flowpage.core.model.DraftId
 import com.dunodoge.flowpage.core.model.OperationId
+import com.dunodoge.flowpage.core.model.VersionStamp
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 
@@ -44,7 +46,7 @@ class ConfirmIntakeUseCase(
         var processed = 0
         for (item in selected) {
             val operationId = IntakeOperationIds.forItem(batchId, item.itemId)
-            val outcome = commitItem(item, operationId)
+            val commit = commitItem(item, operationId)
             processed += 1
             emit(
                 IntakeProgress(
@@ -52,30 +54,42 @@ class ConfirmIntakeUseCase(
                     batchId = batchId,
                     itemId = item.itemId,
                     operationId = operationId,
-                    outcome = outcome,
+                    outcome = commit.outcome,
                     processed = processed,
                     total = total,
                     done = processed == total,
+                    bookmarkId = commit.bookmarkId,
+                    bookmarkVersion = commit.version,
                 ),
             )
         }
     }
 
-    private suspend fun commitItem(item: IntakeItem, operationId: OperationId): IntakeItemOutcome {
+    /** A committed item's outcome plus the saved bookmark identity needed for post-commit enrichment. */
+    private data class CommitResult(
+        val outcome: IntakeItemOutcome,
+        val bookmarkId: BookmarkId? = null,
+        val version: VersionStamp? = null,
+    )
+
+    private suspend fun commitItem(item: IntakeItem, operationId: OperationId): CommitResult {
         if (item.validation != IntakeValidation.OK || item.normalizedUrl == null) {
-            return IntakeItemOutcome.INVALID
+            return CommitResult(IntakeItemOutcome.INVALID)
         }
         val draft = BookmarkDraft(
             rawUrl = item.normalizedUrl.value,
             title = FallbackTitles.of(item.normalizedUrl.value),
         )
         return when (val result = repository.saveBookmark(draft, operationId)) {
-            is AppResult.Success -> when (result.value) {
-                is SaveBookmarkOutcome.Created -> IntakeItemOutcome.NEW
-                is SaveBookmarkOutcome.Existing -> IntakeItemOutcome.EXISTING
+            is AppResult.Success -> when (val outcome = result.value) {
+                is SaveBookmarkOutcome.Created ->
+                    CommitResult(IntakeItemOutcome.NEW, outcome.bookmark.id, outcome.bookmark.version)
+
+                is SaveBookmarkOutcome.Existing ->
+                    CommitResult(IntakeItemOutcome.EXISTING, outcome.bookmarkId, version = null)
             }
 
-            is AppResult.Failure -> IntakeItemOutcome.FAILED
+            is AppResult.Failure -> CommitResult(IntakeItemOutcome.FAILED)
         }
     }
 

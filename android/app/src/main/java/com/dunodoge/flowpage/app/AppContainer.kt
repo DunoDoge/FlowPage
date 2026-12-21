@@ -192,6 +192,7 @@ class AppContainer(application: Application) {
             syncConnectionStore = syncConnectionStore,
             intakeUseCases = intakeUseCases,
             intakePreviewUseCase = intakePreviewUseCase,
+            captureUseCase = captureUseCase,
         )
     }
 

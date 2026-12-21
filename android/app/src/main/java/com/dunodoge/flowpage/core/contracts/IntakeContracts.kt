@@ -125,6 +125,11 @@ data class PrepareIntakeRequest(
  * One progress event emitted by [IntakeUseCases.confirm]. Each element corresponds to a truly
  * completed per-item transaction. [done] is true exactly on the final element; at that point the
  * NEW/EXISTING/INVALID/FAILED counts across the flow sum to [total].
+ *
+ * [bookmarkId]/[bookmarkVersion] are populated for a genuinely committed item so a post-commit
+ * enrichment (metadata capture, design D06) can target the exact row with its version guard. They are
+ * null for INVALID/FAILED (nothing was written); [bookmarkVersion] is also null for EXISTING because an
+ * already-present bookmark needs no enrichment (it keeps whatever metadata it already has).
  */
 data class IntakeProgress(
     val draftId: DraftId,
@@ -135,6 +140,8 @@ data class IntakeProgress(
     val processed: Int,
     val total: Int,
     val done: Boolean,
+    val bookmarkId: BookmarkId? = null,
+    val bookmarkVersion: VersionStamp? = null,
 )
 
 /**

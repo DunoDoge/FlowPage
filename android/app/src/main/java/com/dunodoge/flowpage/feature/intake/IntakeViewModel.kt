@@ -4,10 +4,12 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dunodoge.flowpage.core.contracts.AppResult
+import com.dunodoge.flowpage.core.contracts.CaptureKind
+import com.dunodoge.flowpage.core.contracts.CaptureOutcome
+import com.dunodoge.flowpage.core.contracts.CaptureUseCase
+import com.dunodoge.flowpage.core.contracts.Connectivity
 import com.dunodoge.flowpage.core.contracts.IntakeDraft
 import com.dunodoge.flowpage.core.contracts.IntakeItem
-import com.dunodoge.flowpage.core.contracts.IntakeItemOutcome
-import com.dunodoge.flowpage.core.contracts.IntakeProgress
 import com.dunodoge.flowpage.core.contracts.IntakeSource
 import com.dunodoge.flowpage.core.contracts.IntakeUseCases
 import com.dunodoge.flowpage.core.contracts.IntakeValidation
@@ -16,6 +18,7 @@ import com.dunodoge.flowpage.core.intake.IntakePreviewUseCase
 import com.dunodoge.flowpage.core.model.BatchId
 import com.dunodoge.flowpage.core.model.DraftId
 import com.dunodoge.flowpage.core.model.IntakeItemId
+import com.dunodoge.flowpage.feature.common.ConnectivitySource
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,19 +29,22 @@ import kotlinx.coroutines.withContext
 import java.util.UUID
 
 /**
- * UDF ViewModel for the intake screen (tasks 4.6/4.7).
+ * UDF ViewModel for the intake screen (tasks 4.6/4.7, converged in 4.10).
  *
- * The screen is a pure function of one [IntakeUiState]. All writes go through the real
- * [IntakeUseCases] / [IntakePreviewUseCase]:
- * - [onPreview] prepares a private draft (zero collection facts) and, only if at least one saveable link
- *   is recognized, enters [IntakeUiState.Preview]; an empty or unrecognizable input stays in
- *   [IntakeUiState.Editing] with a specific, fixable issue (I02/I11).
- * - [onConfirm] streams the real per-item [IntakeProgress] and accumulates counts only from emitted
- *   events — never a synthetic bar (I06/I17). NEW/EXISTING/INVALID/FAILED always conserve `total`.
- * - [onRetryFailed] replays the retained draft under the SAME `batchId`; the per-item operationId is
- *   `batchId + itemId`, so already-committed items are idempotent (no duplicates) and only failed items
- *   get a second attempt (I06/I14).
- * - [onCancel] / [onBackToEdit] delete only the private draft — zero collection writes.
+ * Every state transition is expressed as an [IntakeEvent] and computed by the pure [IntakeStateReducer];
+ * the ViewModel only performs I/O and persistence. The screen is a pure function of one [IntakeUiState].
+ *
+ * - [onPreview] prepares a private draft (zero collection facts); only a saveable input enters Preview.
+ * - [onConfirm] streams real per-item progress (never a synthetic bar, I06/I17) and, after the item is
+ *   safely committed, runs a POST-COMMIT metadata capture that NEVER rolls the bookmark back (I12/I13):
+ *   offline leaves it honestly PENDING (待获取/待同步), a providerless source is UNSUPPORTED, a failure is
+ *   FAILED with a readable fallback title and a retry entry.
+ * - A local write failure is reported as "未收藏" with the input + preview retained; retry replays the
+ *   SAME `batchId` so the per-item operationId is stable and at most one bookmark is ever written (I14).
+ * - Existing targets are re-evaluated against the current facts at commit time, so a target deleted
+ *   after the preview becomes a NEW bookmark instead of navigating to a deleted object (I16).
+ * - Draft + batchId live in [SavedStateHandle], so a process restart resumes the same context (no
+ *   duplicate write).
  */
 class IntakeViewModel(
     private val savedStateHandle: SavedStateHandle,
@@ -51,15 +57,31 @@ class IntakeViewModel(
      * (no entry shown). It is only invoked from [onPaste], never read in the background.
      */
     private val clipboardReader: (() -> String?)? = null,
+    /**
+     * Post-commit metadata capture (task 4.5), wired in 4.10 for I12/I13. Null leaves a saved bookmark's
+     * enrichment honestly PENDING (no capture attempted) instead of faking completion.
+     */
+    private val captureUseCase: CaptureUseCase? = null,
+    /** Device connectivity (task 5.3). Offline never blocks a local save; it only leaves capture pending. */
+    private val connectivitySource: ConnectivitySource? = null,
 ) : ViewModel() {
 
+    private val initialConnectivity: Connectivity =
+        connectivitySource?.connectivity?.value ?: Connectivity.ONLINE
+
     private val _uiState = MutableStateFlow<IntakeUiState>(
-        IntakeUiState.Editing(rawInput = savedStateHandle.get<String>(KEY_RAW_INPUT).orEmpty()),
+        IntakeUiState.Editing(
+            rawInput = savedStateHandle.get<String>(KEY_RAW_INPUT).orEmpty(),
+            connectivity = initialConnectivity,
+        ),
     )
     val uiState: StateFlow<IntakeUiState> = _uiState.asStateFlow()
 
     /** Draft currently previewed/confirmed, retained so a failed item can be retried under the same batch. */
     private var activeDraft: IntakeDraft? = null
+
+    /** The in-flight/finished confirmation run (counts + per-item enrichment), for retry + enrichment. */
+    private var activeConfirm: IntakeConfirmState? = null
 
     /** Which entry produced the current draft. Every external source funnels through the same prepare. */
     private var previewSource: IntakeSource = IntakeSource.MANUAL
@@ -71,17 +93,22 @@ class IntakeViewModel(
                 val restored = withContext(workDispatcher) { previewUseCase.preview(DraftId(storedDraftId)) }
                 if (restored is AppResult.Success && restored.value.items.isNotEmpty()) {
                     activeDraft = restored.value
-                    _uiState.value = IntakeUiState.Preview(restored.value)
+                    dispatch(IntakeEvent.PreviewReady(restored.value))
                 } else {
                     savedStateHandle[KEY_DRAFT_ID] = null
                 }
+            }
+        }
+        connectivitySource?.let { source ->
+            viewModelScope.launch {
+                source.connectivity.collect { dispatch(IntakeEvent.ConnectivityChanged(it)) }
             }
         }
     }
 
     fun onInputChange(value: String) {
         savedStateHandle[KEY_RAW_INPUT] = value
-        _uiState.value = IntakeUiState.Editing(rawInput = value)
+        dispatch(IntakeEvent.InputChanged(value))
     }
 
     /**
@@ -92,53 +119,49 @@ class IntakeViewModel(
     fun applyExternalLaunch(source: IntakeSource, rawText: String) {
         val trimmed = rawText.trim()
         if (trimmed.isEmpty()) {
-            _uiState.value = IntakeUiState.Editing(rawInput = "", issue = IntakeInputIssue.EMPTY)
+            dispatch(IntakeEvent.PrepareRejected("", IntakeInputIssue.EMPTY))
             return
         }
         previewSource = source
         savedStateHandle[KEY_RAW_INPUT] = trimmed
-        _uiState.value = IntakeUiState.Editing(rawInput = trimmed)
+        dispatch(IntakeEvent.InputChanged(trimmed))
         onPreview()
     }
 
     /**
      * Reads the clipboard only when the user taps paste (task 4.9). A failed/empty read leaves the
-     * current input untouched and reports it; a non-empty read is shown and previewed like any input,
-     * so "no link" surfaces the same fixable hint and writes nothing.
+     * current input untouched and reports it; a non-empty read is shown and previewed like any input.
      */
     fun onPaste() {
         val reader = clipboardReader ?: return
         val current = savedStateHandle.get<String>(KEY_RAW_INPUT).orEmpty()
         val text = runCatching { reader() }.getOrNull()?.trim()
         if (text.isNullOrEmpty()) {
-            _uiState.value = IntakeUiState.Editing(
-                rawInput = current,
-                issue = IntakeInputIssue.CLIPBOARD_UNAVAILABLE,
-            )
+            dispatch(IntakeEvent.ClipboardUnavailable(current))
             return
         }
         previewSource = IntakeSource.PASTE
         savedStateHandle[KEY_RAW_INPUT] = text
-        _uiState.value = IntakeUiState.Editing(rawInput = text)
+        dispatch(IntakeEvent.InputChanged(text))
         onPreview()
     }
 
     fun onPreview() {
         val raw = savedStateHandle.get<String>(KEY_RAW_INPUT).orEmpty()
         if (raw.isBlank()) {
-            _uiState.value = IntakeUiState.Editing(rawInput = raw, issue = IntakeInputIssue.EMPTY)
+            dispatch(IntakeEvent.PrepareRejected(raw, IntakeInputIssue.EMPTY))
             return
         }
         val current = _uiState.value
         if (current is IntakeUiState.Editing && current.preparing) return
-        _uiState.value = IntakeUiState.Editing(rawInput = raw, preparing = true)
+        dispatch(IntakeEvent.PrepareStarted(raw))
         viewModelScope.launch {
             val prepared = withContext(workDispatcher) {
                 intakeUseCases.prepare(PrepareIntakeRequest(source = previewSource, rawInputs = listOf(raw)))
             }
             when (prepared) {
                 is AppResult.Failure ->
-                    _uiState.value = IntakeUiState.Editing(rawInput = raw, generalError = prepared.error.userMessage)
+                    dispatch(IntakeEvent.PrepareFailed(raw, IntakeError.PreviewFailed(prepared.error)))
 
                 is AppResult.Success -> handlePrepared(raw, prepared.value)
             }
@@ -147,17 +170,17 @@ class IntakeViewModel(
 
     private suspend fun handlePrepared(raw: String, draft: IntakeDraft) {
         if (draft.items.isEmpty() || draft.items.none { it.validation == IntakeValidation.OK }) {
-            _uiState.value = IntakeUiState.Editing(rawInput = raw, issue = issueFor(draft.items))
+            dispatch(IntakeEvent.PrepareRejected(raw, issueFor(draft.items)))
             return
         }
         when (val previewed = withContext(workDispatcher) { previewUseCase.preview(draft.draftId) }) {
             is AppResult.Failure ->
-                _uiState.value = IntakeUiState.Editing(rawInput = raw, generalError = previewed.error.userMessage)
+                dispatch(IntakeEvent.PrepareFailed(raw, IntakeError.PreviewFailed(previewed.error)))
 
             is AppResult.Success -> {
                 activeDraft = previewed.value
                 savedStateHandle[KEY_DRAFT_ID] = previewed.value.draftId.value
-                _uiState.value = IntakeUiState.Preview(previewed.value)
+                dispatch(IntakeEvent.PreviewReady(previewed.value))
             }
         }
     }
@@ -165,35 +188,58 @@ class IntakeViewModel(
     fun onRemoveItem(itemId: IntakeItemId) {
         val preview = _uiState.value as? IntakeUiState.Preview ?: return
         if (preview.removingItemId != null) return
-        _uiState.value = preview.copy(removingItemId = itemId)
+        dispatch(IntakeEvent.RemovalStarted(itemId))
         viewModelScope.launch {
             when (val removed = intakeUseCases.removeItem(preview.draft.draftId, itemId)) {
                 is AppResult.Success -> {
                     activeDraft = removed.value
-                    _uiState.value = IntakeUiState.Preview(removed.value)
+                    dispatch(IntakeEvent.Removed(removed.value))
                 }
 
                 is AppResult.Failure ->
-                    _uiState.value = preview.copy(removingItemId = null, generalError = removed.error.userMessage)
+                    dispatch(IntakeEvent.RemovalFailed(IntakeError.PreviewFailed(removed.error)))
             }
         }
     }
 
     fun onConfirm() {
         val preview = _uiState.value as? IntakeUiState.Preview ?: return
-        if (!preview.canConfirm) return
+        if (!preview.canConfirm || preview.removingItemId != null) return
         activeDraft = preview.draft
-        runConfirm(preview.draft, persistedBatchId())
+        startConfirm(preview.draft)
     }
 
     fun onRetryFailed() {
         val result = _uiState.value as? IntakeUiState.Result ?: return
         if (!result.result.hasFailed) return
         val draft = activeDraft ?: return
-        runConfirm(draft, persistedBatchId())
+        startConfirm(draft)
     }
 
-    private fun runConfirm(draft: IntakeDraft, batchId: BatchId) {
+    /**
+     * Re-captures metadata for one saved-but-not-enriched item (the "稍后重试抓取" entry, I13). Offline is
+     * a no-op that keeps the item honestly PENDING rather than faking success.
+     */
+    fun onRetryCapture(itemId: IntakeItemId) {
+        val result = _uiState.value as? IntakeUiState.Result ?: return
+        val item = result.result.savedItems.firstOrNull { it.itemId == itemId } ?: return
+        if (!item.canRetryCapture) return
+        val capture = captureUseCase ?: return
+        if (currentConnectivity() == Connectivity.OFFLINE) {
+            // Keep the truthful pending state; a retry while offline must not fabricate progress.
+            dispatch(IntakeEvent.EnrichmentUpdated(item.copy(status = IntakeEnrichmentStatus.PENDING, error = null)))
+            return
+        }
+        viewModelScope.launch {
+            val inFlight = item.copy(status = IntakeEnrichmentStatus.PENDING, error = null)
+            dispatch(IntakeEvent.EnrichmentUpdated(inFlight))
+            val updated = captureOne(inFlight, capture)
+            activeConfirm = activeConfirm?.withEnrichment(updated)
+            dispatch(IntakeEvent.EnrichmentUpdated(updated))
+        }
+    }
+
+    private fun startConfirm(draft: IntakeDraft) {
         val selected = draft.items.count { it.selected }
         if (selected <= 0) return
         val initial = IntakeProgressSnapshot(
@@ -204,27 +250,58 @@ class IntakeViewModel(
             invalidCount = 0,
             failedCount = 0,
         )
-        _uiState.value = IntakeUiState.Confirming(draft, initial)
+        // Show the real 0/N progress synchronously; capture/enrichment happens AFTER commit.
+        dispatch(IntakeEvent.ConfirmStarted(draft, initial))
         viewModelScope.launch {
-            var progress = initial
-            val failedItemIds = ArrayList<IntakeItemId>()
-            intakeUseCases.confirm(draft.draftId, batchId).collect { event: IntakeProgress ->
-                progress = progress.withOutcome(event.outcome).copy(processed = event.processed, total = event.total)
-                if (event.outcome == IntakeItemOutcome.FAILED) failedItemIds += event.itemId
-                if (!event.done) {
-                    _uiState.value = IntakeUiState.Confirming(draft, progress)
-                }
+            var confirm = IntakeConfirmState(draft = draft, progress = initial)
+            intakeUseCases.confirm(draft.draftId, persistedBatchId()).collect { event ->
+                confirm = confirm.withProgress(event)
+                if (!event.done) dispatch(IntakeEvent.ConfirmProgressed(draft, confirm.progress))
             }
-            _uiState.value = IntakeUiState.Result(
-                IntakeResult(
-                    total = progress.total,
-                    newCount = progress.newCount,
-                    existingCount = progress.existingCount,
-                    invalidCount = progress.invalidCount,
-                    failedCount = progress.failedCount,
-                    failedItemIds = failedItemIds,
-                ),
-            )
+            activeConfirm = confirm
+            activeDraft = draft
+            dispatch(IntakeEvent.ConfirmCompleted(confirm.toResult()))
+            enrichSavedItems(confirm)
+        }
+    }
+
+    /**
+     * Post-commit enrichment (I12/I13). The bookmark is already saved, so every outcome only updates the
+     * enrichment dimension and never rolls the bookmark back. Offline keeps NEW items PENDING (待获取).
+     */
+    private fun enrichSavedItems(confirm: IntakeConfirmState) {
+        val capture = captureUseCase ?: return
+        val pendingNew = confirm.savedItems.filter {
+            it.status == IntakeEnrichmentStatus.PENDING && it.bookmarkId != null && it.version != null
+        }
+        if (pendingNew.isEmpty()) return
+        viewModelScope.launch {
+            for (item in pendingNew) {
+                val updated = if (currentConnectivity() == Connectivity.OFFLINE) {
+                    item
+                } else {
+                    captureOne(item, capture)
+                }
+                activeConfirm = activeConfirm?.withEnrichment(updated)
+                dispatch(IntakeEvent.EnrichmentUpdated(updated))
+            }
+        }
+    }
+
+    private suspend fun captureOne(item: IntakeSavedItem, capture: CaptureUseCase): IntakeSavedItem {
+        val bookmarkId = item.bookmarkId ?: return item
+        val version = item.version ?: return item
+        return when (val result = withContext(workDispatcher) {
+            capture.capture(bookmarkId, version, CaptureKind.METADATA)
+        }) {
+            is AppResult.Failure -> item.copy(status = IntakeEnrichmentStatus.FAILED, error = result.error)
+            is AppResult.Success -> when (val outcome = result.value) {
+                is CaptureOutcome.Captured -> item.copy(status = IntakeEnrichmentStatus.CAPTURED, error = null)
+                CaptureOutcome.Pending -> item.copy(status = IntakeEnrichmentStatus.PENDING, error = null)
+                is CaptureOutcome.Unsupported -> item.copy(status = IntakeEnrichmentStatus.UNSUPPORTED)
+                is CaptureOutcome.Failed -> item.copy(status = IntakeEnrichmentStatus.FAILED, error = outcome.error)
+                is CaptureOutcome.Rejected -> item.copy(status = IntakeEnrichmentStatus.STALE)
+            }
         }
     }
 
@@ -233,20 +310,33 @@ class IntakeViewModel(
         viewModelScope.launch { intakeUseCases.cancel(preview.draft.draftId) }
         savedStateHandle[KEY_DRAFT_ID] = null
         activeDraft = null
-        _uiState.value = IntakeUiState.Editing(rawInput = savedStateHandle.get<String>(KEY_RAW_INPUT).orEmpty())
+        activeConfirm = null
+        dispatch(IntakeEvent.BackToEdit(savedStateHandle.get<String>(KEY_RAW_INPUT).orEmpty()))
+        // Keep the raw input for editing but reset the persisted draft id.
+        savedStateHandle[KEY_RAW_INPUT] = savedStateHandle.get<String>(KEY_RAW_INPUT).orEmpty()
     }
 
     fun onCancel() {
-        currentDraftId()?.let { draftId -> viewModelScope.launch { intakeUseCases.cancel(draftId) } }
-        clearTransient()
-        _uiState.value = IntakeUiState.Editing()
+        cancelCurrentDraft()
+        reset()
     }
 
     fun onComplete() {
-        currentDraftId()?.let { draftId -> viewModelScope.launch { intakeUseCases.cancel(draftId) } }
-        clearTransient()
-        _uiState.value = IntakeUiState.Editing()
+        cancelCurrentDraft()
+        reset()
     }
+
+    private fun cancelCurrentDraft() {
+        currentDraftId()?.let { draftId -> viewModelScope.launch { intakeUseCases.cancel(draftId) } }
+    }
+
+    private fun reset() {
+        clearTransient()
+        dispatch(IntakeEvent.Reset)
+    }
+
+    private fun currentConnectivity(): Connectivity =
+        connectivitySource?.connectivity?.value ?: Connectivity.ONLINE
 
     private fun currentDraftId(): DraftId? {
         val fromState = when (val state = _uiState.value) {
@@ -270,6 +360,11 @@ class IntakeViewModel(
         savedStateHandle[KEY_DRAFT_ID] = null
         savedStateHandle[KEY_BATCH_ID] = null
         activeDraft = null
+        activeConfirm = null
+    }
+
+    private fun dispatch(event: IntakeEvent) {
+        _uiState.value = IntakeStateReducer.reduce(_uiState.value, event)
     }
 
     private fun issueFor(items: List<IntakeItem>): IntakeInputIssue = when {

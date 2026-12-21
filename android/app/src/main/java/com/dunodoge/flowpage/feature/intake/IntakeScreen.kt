@@ -32,6 +32,7 @@ import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.dunodoge.flowpage.core.contracts.Connectivity
 import com.dunodoge.flowpage.core.contracts.ExistingBookmarkLocation
 import com.dunodoge.flowpage.core.contracts.IntakeItem
 import com.dunodoge.flowpage.core.contracts.IntakeValidation
@@ -71,6 +72,8 @@ fun IntakeRoute(
                     intakeUseCases = intakeUseCases,
                     previewUseCase = previewUseCase,
                     clipboardReader = { readClipboardText(context) },
+                    captureUseCase = dependencies.captureUseCase,
+                    connectivitySource = dependencies.connectivity,
                 )
             }
         },
@@ -93,6 +96,8 @@ fun IntakeRoute(
         onCancel = { viewModel.onCancel(); onClose() },
         onComplete = { viewModel.onComplete(); onClose() },
         onPaste = viewModel::onPaste,
+        onRetryCapture = viewModel::onRetryCapture,
+        onOpenOriginal = { url -> openInBrowser(context, url) },
     )
 }
 
@@ -130,6 +135,8 @@ fun IntakeScreen(
     onComplete: () -> Unit,
     modifier: Modifier = Modifier,
     onPaste: (() -> Unit)? = null,
+    onRetryCapture: (IntakeItemId) -> Unit = {},
+    onOpenOriginal: (String) -> Unit = {},
 ) {
     Column(
         modifier = modifier.fillMaxSize().padding(AppTheme.spacing.lg),
@@ -145,12 +152,20 @@ fun IntakeScreen(
             style = AppTheme.typography.bodyMedium,
             color = AppTheme.colors.contentSecondary,
         )
+        if (state.connectivity == Connectivity.OFFLINE) {
+            FeedbackBanner(
+                kind = FeedbackKind.WARNING,
+                message = "当前离线：链接会先保存到本地，元数据与同步待联网后继续。",
+                modifier = Modifier.testTag("intake.offline"),
+            )
+        }
         Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
             when (state) {
                 is IntakeUiState.Editing -> EditingContent(state, onInputChange, onPreview, onCancel, onPaste)
                 is IntakeUiState.Preview -> PreviewContent(state, onRemoveItem, onConfirm, onBackToEdit, onCancel)
                 is IntakeUiState.Confirming -> ConfirmingContent(state)
-                is IntakeUiState.Result -> ResultContent(state, onRetryFailed, onComplete)
+                is IntakeUiState.Result ->
+                    ResultContent(state, onRetryFailed, onComplete, onRetryCapture, onOpenOriginal)
             }
         }
     }
@@ -199,8 +214,8 @@ private fun EditingContent(
                 modifier = Modifier.testTag("intake.inputIssue"),
             )
         }
-        state.generalError?.let { message ->
-            FeedbackBanner(kind = FeedbackKind.ERROR, message = message)
+        state.error?.let { error ->
+            FeedbackBanner(kind = FeedbackKind.ERROR, message = error.message)
         }
         if (state.preparing) {
             LoadingState(message = "正在识别链接…")
@@ -240,8 +255,8 @@ private fun PreviewContent(
                 color = AppTheme.colors.contentMuted,
             )
         }
-        state.generalError?.let { message ->
-            FeedbackBanner(kind = FeedbackKind.ERROR, message = message)
+        state.error?.let { error ->
+            FeedbackBanner(kind = FeedbackKind.ERROR, message = error.message)
         }
         LazyColumn(
             modifier = Modifier.fillMaxWidth().weight(1f).testTag("intake.preview.list"),
@@ -368,6 +383,8 @@ private fun ResultContent(
     state: IntakeUiState.Result,
     onRetryFailed: () -> Unit,
     onComplete: () -> Unit,
+    onRetryCapture: (IntakeItemId) -> Unit,
+    onOpenOriginal: (String) -> Unit,
 ) {
     val result = state.result
     Column(
@@ -387,10 +404,18 @@ private fun ResultContent(
             color = AppTheme.colors.contentSecondary,
             modifier = Modifier.testTag("intake.result.counts"),
         )
+        if (state.connectivity == Connectivity.OFFLINE && result.savedItems.isNotEmpty()) {
+            FeedbackBanner(
+                kind = FeedbackKind.INFO,
+                message = "当前离线：已保存的书签待同步，元数据待联网后获取。",
+                modifier = Modifier.testTag("intake.result.offline"),
+            )
+        }
         if (result.hasFailed) {
             FeedbackBanner(
                 kind = FeedbackKind.WARNING,
-                message = "${result.failedCount} 个链接保存失败，可重试。",
+                message = "${result.failedCount} 个链接未收藏（本地保存失败），输入与预览已保留，可重试。",
+                modifier = Modifier.testTag("intake.result.failedBanner"),
             )
             AppSecondaryButton(
                 text = "重试失败项（${result.failedCount}）",
@@ -398,11 +423,71 @@ private fun ResultContent(
                 modifier = Modifier.testTag("intake.retryFailed"),
             )
         }
+        if (result.savedItems.isNotEmpty()) {
+            Text(
+                text = "已保存条目",
+                style = AppTheme.typography.labelSmall,
+                color = AppTheme.colors.contentMuted,
+            )
+            result.savedItems.forEach { saved ->
+                SavedItemRow(saved, onRetryCapture, onOpenOriginal)
+            }
+        }
         AppPrimaryButton(
             text = "完成",
             onClick = onComplete,
             modifier = Modifier.testTag("intake.done"),
         )
+    }
+}
+
+@Composable
+private fun SavedItemRow(
+    item: IntakeSavedItem,
+    onRetryCapture: (IntakeItemId) -> Unit,
+    onOpenOriginal: (String) -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(vertical = AppTheme.spacing.sm),
+        verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.xxs),
+    ) {
+        Text(
+            text = enrichmentLabel(item),
+            style = AppTheme.typography.labelSmall,
+            color = enrichmentColor(item),
+            modifier = Modifier.testTag("intake.saved.status.${item.itemId.value}"),
+        )
+        Text(
+            text = item.fallbackTitle,
+            style = AppTheme.typography.bodyMedium,
+            color = AppTheme.colors.contentPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = item.url,
+            style = AppTheme.typography.labelSmall,
+            color = AppTheme.colors.contentMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(AppTheme.spacing.sm)) {
+            if (item.canOpenOriginal) {
+                AppTextButton(
+                    text = "打开原文",
+                    onClick = { onOpenOriginal(item.url) },
+                    modifier = Modifier.testTag("intake.saved.openOriginal.${item.itemId.value}"),
+                )
+            }
+            if (item.canRetryCapture) {
+                AppTextButton(
+                    text = "稍后重试抓取",
+                    onClick = { onRetryCapture(item.itemId) },
+                    modifier = Modifier.testTag("intake.saved.retryCapture.${item.itemId.value}"),
+                )
+            }
+        }
+        HorizontalDivider(color = AppTheme.colors.border)
     }
 }
 
@@ -429,6 +514,27 @@ private fun statusColor(item: IntakeItem) = when {
     item.validation != IntakeValidation.OK -> AppTheme.colors.statusError
     item.existingLocation != null -> AppTheme.colors.statusInfo
     else -> AppTheme.colors.statusSuccess
+}
+
+private fun enrichmentLabel(item: IntakeSavedItem): String = when (item.status) {
+    IntakeEnrichmentStatus.PENDING -> "已保存 · 元数据待获取"
+    IntakeEnrichmentStatus.CAPTURED -> "已保存 · 已获取元数据"
+    IntakeEnrichmentStatus.UNSUPPORTED -> "已保存 · 暂无可用增强"
+    IntakeEnrichmentStatus.FAILED -> "已保存 · 抓取失败（可用回退标题）"
+    IntakeEnrichmentStatus.STALE -> "已保存 · 条目已变更，未覆盖"
+    IntakeEnrichmentStatus.ALREADY_PRESENT -> "已在库中"
+    IntakeEnrichmentStatus.NOT_SAVED -> "未收藏"
+}
+
+@Composable
+private fun enrichmentColor(item: IntakeSavedItem) = when (item.status) {
+    IntakeEnrichmentStatus.PENDING -> AppTheme.colors.statusInfo
+    IntakeEnrichmentStatus.FAILED -> AppTheme.colors.statusError
+    IntakeEnrichmentStatus.STALE -> AppTheme.colors.contentMuted
+    IntakeEnrichmentStatus.UNSUPPORTED -> AppTheme.colors.contentMuted
+    IntakeEnrichmentStatus.ALREADY_PRESENT -> AppTheme.colors.statusInfo
+    IntakeEnrichmentStatus.CAPTURED -> AppTheme.colors.statusSuccess
+    IntakeEnrichmentStatus.NOT_SAVED -> AppTheme.colors.statusError
 }
 
 private fun existingLabel(location: ExistingBookmarkLocation): String {

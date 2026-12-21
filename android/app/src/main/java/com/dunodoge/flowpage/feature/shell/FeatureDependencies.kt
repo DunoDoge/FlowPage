@@ -1,5 +1,6 @@
 package com.dunodoge.flowpage.feature.shell
 
+import com.dunodoge.flowpage.core.contracts.CaptureUseCase
 import com.dunodoge.flowpage.core.contracts.Connectivity
 import com.dunodoge.flowpage.core.contracts.IntakeUseCases
 import com.dunodoge.flowpage.core.contracts.LibraryRepository
@@ -43,6 +44,12 @@ class FeatureDependencies(
     val intakeUseCases: IntakeUseCases? = null,
     /** Read-only preview duplicate detection used by the intake screen (task 4.3/4.6). */
     val intakePreviewUseCase: IntakePreviewUseCase? = null,
+    /**
+     * Post-commit metadata capture wired into the intake confirm flow (task 4.10 / I12/I13). Null in pure
+     * UI tests; the production composition root always supplies the real use case so a saved bookmark can
+     * be enriched (or honestly left PENDING offline) without ever rolling back.
+     */
+    val captureUseCase: CaptureUseCase? = null,
 ) {
     companion object {
         /** Real assembly: real repositories + the caller-supplied real sync engine. */
@@ -54,6 +61,7 @@ class FeatureDependencies(
             syncConnectionStore: SyncConnectionStore? = null,
             intakeUseCases: IntakeUseCases? = null,
             intakePreviewUseCase: IntakePreviewUseCase? = null,
+            captureUseCase: CaptureUseCase? = null,
         ): FeatureDependencies = FeatureDependencies(
             libraryRepository = libraryRepository,
             settingsRepository = settingsRepository,
@@ -64,6 +72,7 @@ class FeatureDependencies(
             syncConnectionStore = syncConnectionStore,
             intakeUseCases = intakeUseCases,
             intakePreviewUseCase = intakePreviewUseCase,
+            captureUseCase = captureUseCase,
         )
     }
 }
