@@ -83,6 +83,7 @@ fun CollectionRoute(dependencies: FeatureDependencies, onOpenIntake: () -> Unit)
                     library = dependencies.libraryRepository,
                     connectivitySource = dependencies.connectivity,
                     feed = dependencies.libraryPagingFeed,
+                    settingsRepository = dependencies.settingsRepository,
                 )
             }
         },

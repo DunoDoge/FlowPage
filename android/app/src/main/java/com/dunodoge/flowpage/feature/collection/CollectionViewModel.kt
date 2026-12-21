@@ -19,6 +19,7 @@ import com.dunodoge.flowpage.core.contracts.LibraryRepository
 import com.dunodoge.flowpage.core.contracts.LibraryViewCounts
 import com.dunodoge.flowpage.core.contracts.OperationKind
 import com.dunodoge.flowpage.core.contracts.SaveBookmarkOutcome
+import com.dunodoge.flowpage.core.contracts.SettingsRepository
 import com.dunodoge.flowpage.core.contracts.SortCursor
 import com.dunodoge.flowpage.core.contracts.getOrNull
 import com.dunodoge.flowpage.core.library.LibraryPagingFeed
@@ -28,6 +29,7 @@ import com.dunodoge.flowpage.core.model.BookmarkId
 import com.dunodoge.flowpage.core.model.FolderId
 import com.dunodoge.flowpage.core.model.OperationId
 import com.dunodoge.flowpage.core.model.SortOrder
+import com.dunodoge.flowpage.core.model.SortSettings
 import com.dunodoge.flowpage.core.model.TagId
 import com.dunodoge.flowpage.core.ui.theme.FeedbackKind
 import com.dunodoge.flowpage.feature.common.ConnectivitySource
@@ -39,6 +41,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -65,6 +68,7 @@ class CollectionViewModel(
     private val library: LibraryRepository,
     private val connectivitySource: ConnectivitySource,
     private val feed: LibraryPagingFeed? = null,
+    private val settingsRepository: SettingsRepository? = null,
 ) : ViewModel() {
 
     private val search = savedStateHandle.getStateFlow(KEY_SEARCH, "")
@@ -142,6 +146,14 @@ class CollectionViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     init {
+        // Seed the persisted sort preference on a fresh session (no in-session choice yet). This is the
+        // single device preference source (L09); it never touches the query/result semantics.
+        viewModelScope.launch {
+            if (savedStateHandle.get<String>(KEY_SORT) == null) {
+                val persisted = runCatching { settingsRepository?.settings?.first()?.sort?.order }.getOrNull()
+                if (persisted != null) savedStateHandle[KEY_SORT] = persisted.name
+            }
+        }
         // Cancel guard: vacate the detail only when the observation for the *current* selection disappears.
         viewModelScope.launch {
             selectedId.flatMapLatest<String?, Pair<String?, Bookmark?>> { id ->
@@ -194,6 +206,9 @@ class CollectionViewModel(
         savedStateHandle[KEY_SORT] = order.name
         jump.value = null
         bumpGeneration()
+        settingsRepository?.let { repo ->
+            viewModelScope.launch { repo.updateSorting(SortSettings(order)) }
+        }
     }
 
     fun onFolderFilterChange(folderId: FolderId?) {
