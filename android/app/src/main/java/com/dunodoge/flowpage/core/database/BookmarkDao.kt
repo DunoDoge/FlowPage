@@ -111,7 +111,10 @@ internal abstract class BookmarkDao {
      * title changed; a summary-only update keeps the current version. Other columns (url/folder/deleted)
      * are intentionally untouched so a capture can never mutate identity or existence.
      */
-    @Query("UPDATE bookmarks SET title = :title, summary = :summary, rev = :rev, modifiedAt = :modifiedAt WHERE id = :id")
+    @Query(
+        "UPDATE bookmarks SET title = :title, summary = :summary, rev = :rev, modifiedAt = :modifiedAt " +
+            "WHERE id = :id",
+    )
     abstract suspend fun updateCaptureColumns(
         id: String,
         title: String,
