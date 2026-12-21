@@ -312,8 +312,7 @@ class IntakeViewModel(
         activeDraft = null
         activeConfirm = null
         dispatch(IntakeEvent.BackToEdit(savedStateHandle.get<String>(KEY_RAW_INPUT).orEmpty()))
-        // Keep the raw input for editing but reset the persisted draft id.
-        savedStateHandle[KEY_RAW_INPUT] = savedStateHandle.get<String>(KEY_RAW_INPUT).orEmpty()
+
     }
 
     fun onCancel() {
