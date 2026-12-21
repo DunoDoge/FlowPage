@@ -2,6 +2,8 @@ package com.dunodoge.flowpage.core.library
 
 import android.content.Context
 import com.dunodoge.flowpage.core.contracts.AppResult
+import com.dunodoge.flowpage.core.contracts.BatchBookmarkCommand
+import com.dunodoge.flowpage.core.contracts.BatchOperationReport
 import com.dunodoge.flowpage.core.contracts.BookmarkDraft
 import com.dunodoge.flowpage.core.contracts.BookmarkMetadataChange
 import com.dunodoge.flowpage.core.contracts.BookmarkSummary
@@ -60,6 +62,9 @@ class RoomLibraryRepository internal constructor(
 ) : LibraryRepository, LibraryPagingFeed {
 
     private val pagingStore: RoomKeysetPageStore by lazy { RoomKeysetPageStore(database) }
+
+    /** Batch management orchestration (task 6.1 / L14 / L15): one outer transaction, per-item SAVEPOINT. */
+    private val batchCoordinator = BatchWriteCoordinator(RoomBatchTransactionRunner(database, coordinator))
 
     // region Reads
 
@@ -312,6 +317,15 @@ class RoomLibraryRepository internal constructor(
 
     override suspend fun restoreFolder(id: FolderId, operationId: OperationId): AppResult<Unit> =
         coordinator.restoreFolder(id, operationId)
+
+    /**
+     * Batch management entry point (task 6.1 / L14 / L15). Applies a batch of MOVE / read / star /
+     * archive / delete actions with per-item SAVEPOINT semantics; returns a report that conserves the
+     * input count. The production `CollectionRepository` (tasks 6.2+) will delegate its `executeBatch`
+     * here once the remaining management commands land.
+     */
+    suspend fun executeBatch(command: BatchBookmarkCommand): AppResult<BatchOperationReport> =
+        batchCoordinator.execute(command)
 
     // endregion
 
