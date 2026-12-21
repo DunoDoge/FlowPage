@@ -4,11 +4,15 @@ import android.app.Application
 import android.content.Context
 import com.dunodoge.flowpage.core.contracts.AppError
 import com.dunodoge.flowpage.core.contracts.AppResult
+import com.dunodoge.flowpage.core.contracts.DraftStore
 import com.dunodoge.flowpage.core.contracts.LibraryRepository
 import com.dunodoge.flowpage.core.contracts.OperationKind
 import com.dunodoge.flowpage.core.contracts.SettingsRepository
 import com.dunodoge.flowpage.core.contracts.SyncEngine
 import com.dunodoge.flowpage.core.datastore.PreferencesSettingsRepository
+import com.dunodoge.flowpage.core.files.FileDraftStore
+import com.dunodoge.flowpage.core.intake.ExplicitHttpLinkExtractor
+import com.dunodoge.flowpage.core.intake.PrepareIntakeUseCase
 import com.dunodoge.flowpage.core.library.LocalDataModule
 import com.dunodoge.flowpage.core.model.AppErrorCode
 import com.dunodoge.flowpage.core.model.WriterId
@@ -49,6 +53,17 @@ class AppContainer(application: Application) {
 
     /** Real Room-backed library repository (single owner of the on-device database). */
     val libraryRepository: LibraryRepository by lazy { localData.libraryRepository }
+
+    /**
+     * Private, bounded intake draft store (task 4.1). Local-only: never synced, exported or diagnosed,
+     * and it never writes a Bookmark/outbox (a draft is not a collection fact).
+     */
+    val draftStore: DraftStore by lazy { FileDraftStore(applicationContext.filesDir) }
+
+    /** Prepares recoverable intake drafts for all six entry points (task 4.1); committing is 4.4. */
+    val prepareIntakeUseCase: PrepareIntakeUseCase by lazy {
+        PrepareIntakeUseCase(draftStore = draftStore, extractor = ExplicitHttpLinkExtractor())
+    }
 
     /** Real DataStore-backed settings repository (single source of device preferences). */
     val settingsRepository: SettingsRepository by lazy { PreferencesSettingsRepository.create(applicationContext) }
