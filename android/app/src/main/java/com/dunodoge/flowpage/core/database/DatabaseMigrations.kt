@@ -1,0 +1,70 @@
+package com.dunodoge.flowpage.core.database
+
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+
+/**
+ * Explicit migration registry (design D07 / 4.2 / D25). Every published schema version ships a real
+ * [Migration]; destructive fallback is deliberately NEVER registered on the database builder.
+ *
+ * Migrations operate on local schema only and MUST NOT perform any remote/network call or read a
+ * snapshot file — they only add columns / create tables / indexes. Column definitions here mirror the
+ * KSP-exported `2.json` exactly (affinity, NOT NULL, DEFAULT clause) so Room's migration validation
+ * passes.
+ */
+internal object DatabaseMigrations {
+
+    /**
+     * v1 -> v2: additive collection business increment (design 3.2 / tasks 3.1–3.2). Existing bookmark
+     * rows, folders, tags, relations, outbox, tombstones and sync records are preserved untouched; every
+     * new column carries the B-03/B-04 default so an upgraded row is immediately usable.
+     */
+    val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            // ---- bookmarks: business metadata / state / sort keys / deletion group (LOCAL-ONLY) ----
+            db.execSQL("ALTER TABLE `bookmarks` ADD COLUMN `summary` TEXT")
+            db.execSQL("ALTER TABLE `bookmarks` ADD COLUMN `note` TEXT")
+            db.execSQL("ALTER TABLE `bookmarks` ADD COLUMN `readState` TEXT NOT NULL DEFAULT 'UNREAD'")
+            db.execSQL("ALTER TABLE `bookmarks` ADD COLUMN `starred` INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE `bookmarks` ADD COLUMN `archived` INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE `bookmarks` ADD COLUMN `titleInitial` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE `bookmarks` ADD COLUMN `titleSortKey` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE `bookmarks` ADD COLUMN `deletionGroupId` TEXT")
+            db.execSQL("ALTER TABLE `bookmarks` ADD COLUMN `deletedDirectly` INTEGER NOT NULL DEFAULT 0")
+
+            // ---- reading_positions: snapshot-scoped anchor columns (LOCAL-ONLY) ----
+            db.execSQL("ALTER TABLE `reading_positions` ADD COLUMN `snapshotHash` TEXT")
+            db.execSQL("ALTER TABLE `reading_positions` ADD COLUMN `blockKey` TEXT")
+            db.execSQL("ALTER TABLE `reading_positions` ADD COLUMN `blockOrdinal` INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE `reading_positions` ADD COLUMN `textOffset` INTEGER NOT NULL DEFAULT 0")
+
+            // ---- bookmark_body_index: text-only full-text index (LOCAL-ONLY) ----
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `bookmark_body_index` (" +
+                    "`bookmarkId` TEXT NOT NULL, " +
+                    "`bodyText` TEXT NOT NULL, " +
+                    "`searchText` TEXT NOT NULL, " +
+                    "`snapshotHash` TEXT, " +
+                    "`indexState` TEXT NOT NULL, " +
+                    "PRIMARY KEY(`bookmarkId`), " +
+                    "FOREIGN KEY(`bookmarkId`) REFERENCES `bookmarks`(`id`) " +
+                    "ON UPDATE NO ACTION ON DELETE CASCADE )",
+            )
+
+            // ---- wipe_journal: resumable local wipe journal (LOCAL-ONLY) ----
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS `wipe_journal` (" +
+                    "`wipeId` TEXT NOT NULL, " +
+                    "`phase` TEXT NOT NULL, " +
+                    "`remainingScopes` TEXT NOT NULL, " +
+                    "`lastError` TEXT, " +
+                    "`startedAt` INTEGER NOT NULL, " +
+                    "`completedAt` INTEGER, " +
+                    "PRIMARY KEY(`wipeId`))",
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_wipe_journal_phase` ON `wipe_journal` (`phase`)")
+        }
+    }
+
+    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2)
+}

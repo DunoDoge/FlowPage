@@ -1,0 +1,102 @@
+package com.dunodoge.flowpage.core.database
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+
+import kotlinx.coroutines.flow.Flow
+
+/**
+ * Internal data-access surface for bookmarks. Not exposed to pages: UI depends on
+ * `core/contracts`; only the write/read coordination layer (7.x) consumes these DAOs.
+ *
+ * This is an abstract class (not an interface) so [update] can restrict the columns it writes to the
+ * foundation/authorized set only. The collection business columns added in schema v2 (summary/note/
+ * readState/starred/archived/title keys/deletion group) are LOCAL-ONLY (B-04); a full-row `@Update`
+ * would let a foundation edit or a remote apply wipe that local state. Callers keep passing a full
+ * [BookmarkEntity] (usually `current.copy(...)`); only the foundation columns are persisted here, so a
+ * remote apply never clobbers local-only business state. Business writes use dedicated partial updates.
+ */
+@Dao
+internal abstract class BookmarkDao {
+
+    @Query("SELECT * FROM bookmarks WHERE deletedAt IS NULL ORDER BY modifiedAt DESC, id ASC")
+    abstract fun observeActive(): Flow<List<BookmarkEntity>>
+
+    @Query("SELECT * FROM bookmarks WHERE deletedAt IS NOT NULL ORDER BY modifiedAt DESC, id ASC")
+    abstract fun observeTrashed(): Flow<List<BookmarkEntity>>
+
+    @Query("SELECT * FROM bookmarks WHERE id = :id")
+    abstract fun observeById(id: String): Flow<BookmarkEntity?>
+
+    @Query("SELECT * FROM bookmarks WHERE url = :url AND deletedAt IS NULL LIMIT 1")
+    abstract suspend fun findActiveByUrl(url: String): BookmarkEntity?
+
+    @Query("SELECT * FROM bookmarks WHERE id = :id")
+    abstract suspend fun findById(id: String): BookmarkEntity?
+
+    @Query("SELECT COUNT(*) FROM bookmarks WHERE deletedAt IS NULL")
+    abstract fun observeActiveCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM bookmarks WHERE deletedAt IS NOT NULL")
+    abstract fun observeTrashedCount(): Flow<Int>
+
+    /**
+     * Paging support: a stable, ordered window over active bookmarks. The Paging `PagingSource` /
+     * `Pager` is layered above in the library module (7.x); the DAO only exposes the ordered window.
+     */
+    @Query(
+        "SELECT * FROM bookmarks WHERE deletedAt IS NULL ORDER BY modifiedAt DESC, id ASC LIMIT :limit OFFSET :offset",
+    )
+    abstract suspend fun activePage(limit: Int, offset: Int): List<BookmarkEntity>
+
+    /** B-06: when a folder is soft-deleted, its members move to root (folderId = null); not cascade-deleted. */
+    @Query("UPDATE bookmarks SET folderId = NULL, rev = rev + 1, modifiedAt = :now WHERE folderId = :folderId")
+    abstract suspend fun detachFromFolder(folderId: String, now: Long)
+
+    /** Expired soft-deleted rows eligible for permanent purge (30-day retention boundary). */
+    @Query("SELECT * FROM bookmarks WHERE deletedAt IS NOT NULL AND purgeAfter IS NOT NULL AND purgeAfter <= :now")
+    abstract suspend fun expired(now: Long): List<BookmarkEntity>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    abstract suspend fun insert(entity: BookmarkEntity)
+
+    /**
+     * Persists the foundation/authorized columns of [entity] (by primary key) while leaving the
+     * local-only collection columns untouched. See the class doc for why this is not a full `@Update`.
+     */
+    suspend fun update(entity: BookmarkEntity) {
+        updateFoundationColumns(
+            id = entity.id,
+            url = entity.url,
+            title = entity.title,
+            folderId = entity.folderId,
+            rev = entity.rev,
+            modifiedAt = entity.modifiedAt,
+            writerId = entity.writerId,
+            deletedAt = entity.deletedAt,
+            purgeAfter = entity.purgeAfter,
+        )
+    }
+
+    @Query(
+        "UPDATE bookmarks SET url = :url, title = :title, folderId = :folderId, rev = :rev, " +
+            "modifiedAt = :modifiedAt, writerId = :writerId, deletedAt = :deletedAt, purgeAfter = :purgeAfter " +
+            "WHERE id = :id",
+    )
+    abstract suspend fun updateFoundationColumns(
+        id: String,
+        url: String,
+        title: String,
+        folderId: String?,
+        rev: Long,
+        modifiedAt: Long,
+        writerId: String,
+        deletedAt: Long?,
+        purgeAfter: Long?,
+    )
+
+    @Query("DELETE FROM bookmarks WHERE id = :id")
+    abstract suspend fun deleteById(id: String)
+}
