@@ -1,0 +1,55 @@
+# Remote CI for the Android app (task 15.7 / design D26).
+#
+# SCOPE: only `android/` — JVM unit tests, lint, dependency-license gate and the diagnostics safety
+# gate. Device / instrumented suites (androidTest, connected*) and the signed-release gate are run
+# LOCALLY on the baseline device and never on remote CI (they are slow / flaky / need a keystore).
+#
+# INSTALL: copy this file to `.github/workflows/android-ci.yml` at the repository root (GitHub only
+# reads workflows from there). It is kept under `android/ci/` so it never disturbs the other
+# (non-Android) project trees, and its paths are hard-filtered to `android/**`.
+name: android-ci
+
+on:
+  pull_request:
+    paths:
+      - 'android/**'
+  push:
+    branches: [ main ]
+    paths:
+      - 'android/**'
+
+jobs:
+  android-jvm-gate:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Grant execute on gradlew
+        run: chmod +x gradlew
+
+      # Debug build + JVM unit tests + lint (device tests excluded on purpose).
+      - name: Debug gate (JVM tests + lint + assemble)
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+
+      # Dependency-license gate (allow-list: Apache-2.0 / BSD / MIT).
+      - name: verifyDependencyLicenses
+        run: ./gradlew --no-daemon :app:verifyDependencyLicenses
+
+      # Diagnostics must expose no sensitive fields and no upload channel; backups disabled.
+      - name: verifyNoSensitiveDiagnostics
+        run: ./gradlew --no-daemon :app:verifyNoSensitiveDiagnostics
+
+      # NOTE: no release signing here. Signing material is injected only via CI secret for an
+      # explicit release job (kept out of this per-PR gate); the debug certificate is never used.

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Release-safe network security baseline (task 15.1 / design D20).
+
+  Release builds MUST only talk to user-verified HTTPS services: cleartext is disallowed for the
+  entire app. The debug variant overrides this exact resource (src/debug/res/xml) with a narrow,
+  controlled cleartext allow-list for local test hosts only.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>
