@@ -16,6 +16,10 @@ internal interface BookmarkTagDao {
     @Query("SELECT tagId FROM bookmark_tags WHERE bookmarkId = :bookmarkId")
     fun observeTagIds(bookmarkId: String): Flow<List<String>>
 
+    /** All bookmark<->tag associations, used by the collection query engine to filter by tag (task 5.1). */
+    @Query("SELECT * FROM bookmark_tags")
+    fun observeAllLinks(): Flow<List<BookmarkTagEntity>>
+
     @Query("SELECT bookmarkId FROM bookmark_tags WHERE tagId = :tagId")
     fun observeBookmarkIds(tagId: String): Flow<List<String>>
 

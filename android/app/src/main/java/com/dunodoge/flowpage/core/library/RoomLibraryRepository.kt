@@ -9,9 +9,10 @@ import com.dunodoge.flowpage.core.contracts.CreateFolderCommand
 import com.dunodoge.flowpage.core.contracts.ExistingBookmarkLocation
 import com.dunodoge.flowpage.core.contracts.FolderNode
 import com.dunodoge.flowpage.core.contracts.LibraryCounts
-import com.dunodoge.flowpage.core.contracts.LibraryFilter
+
 import com.dunodoge.flowpage.core.contracts.LibraryQuery
 import com.dunodoge.flowpage.core.contracts.LibraryRepository
+import com.dunodoge.flowpage.core.contracts.LibraryViewCounts
 import com.dunodoge.flowpage.core.contracts.MoveFolderCommand
 import com.dunodoge.flowpage.core.contracts.RenameFolderCommand
 import com.dunodoge.flowpage.core.contracts.SaveBookmarkOutcome
@@ -26,6 +27,7 @@ import com.dunodoge.flowpage.core.model.Folder
 import com.dunodoge.flowpage.core.model.FolderId
 import com.dunodoge.flowpage.core.model.NormalizedUrl
 import com.dunodoge.flowpage.core.model.OperationId
+import com.dunodoge.flowpage.core.model.ReadState as ModelReadState
 import com.dunodoge.flowpage.core.model.Tag
 import com.dunodoge.flowpage.core.model.TagId
 import com.dunodoge.flowpage.core.model.WriterId
@@ -47,23 +49,58 @@ class RoomLibraryRepository internal constructor(
 
     // region Reads
 
-    override fun observeBookmarks(query: LibraryQuery): Flow<List<BookmarkSummary>> {
-        val source = if (query.filter == LibraryFilter.TRASH) {
-            database.bookmarkDao().observeTrashed()
-        } else {
-            database.bookmarkDao().observeActive()
+    override fun observeBookmarks(query: LibraryQuery): Flow<List<BookmarkSummary>> = observeLibrary(query)
+
+    /**
+     * Full [LibraryQuery] result (design D07 / task 5.1): smart view + folder + tag + keyword combined
+     * as an intersection, filtered solely from the committed rows/tag links. ADDITIVE read that the
+     * future `CollectionRepository.observeLibrary` delegates to; it is the same result [observeBookmarks]
+     * returns so both entry points always agree.
+     */
+    fun observeLibrary(query: LibraryQuery): Flow<List<BookmarkSummary>> =
+        observeQuerySnapshot().map { snapshot ->
+            val matched = LibraryQueryEngine.select(snapshot.rows, snapshot.tagIdsOf, query)
+            sortBookmarks(matched, query.sort).map { it.toSummary() }
         }
-        val search = query.search?.takeIf { it.isNotBlank() }
-        return source.map { entities ->
-            val filtered = if (search == null) {
-                entities
-            } else {
-                entities.filter {
-                    it.title.contains(search, ignoreCase = true) || it.url.contains(search, ignoreCase = true)
-                }
-            }
-            sortBookmarks(filtered, query.sort).map { it.toSummary() }
+
+    /**
+     * Query-scoped counts (mirrors `CollectionRepository.observeCounts(query)`): bookmark/trash counts
+     * reflect the rows [observeLibrary] returns, while folder/tag totals come from the aggregate facts.
+     */
+    fun observeLibraryCounts(query: LibraryQuery): Flow<LibraryCounts> =
+        combine(observeQuerySnapshot(), observeCounts()) { snapshot, aggregate ->
+            val matched = LibraryQueryEngine.select(snapshot.rows, snapshot.tagIdsOf, query)
+            LibraryCounts(
+                bookmarkCount = matched.count { it.deletedAt == null },
+                folderCount = aggregate.folderCount,
+                tagCount = aggregate.tagCount,
+                trashedCount = matched.count { it.deletedAt != null },
+            )
         }
+
+    /**
+     * Live per-smart-view counts for the current folder/tag/keyword conditions (L05): the sidebar shows
+     * all five badges from real facts, so a badge can never disagree with the rows its view would show.
+     */
+    fun observeViewCounts(query: LibraryQuery): Flow<LibraryViewCounts> =
+        observeQuerySnapshot().map { snapshot ->
+            LibraryQueryEngine.viewCounts(snapshot.rows, snapshot.tagIdsOf, query)
+        }
+
+    /** The committed bookmarks (active + trashed) plus their tag links, read straight from Room. */
+    private data class QuerySnapshot(
+        val rows: List<BookmarkEntity>,
+        val tagIdsOf: Map<String, Set<String>>,
+    )
+
+    private fun observeQuerySnapshot(): Flow<QuerySnapshot> = combine(
+        database.bookmarkDao().observeAll(),
+        database.bookmarkTagDao().observeAllLinks(),
+    ) { rows, links ->
+        QuerySnapshot(
+            rows = rows,
+            tagIdsOf = links.groupBy({ it.bookmarkId }, { it.tagId }).mapValues { it.value.toSet() },
+        )
     }
 
     override fun observeBookmark(id: BookmarkId): Flow<Bookmark?> =
@@ -188,6 +225,11 @@ class RoomLibraryRepository internal constructor(
         title = title,
         folderId = folderId?.let(::FolderId),
         deletedAt = deletedAt,
+        readState = ModelReadState.valueOf(readState.name),
+        starred = starred,
+        archived = archived,
+        summary = summary,
+        titleInitial = titleInitial,
     )
 
     /** Root-to-leaf folder path for a bookmark's folderId (empty at root). Cycle-guarded. */

@@ -27,6 +27,14 @@ internal abstract class BookmarkDao {
     @Query("SELECT * FROM bookmarks WHERE deletedAt IS NOT NULL ORDER BY modifiedAt DESC, id ASC")
     abstract fun observeTrashed(): Flow<List<BookmarkEntity>>
 
+    /**
+     * Every bookmark row, active and trashed, for the collection query engine (task 5.1). The engine
+     * applies the smart-view / folder / tag / keyword conditions in one place so the range rules are
+     * unit-tested once and shared; rows are still read straight from Room (the single fact source).
+     */
+    @Query("SELECT * FROM bookmarks ORDER BY modifiedAt DESC, id ASC")
+    abstract fun observeAll(): Flow<List<BookmarkEntity>>
+
     @Query("SELECT * FROM bookmarks WHERE id = :id")
     abstract fun observeById(id: String): Flow<BookmarkEntity?>
 
