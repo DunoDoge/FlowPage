@@ -156,6 +156,23 @@ internal abstract class BookmarkDao {
     )
 
     /**
+     * Writes the local-only business state columns (readState/starred/archived) for one bookmark
+     * (task 6.1 batch mark-read/star/archive). These are LOCAL-ONLY (B-04): they never enter the
+     * remote payload, so this deliberately does NOT touch `rev`, `modifiedAt` or enqueue sync — a
+     * business-state change must never look like a synced version bump. Callers pass all three current
+     * values (only the targeted dimension changed) so a partial update never resets the others.
+     */
+    @Query(
+        "UPDATE bookmarks SET readState = :readState, starred = :starred, archived = :archived WHERE id = :id",
+    )
+    abstract suspend fun updateBusinessState(
+        id: String,
+        readState: ReadState,
+        starred: Boolean,
+        archived: Boolean,
+    )
+
+    /**
      * Writes only the derived ordering keys (task 5.2): the idempotent backfill and a title edit use this.
      * Neither the version nor the modification time changes in the backfill case; a title edit calls this
      * right after [update] in the same transaction. Sort keys are derived data, so this never bumps `rev`
