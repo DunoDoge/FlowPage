@@ -15,6 +15,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -75,9 +78,22 @@ fun FlowPageApp(
         val currentRoute = backStackEntry?.destination?.route
         val startDestination = if (initialLaunch != null) Routes.INTAKE else Routes.COLLECTION
 
+        // One-shot launch: a system entry seeds exactly one intake preview and is then consumed, so a
+        // later manual "收下链接" opens an empty editor instead of replaying the last shared link.
+        var pendingLaunch by remember { mutableStateOf(initialLaunch) }
+
         LaunchedEffect(initialLaunch?.token) {
-            if (initialLaunch != null && currentRoute != Routes.INTAKE) {
-                navController.navigate(Routes.INTAKE)
+            if (initialLaunch != null) {
+                pendingLaunch = initialLaunch
+                if (currentRoute != Routes.INTAKE) {
+                    navController.navigate(Routes.INTAKE)
+                }
+            }
+        }
+
+        fun closeIntake() {
+            if (!navController.popBackStack()) {
+                navController.navigate(Routes.COLLECTION) { launchSingleTop = true }
             }
         }
 
@@ -100,14 +116,17 @@ fun FlowPageApp(
                 composable(Routes.COLLECTION) {
                     CollectionRoute(
                         dependencies = dependencies,
-                        onOpenIntake = { navController.navigate(Routes.INTAKE) },
+                        onOpenIntake = {
+                            pendingLaunch = null
+                            navController.navigate(Routes.INTAKE)
+                        },
                     )
                 }
                 composable(Routes.INTAKE) {
                     IntakeRoute(
                         dependencies = dependencies,
-                        onClose = { navController.popBackStack() },
-                        initialLaunch = initialLaunch,
+                        onClose = { closeIntake() },
+                        initialLaunch = pendingLaunch,
                     )
                 }
                 composable(Routes.SYNC) {
