@@ -99,4 +99,16 @@ class LibraryQueryConditionReducerTest {
         assertEquals(6, LibraryQueryReducer.withSmartView(base, LibraryFilter.STARRED).queryGeneration)
         assertEquals(6, LibraryQueryReducer.withSearch(base, "k").queryGeneration)
     }
+
+    @Test
+    fun switchingSortRebuildsGenerationButSameSortIsNoOp() {
+        val base = LibraryQuery(sort = SortOrder.LATEST, queryGeneration = 3)
+        assertEquals(3, LibraryQueryReducer.withSort(base, SortOrder.LATEST).queryGeneration)
+
+        val changed = LibraryQueryReducer.withSort(base, SortOrder.TITLE)
+        assertEquals(SortOrder.TITLE, changed.sort)
+        assertEquals(4, changed.queryGeneration)
+        // Sort is not a filter: other conditions are preserved.
+        assertEquals(base.filter, changed.filter)
+    }
 }

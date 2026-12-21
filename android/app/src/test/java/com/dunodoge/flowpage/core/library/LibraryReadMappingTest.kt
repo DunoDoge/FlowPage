@@ -36,6 +36,32 @@ class LibraryReadMappingTest {
             purgeAfter = null,
         )
 
+    /** A row carrying the persisted sort keys (task 5.2) for the exhaustive ordering tests. */
+    private fun row(
+        id: String,
+        url: String = "https://example.com/$id",
+        modifiedAt: Long = 1,
+        createdAt: Long = 0,
+        title: String = "",
+        titleInitial: String = "",
+        titleSortKey: String = "",
+        domainSortKey: String = "",
+    ): BookmarkEntity = BookmarkEntity(
+        id = id,
+        url = url,
+        title = title,
+        folderId = null,
+        rev = 1,
+        modifiedAt = modifiedAt,
+        writerId = "w",
+        deletedAt = null,
+        purgeAfter = null,
+        titleInitial = titleInitial,
+        titleSortKey = titleSortKey,
+        domainSortKey = domainSortKey,
+        createdAt = createdAt,
+    )
+
     @Test
     fun flattensTreeDepthFirstWithDepths() {
         val entities = listOf(
@@ -69,5 +95,45 @@ class LibraryReadMappingTest {
         assertEquals(listOf("1", "3", "2"), sortBookmarks(rows, SortOrder.EARLIEST).map { it.id })
         assertEquals(listOf("2", "1", "3"), sortBookmarks(rows, SortOrder.TITLE).map { it.id })
         assertEquals(listOf("2", "1", "3"), sortBookmarks(rows, SortOrder.DOMAIN).map { it.id })
+    }
+
+    @Test
+    fun latestUsesCreatedAtNotModifiedAtAndTiesById() {
+        val rows = listOf(
+            row("b", createdAt = 20, modifiedAt = 999),
+            row("a", createdAt = 20, modifiedAt = 1),
+            row("c", createdAt = 30),
+        )
+        // Latest = newest first-collected first; editing (modifiedAt) does not reorder. Tie -> id asc.
+        assertEquals(listOf("c", "a", "b"), sortBookmarks(rows, SortOrder.LATEST).map { it.id })
+        assertEquals(listOf("a", "b", "c"), sortBookmarks(rows, SortOrder.EARLIEST).map { it.id })
+    }
+
+    @Test
+    fun missingCreatedAtFallsBackToModifiedAt() {
+        val rows = listOf(row("x", createdAt = 0, modifiedAt = 5), row("y", createdAt = 0, modifiedAt = 9))
+        // A pre-v3/remote row without a stamp still orders deterministically on modifiedAt.
+        assertEquals(listOf("y", "x"), sortBookmarks(rows, SortOrder.LATEST).map { it.id })
+    }
+
+    @Test
+    fun titleSortGroupsAZBeforeHashAndTiesById() {
+        val rows = listOf(
+            row("h1", titleInitial = "#", titleSortKey = "123 a"),
+            row("a2", titleInitial = "A", titleSortKey = "apple"),
+            row("a1", titleInitial = "A", titleSortKey = "apple"), // tie -> id asc
+            row("z1", titleInitial = "Z", titleSortKey = "zebra"),
+        )
+        assertEquals(listOf("a1", "a2", "z1", "h1"), sortBookmarks(rows, SortOrder.TITLE).map { it.id })
+    }
+
+    @Test
+    fun domainSortUsesKeyThenId() {
+        val rows = listOf(
+            row("d2", domainSortKey = "b.com"),
+            row("d3", domainSortKey = "a.com"),
+            row("d1", domainSortKey = "a.com"),
+        )
+        assertEquals(listOf("d1", "d3", "d2"), sortBookmarks(rows, SortOrder.DOMAIN).map { it.id })
     }
 }

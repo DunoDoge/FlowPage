@@ -128,4 +128,41 @@ class DatabaseMigrationTest {
         }
         migrated.close()
     }
+
+    @Test
+    fun exportedSchemaValidatesAtVersionThree() {
+        helper.createDatabase(testDatabaseName, 1).close()
+        helper.runMigrationsAndValidate(
+            testDatabaseName,
+            3,
+            true,
+            DatabaseMigrations.MIGRATION_1_2,
+            DatabaseMigrations.MIGRATION_2_3,
+        ).close()
+    }
+
+    /**
+     * v2 -> v3 additive migration (task 5.2): existing rows keep their foundation data, `createdAt` is
+     * backfilled from `modifiedAt` (so "最新/最早" is correct immediately), and `domainSortKey` defaults
+     * to `''` until the idempotent sort-key backfill fills it.
+     */
+    @Test
+    fun migratesVersion2ToVersion3BackfillsCreatedAtFromModifiedAt() {
+        val db = helper.createDatabase(testDatabaseName, 2)
+        db.execSQL(
+            "INSERT INTO bookmarks (id, url, title, folderId, rev, modifiedAt, writerId, deletedAt, purgeAfter) " +
+                "VALUES ('b1', 'https://example.com/a', 'A', NULL, 1, 777, 'writer', NULL, NULL)",
+        )
+        db.close()
+
+        val migrated = helper.runMigrationsAndValidate(testDatabaseName, 3, true, DatabaseMigrations.MIGRATION_2_3)
+        migrated.query("SELECT createdAt, domainSortKey, title, url FROM bookmarks WHERE id = 'b1'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(777L, c.getLong(0))
+            assertEquals("", c.getString(1))
+            assertEquals("A", c.getString(2))
+            assertEquals("https://example.com/a", c.getString(3))
+        }
+        migrated.close()
+    }
 }

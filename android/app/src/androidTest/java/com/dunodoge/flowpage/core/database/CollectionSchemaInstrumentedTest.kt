@@ -203,4 +203,27 @@ class CollectionSchemaInstrumentedTest {
         dao.clearAll()
         assertNull(dao.findById("w1"))
     }
+
+    /**
+     * Sort-key backfill (task 5.2) on real SQLite: rows inserted with empty derived keys are filled once
+     * (unaccented pinyin + `#`/A–Z initial + folded domain) and a second pass writes nothing (idempotent).
+     */
+    @Test
+    fun sortKeyBackfillFillsEmptyKeysOnceAndIsIdempotent() = runBlocking {
+        val dao = database.bookmarkDao()
+        dao.insert(bookmark("b1").copy(title = "中文标题", url = "https://example.com/p"))
+        dao.insert(bookmark("b2").copy(title = "apple", url = "https://a.com/x"))
+        assertEquals("", dao.findById("b1")!!.titleSortKey)
+
+        val backfill = BookmarkSortKeyBackfill(database)
+        assertEquals(2, backfill.runOnce())
+
+        val b1 = dao.findById("b1")!!
+        assertEquals("Z", b1.titleInitial)
+        assertEquals("zhong wen biao ti", b1.titleSortKey)
+        assertEquals("example.com", b1.domainSortKey)
+        assertEquals("A", dao.findById("b2")!!.titleInitial)
+
+        assertEquals(0, backfill.runOnce())
+    }
 }

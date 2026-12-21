@@ -32,7 +32,8 @@ class RemotePayloadWhitelistTest {
     fun collectionOnlyFieldsNeverAppearOnTheWireDto() {
         val forbidden = setOf(
             "summary", "note", "readState", "starred", "archived",
-            "titleInitial", "titleSortKey", "deletionGroupId", "deletedDirectly",
+            "titleInitial", "titleSortKey", "domainSortKey", "createdAt",
+            "deletionGroupId", "deletedDirectly",
         )
         val payloadFields = fieldNames(BookmarkPayload::class.java)
         forbidden.forEach { field ->
@@ -51,9 +52,23 @@ class RemotePayloadWhitelistTest {
         val entityFields = fieldNames(BookmarkEntity::class.java)
         listOf(
             "summary", "note", "readState", "starred", "archived",
-            "titleInitial", "titleSortKey", "deletionGroupId", "deletedDirectly",
+            "titleInitial", "titleSortKey", "domainSortKey", "createdAt",
+            "deletionGroupId", "deletedDirectly",
         ).forEach { field ->
             assertTrue("BookmarkEntity must declare local column '$field'", field in entityFields)
+        }
+    }
+
+    @Test
+    fun sortPreferenceAndSortKeysNeverLeakToAnyWireDto() {
+        val sortFields = fieldNames(com.dunodoge.flowpage.core.model.SortSettings::class.java)
+        val wireFields = fieldNames(BookmarkPayload::class.java) +
+            fieldNames(FolderPayload::class.java) + fieldNames(TagPayload::class.java)
+        sortFields.forEach { field ->
+            assertFalse("sort preference field '$field' must not appear on any wire DTO", field in wireFields)
+        }
+        listOf("titleSortKey", "titleInitial", "domainSortKey", "createdAt").forEach { field ->
+            assertFalse("derived sort key '$field' must not appear on any wire DTO", field in wireFields)
         }
     }
 
