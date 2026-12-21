@@ -134,9 +134,10 @@ class CollectionScreenStateTest {
             rows = listOf(sample(bodyHit = true, snippet = "正文片段内容", summary = "原摘要")),
         )
         composeTestRule.waitUntil(5_000L) {
-            composeTestRule.onAllNodesWithTag("collection.bodyHit").fetchSemanticsNodes().isNotEmpty()
+            composeTestRule.onAllNodesWithTag("collection.bodyHit", useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty()
         }
-        composeTestRule.onNodeWithText("正文片段内容").assertIsDisplayed()
+        composeTestRule.onNodeWithText("正文片段内容", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
