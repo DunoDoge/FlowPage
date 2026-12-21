@@ -19,10 +19,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.createSavedStateHandle
-import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -33,17 +29,15 @@ import com.dunodoge.flowpage.core.model.LocalSettings
 import com.dunodoge.flowpage.core.ui.theme.AppTheme
 import com.dunodoge.flowpage.core.ui.theme.FlowPageTheme
 import com.dunodoge.flowpage.feature.collection.CollectionRoute
+import com.dunodoge.flowpage.feature.intake.IntakeLaunch
 import com.dunodoge.flowpage.feature.intake.IntakeRoute
 import com.dunodoge.flowpage.feature.settings.SettingsRoute
-import com.dunodoge.flowpage.feature.share.ShareIntakeRoute
-import com.dunodoge.flowpage.feature.share.ShareIntakeViewModel
 import com.dunodoge.flowpage.feature.sync.SyncRoute
 
 object Routes {
     const val COLLECTION = "collection"
     const val SYNC = "sync"
     const val SETTINGS = "settings"
-    const val SHARE_INTAKE = "share-intake"
     const val INTAKE = "intake"
 }
 
@@ -56,17 +50,22 @@ private val topLevelDestinations = listOf(
 )
 
 /**
- * Single-activity Compose shell hosting the three top-level destinations (design D04 / task 5.2).
+ * Single-activity Compose shell hosting the three top-level destinations (design D04 / task 5.2) and
+ * the unified intake preview.
+ *
+ * A system entry ([initialLaunch] from ACTION_SEND / ACTION_VIEW, task 4.8) starts directly on and
+ * navigates to [Routes.INTAKE], which runs the same [com.dunodoge.flowpage.feature.intake.IntakeViewModel]
+ * pipeline a manual input uses; nothing is written until the user confirms. A repeated delivery (new
+ * token) re-triggers the preview even while the intake route is already on screen.
  *
  * The bottom bar selects exactly one destination at a time. Switching uses `saveState`/`restoreState`
- * so each destination keeps its ViewModel (query + scroll) and is recreated with its previous state.
- * Navigation Compose owns the navigation history; no root-level back handler is registered, so system
- * back follows "overlay/detail -> nav history -> system exit" without any destination swallowing it.
+ * so each destination keeps its ViewModel (query + scroll). Navigation Compose owns the history; no
+ * root-level back handler is registered.
  */
 @Composable
 fun FlowPageApp(
     dependencies: FeatureDependencies,
-    initialSharedText: String? = null,
+    initialLaunch: IntakeLaunch? = null,
 ) {
     val settings by dependencies.settingsRepository.settings.collectAsState(initial = LocalSettings())
     val darkTheme = settings.display.darkTheme ?: isSystemInDarkTheme()
@@ -74,18 +73,18 @@ fun FlowPageApp(
         val navController = rememberNavController()
         val backStackEntry by navController.currentBackStackEntryAsState()
         val currentRoute = backStackEntry?.destination?.route
-        val startDestination = if (initialSharedText != null) Routes.SHARE_INTAKE else Routes.COLLECTION
+        val startDestination = if (initialLaunch != null) Routes.INTAKE else Routes.COLLECTION
 
-        LaunchedEffect(initialSharedText) {
-            if (initialSharedText != null && currentRoute != Routes.SHARE_INTAKE) {
-                navController.navigate(Routes.SHARE_INTAKE)
+        LaunchedEffect(initialLaunch?.token) {
+            if (initialLaunch != null && currentRoute != Routes.INTAKE) {
+                navController.navigate(Routes.INTAKE)
             }
         }
 
         Scaffold(
             containerColor = AppTheme.colors.surface,
             bottomBar = {
-                if (currentRoute != Routes.SHARE_INTAKE && currentRoute != Routes.INTAKE) {
+                if (currentRoute != Routes.INTAKE) {
                     AppBottomNavigationBar(
                         currentRoute = currentRoute,
                         onSelect = { route -> navController.navigateTopLevel(route) },
@@ -108,6 +107,7 @@ fun FlowPageApp(
                     IntakeRoute(
                         dependencies = dependencies,
                         onClose = { navController.popBackStack() },
+                        initialLaunch = initialLaunch,
                     )
                 }
                 composable(Routes.SYNC) {
@@ -115,24 +115,6 @@ fun FlowPageApp(
                 }
                 composable(Routes.SETTINGS) {
                     SettingsRoute(dependencies)
-                }
-                composable(Routes.SHARE_INTAKE) {
-                    val shareViewModel: ShareIntakeViewModel = viewModel(
-                        factory = viewModelFactory {
-                            initializer {
-                                ShareIntakeViewModel(
-                                    savedStateHandle = createSavedStateHandle(),
-                                    library = dependencies.libraryRepository,
-                                    initialSharedText = initialSharedText,
-                                )
-                            }
-                        },
-                    )
-                    ShareIntakeRoute(
-                        viewModel = shareViewModel,
-                        onFinished = { navController.navigateToCollectionFromShare() },
-                        onCancel = { navController.navigateToCollectionFromShare() },
-                    )
                 }
             }
         }
@@ -182,12 +164,5 @@ private fun NavHostController.navigateTopLevel(route: String) {
         popUpTo(graph.findStartDestination().id) { saveState = true }
         launchSingleTop = true
         restoreState = true
-    }
-}
-
-private fun NavHostController.navigateToCollectionFromShare() {
-    navigate(Routes.COLLECTION) {
-        popUpTo(Routes.SHARE_INTAKE) { inclusive = true }
-        launchSingleTop = true
     }
 }

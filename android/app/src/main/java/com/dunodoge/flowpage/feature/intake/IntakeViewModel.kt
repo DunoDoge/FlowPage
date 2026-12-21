@@ -46,6 +46,11 @@ class IntakeViewModel(
     private val previewUseCase: IntakePreviewUseCase,
     private val workDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val idGenerator: () -> String = { UUID.randomUUID().toString() },
+    /**
+     * One-shot clipboard reader for the paste entry (task 4.9). Null disables the paste action entirely
+     * (no entry shown). It is only invoked from [onPaste], never read in the background.
+     */
+    private val clipboardReader: (() -> String?)? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<IntakeUiState>(
@@ -55,6 +60,9 @@ class IntakeViewModel(
 
     /** Draft currently previewed/confirmed, retained so a failed item can be retried under the same batch. */
     private var activeDraft: IntakeDraft? = null
+
+    /** Which entry produced the current draft. Every external source funnels through the same prepare. */
+    private var previewSource: IntakeSource = IntakeSource.MANUAL
 
     init {
         // Restore the prepared draft after configuration change / process death so the preview survives.
@@ -76,6 +84,45 @@ class IntakeViewModel(
         _uiState.value = IntakeUiState.Editing(rawInput = value)
     }
 
+    /**
+     * Seeds the draft from a system entry (ACTION_SEND / ACTION_VIEW / DRAG). The raw text runs the
+     * exact same prepare -> preview path as a manual input, so an external source can never bypass
+     * validation, normalization or de-duplication. Nothing is committed until the user confirms.
+     */
+    fun applyExternalLaunch(source: IntakeSource, rawText: String) {
+        val trimmed = rawText.trim()
+        if (trimmed.isEmpty()) {
+            _uiState.value = IntakeUiState.Editing(rawInput = "", issue = IntakeInputIssue.EMPTY)
+            return
+        }
+        previewSource = source
+        savedStateHandle[KEY_RAW_INPUT] = trimmed
+        _uiState.value = IntakeUiState.Editing(rawInput = trimmed)
+        onPreview()
+    }
+
+    /**
+     * Reads the clipboard only when the user taps paste (task 4.9). A failed/empty read leaves the
+     * current input untouched and reports it; a non-empty read is shown and previewed like any input,
+     * so "no link" surfaces the same fixable hint and writes nothing.
+     */
+    fun onPaste() {
+        val reader = clipboardReader ?: return
+        val current = savedStateHandle.get<String>(KEY_RAW_INPUT).orEmpty()
+        val text = runCatching { reader() }.getOrNull()?.trim()
+        if (text.isNullOrEmpty()) {
+            _uiState.value = IntakeUiState.Editing(
+                rawInput = current,
+                issue = IntakeInputIssue.CLIPBOARD_UNAVAILABLE,
+            )
+            return
+        }
+        previewSource = IntakeSource.PASTE
+        savedStateHandle[KEY_RAW_INPUT] = text
+        _uiState.value = IntakeUiState.Editing(rawInput = text)
+        onPreview()
+    }
+
     fun onPreview() {
         val raw = savedStateHandle.get<String>(KEY_RAW_INPUT).orEmpty()
         if (raw.isBlank()) {
@@ -87,7 +134,7 @@ class IntakeViewModel(
         _uiState.value = IntakeUiState.Editing(rawInput = raw, preparing = true)
         viewModelScope.launch {
             val prepared = withContext(workDispatcher) {
-                intakeUseCases.prepare(PrepareIntakeRequest(source = IntakeSource.MANUAL, rawInputs = listOf(raw)))
+                intakeUseCases.prepare(PrepareIntakeRequest(source = previewSource, rawInputs = listOf(raw)))
             }
             when (prepared) {
                 is AppResult.Failure ->

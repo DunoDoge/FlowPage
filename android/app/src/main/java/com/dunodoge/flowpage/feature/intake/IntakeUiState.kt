@@ -16,6 +16,9 @@ enum class IntakeInputIssue {
     NO_SAFE_URL,
     UNSAFE_SCHEME,
     MALFORMED,
+
+    /** The clipboard read (paste entry) returned nothing usable; the current input is left unchanged. */
+    CLIPBOARD_UNAVAILABLE,
 }
 
 /**

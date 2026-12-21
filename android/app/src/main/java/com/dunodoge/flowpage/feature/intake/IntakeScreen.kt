@@ -17,12 +17,14 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -49,13 +51,18 @@ import com.dunodoge.flowpage.feature.shell.FeatureDependencies
  * bug surfaced honestly instead of a fake screen (spec: no placeholder intake entry).
  */
 @Composable
-fun IntakeRoute(dependencies: FeatureDependencies, onClose: () -> Unit) {
+fun IntakeRoute(
+    dependencies: FeatureDependencies,
+    onClose: () -> Unit,
+    initialLaunch: IntakeLaunch? = null,
+) {
     val intakeUseCases = dependencies.intakeUseCases
     val previewUseCase = dependencies.intakePreviewUseCase
     if (intakeUseCases == null || previewUseCase == null) {
         IntakeUnavailable(onClose)
         return
     }
+    val context = LocalContext.current
     val viewModel: IntakeViewModel = viewModel(
         factory = viewModelFactory {
             initializer {
@@ -63,10 +70,17 @@ fun IntakeRoute(dependencies: FeatureDependencies, onClose: () -> Unit) {
                     savedStateHandle = createSavedStateHandle(),
                     intakeUseCases = intakeUseCases,
                     previewUseCase = previewUseCase,
+                    clipboardReader = { readClipboardText(context) },
                 )
             }
         },
     )
+    val launchToken = initialLaunch?.token
+    LaunchedEffect(launchToken) {
+        if (initialLaunch != null && launchToken != null) {
+            viewModel.applyExternalLaunch(initialLaunch.source, initialLaunch.rawText)
+        }
+    }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     IntakeScreen(
         state = state,
@@ -78,6 +92,7 @@ fun IntakeRoute(dependencies: FeatureDependencies, onClose: () -> Unit) {
         onBackToEdit = viewModel::onBackToEdit,
         onCancel = { viewModel.onCancel(); onClose() },
         onComplete = { viewModel.onComplete(); onClose() },
+        onPaste = viewModel::onPaste,
     )
 }
 
@@ -114,6 +129,7 @@ fun IntakeScreen(
     onCancel: () -> Unit,
     onComplete: () -> Unit,
     modifier: Modifier = Modifier,
+    onPaste: (() -> Unit)? = null,
 ) {
     Column(
         modifier = modifier.fillMaxSize().padding(AppTheme.spacing.lg),
@@ -131,7 +147,7 @@ fun IntakeScreen(
         )
         Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
             when (state) {
-                is IntakeUiState.Editing -> EditingContent(state, onInputChange, onPreview, onCancel)
+                is IntakeUiState.Editing -> EditingContent(state, onInputChange, onPreview, onCancel, onPaste)
                 is IntakeUiState.Preview -> PreviewContent(state, onRemoveItem, onConfirm, onBackToEdit, onCancel)
                 is IntakeUiState.Confirming -> ConfirmingContent(state)
                 is IntakeUiState.Result -> ResultContent(state, onRetryFailed, onComplete)
@@ -146,11 +162,20 @@ private fun EditingContent(
     onInputChange: (String) -> Unit,
     onPreview: () -> Unit,
     onCancel: () -> Unit,
+    onPaste: (() -> Unit)?,
 ) {
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.md),
     ) {
+        if (onPaste != null) {
+            AppTextButton(
+                text = "从剪贴板粘贴",
+                onClick = onPaste,
+                enabled = !state.preparing,
+                modifier = Modifier.testTag("intake.paste"),
+            )
+        }
         OutlinedTextField(
             value = state.rawInput,
             onValueChange = onInputChange,
@@ -390,6 +415,7 @@ private fun issueMessage(issue: IntakeInputIssue): String = when (issue) {
     IntakeInputIssue.NO_SAFE_URL -> "未识别到 http(s) 链接，请补全协议后重试。"
     IntakeInputIssue.UNSAFE_SCHEME -> "仅支持 http/https 链接，请移除不安全的协议。"
     IntakeInputIssue.MALFORMED -> "链接格式有误，请检查后修改。"
+    IntakeInputIssue.CLIPBOARD_UNAVAILABLE -> "未能读取剪贴板内容，请手动输入链接。"
 }
 
 private fun statusLabel(item: IntakeItem): String = when {

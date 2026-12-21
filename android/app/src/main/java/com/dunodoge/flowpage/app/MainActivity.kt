@@ -5,32 +5,40 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.mutableStateOf
+import com.dunodoge.flowpage.feature.intake.IntakeLaunch
+import com.dunodoge.flowpage.feature.intake.IntakeLaunchParser
 import com.dunodoge.flowpage.feature.shell.FlowPageApp
 
 /**
  * Single-activity host (design D04). Renders the Compose shell backed by the real composition root
- * ([FlowPageApplication.container]) and receives Android text/link shares (`ACTION_SEND`).
+ * ([FlowPageApplication.container]) and captures Android system entries (tasks 4.8):
+ * - `ACTION_SEND` text/plain (a link or free text possibly containing several links);
+ * - `ACTION_VIEW` http(s) link delivery.
  *
- * Lifecycle notes (task 5.7):
- * - The shared text is only captured on a *fresh* launch (`savedInstanceState == null`); after a
- *   configuration change or process restore the navigation state (including any share screen the user
- *   was on) is restored by Navigation Compose, so the draft is never re-triggered automatically.
- * - A newly arriving share while running is handled by [onNewIntent].
+ * Both are turned into an [IntakeLaunch] that opens the shared intake preview — never a direct save.
+ *
+ * Lifecycle notes:
+ * - A system entry is only captured on a *fresh* launch (`savedInstanceState == null`); after a
+ *   configuration change / process restore, the restored navigation state keeps the user where they
+ *   were instead of re-triggering a draft.
+ * - A newly arriving intent while running is handled by [onNewIntent] and re-triggers the preview via
+ *   a monotonically increasing [IntakeLaunch.token], so a repeated delivery of the same text works.
  */
 class MainActivity : ComponentActivity() {
 
-    private val pendingSharedText = mutableStateOf<String?>(null)
+    private val pendingLaunch = mutableStateOf<IntakeLaunch?>(null)
+    private var launchCounter = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) {
-            pendingSharedText.value = sharedTextFromIntent(intent)
+            pendingLaunch.value = intakeLaunchFromIntent(intent)
         }
         val dependencies = (application as FlowPageApplication).container.featureDependencies
         setContent {
             FlowPageApp(
                 dependencies = dependencies,
-                initialSharedText = pendingSharedText.value,
+                initialLaunch = pendingLaunch.value,
             )
         }
     }
@@ -38,13 +46,31 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        sharedTextFromIntent(intent)?.let { pendingSharedText.value = it }
+        intakeLaunchFromIntent(intent)?.let { pendingLaunch.value = it }
     }
 
-    private fun sharedTextFromIntent(intent: Intent?): String? {
-        if (intent?.action != Intent.ACTION_SEND) return null
-        val type = intent.type ?: return null
-        if (!type.startsWith("text/")) return null
-        return intent.getStringExtra(Intent.EXTRA_TEXT)
+    private fun nextToken(): Long = ++launchCounter
+
+    private fun intakeLaunchFromIntent(intent: Intent?): IntakeLaunch? {
+        if (intent == null) return null
+        return when (intent.action) {
+            Intent.ACTION_SEND -> {
+                if (intent.type?.startsWith("text/") != true) {
+                    null
+                } else {
+                    IntakeLaunchParser.fromSharedText(
+                        text = intent.getStringExtra(Intent.EXTRA_TEXT),
+                        token = nextToken(),
+                    )
+                }
+            }
+
+            Intent.ACTION_VIEW -> IntakeLaunchParser.fromExternalUrl(
+                url = intent.dataString,
+                token = nextToken(),
+            )
+
+            else -> null
+        }
     }
 }
