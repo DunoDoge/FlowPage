@@ -109,6 +109,24 @@ data class BatchOperationReport(
 
     /** True when every input item produced exactly one result (no item silently dropped or duplicated). */
     fun conserves(inputCount: Int): Boolean = items.size == inputCount
+
+    /** IDs whose management action applied — these stay in the selection set. */
+    val appliedIds: Set<BookmarkId>
+        get() = items.filter { it.status == BatchItemStatus.APPLIED }.mapNotNull { it.bookmarkId }.toSet()
+
+    /**
+     * IDs that vanished (or were trashed) and were skipped. The batch UI removes these from the
+     * selection so a later action can never target a gone object (design D10 selection convergence).
+     */
+    val vanishedIds: Set<BookmarkId>
+        get() = items.filter { it.status == BatchItemStatus.SKIPPED }.mapNotNull { it.bookmarkId }.toSet()
+
+    /** IDs whose item failed — neither applied nor silently considered done. */
+    val failedIds: Set<BookmarkId>
+        get() = items.filter { it.status == BatchItemStatus.FAILED }.mapNotNull { it.bookmarkId }.toSet()
+
+    /** Selection after convergence: every vanished id is removed; applied/failed ids are retained. */
+    fun convergeSelection(selected: Set<BookmarkId>): Set<BookmarkId> = selected - vanishedIds
 }
 
 /** Preview of a folder-tree deletion (design D11): what a group delete would recycle. */
