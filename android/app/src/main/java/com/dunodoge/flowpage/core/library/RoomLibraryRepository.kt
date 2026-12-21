@@ -33,9 +33,19 @@ import com.dunodoge.flowpage.core.model.TagId
 import com.dunodoge.flowpage.core.model.WriterId
 import com.dunodoge.flowpage.core.text.LinkNormalizer
 import com.dunodoge.flowpage.core.text.SqlLike
+import androidx.paging.Pager
+import androidx.paging.PagingConfig
+import androidx.paging.PagingData
+import com.dunodoge.flowpage.core.contracts.SortCursor
+import com.dunodoge.flowpage.core.library.paging.KeysetLibraryPagingSource
+import com.dunodoge.flowpage.core.library.paging.RoomKeysetPageStore
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import java.util.Locale
 import java.util.UUID
 
@@ -48,6 +58,8 @@ class RoomLibraryRepository internal constructor(
     private val database: FlowPageDatabase,
     private val coordinator: LibraryWriteCoordinator,
 ) : LibraryRepository {
+
+    private val pagingStore: RoomKeysetPageStore by lazy { RoomKeysetPageStore(database) }
 
     // region Reads
 
@@ -95,6 +107,58 @@ class RoomLibraryRepository internal constructor(
             val bodyHitIds = bodyHitIdsFor(keyword)
             LibraryQueryEngine.viewCounts(snapshot.rows, snapshot.tagIdsOf, query, bodyHitIds)
         }
+
+    /**
+     * Continuous keyset pagination for [query] (design D08 / task 5.4). Each page is one indexed keyset
+     * SELECT (never a full-library load); Room's [androidx.room.InvalidationTracker] invalidates the
+     * source on any committed bookmark/tag/body change so the loaded window reloads with a real
+     * `LoadState` update — no polling and no fabricated progress.
+     */
+    fun libraryPaging(query: LibraryQuery): Flow<PagingData<BookmarkSummary>> =
+        pagingFlow(query, startCursor = null, inclusive = false)
+
+    /**
+     * Keyset pagination over the same total order but seeded to start a fresh Pager *at* [startCursor]
+     * (inclusive) — used for title A–Z/`#` group jumps so the first page lands on the group's first row
+     * instead of scanning past earlier groups.
+     */
+    fun libraryPagingStartingAt(
+        query: LibraryQuery,
+        startCursor: SortCursor,
+    ): Flow<PagingData<BookmarkSummary>> = pagingFlow(query, startCursor, inclusive = true)
+
+    /**
+     * Reactive variant: a change from [queryFlow] cancels the previous Pager via `flatMapLatest`, so
+     * pages/appends produced for an older condition set are discarded and can never overwrite the new
+     * condition (L27).
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun libraryPaging(queryFlow: Flow<LibraryQuery>): Flow<PagingData<BookmarkSummary>> =
+        queryFlow.flatMapLatest { libraryPaging(it) }
+
+    /** First TITLE-group row cursor for a group jump (`A`–`Z` or `#`); null when the group is empty. */
+    suspend fun firstCursorOfTitleGroup(query: LibraryQuery, initial: String): SortCursor? =
+        pagingStore.firstCursorOfTitleGroup(query, initial)
+
+    private fun pagingFlow(
+        query: LibraryQuery,
+        startCursor: SortCursor?,
+        inclusive: Boolean,
+    ): Flow<PagingData<BookmarkSummary>> = channelFlow {
+        val source = KeysetLibraryPagingSource(pagingStore, query, startCursor, inclusive)
+        val invalidator = launch {
+            database.invalidationTracker
+                .createFlow(*PAGING_TABLES)
+                .collect { source.invalidate() }
+        }
+        try {
+            Pager(PagingConfig(pageSize = PAGING_PAGE_SIZE, enablePlaceholders = false)) { source }
+                .flow
+                .collect { send(it) }
+        } finally {
+            invalidator.cancel()
+        }
+    }
 
     /**
      * Bookmark ids whose indexed BODY contains [keyword] (task 5.3 / L10). Runs the escaped `LIKE` over
@@ -296,6 +360,12 @@ class RoomLibraryRepository internal constructor(
     // endregion
 
     companion object {
+        /** One indexed keyset page per load; small enough to keep first paint well under budget. */
+        private const val PAGING_PAGE_SIZE = 50
+
+        /** Tables whose committed changes must invalidate the active PagingSource (reload the window). */
+        private val PAGING_TABLES = arrayOf("bookmarks", "bookmark_tags", "bookmark_body_index")
+
         /** Production factory. DataStore/Room wiring lives in the composition root; this builds the DB + repo. */
         fun create(
             context: Context,
