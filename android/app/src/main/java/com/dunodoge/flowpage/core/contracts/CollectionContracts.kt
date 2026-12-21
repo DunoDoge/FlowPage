@@ -176,6 +176,68 @@ object LibraryQueryReducer {
         } else {
             query
         }
+
+    // ---- Condition editing (task 5.1 / L05 / L06) ----------------------------------------------
+    // Every mutator is a pure transition that bumps [LibraryQuery.queryGeneration] only when the
+    // condition actually changes, so stale results are invalidated without needless reloads.
+
+    /**
+     * Selects a smart view. The closed [LibraryFilter] enum makes the smart views mutually exclusive
+     * by construction: whatever unread/starred/archived/trash dimension was active is replaced here,
+     * never co-active (L05 "互斥状态清除"). Folder/tag/keyword conditions are preserved so the view
+     * still composes with the current conditions (L06).
+     */
+    fun withSmartView(query: LibraryQuery, view: LibraryFilter): LibraryQuery =
+        if (query.filter == view) {
+            query
+        } else {
+            query.copy(filter = view, queryGeneration = query.queryGeneration + 1)
+        }
+
+    fun withFolder(query: LibraryQuery, folderId: FolderId?): LibraryQuery =
+        if (query.folderId == folderId) {
+            query
+        } else {
+            query.copy(folderId = folderId, queryGeneration = query.queryGeneration + 1)
+        }
+
+    fun withTag(query: LibraryQuery, tagId: TagId?): LibraryQuery =
+        if (query.tagId == tagId) {
+            query
+        } else {
+            query.copy(tagId = tagId, queryGeneration = query.queryGeneration + 1)
+        }
+
+    /** Blank/whitespace keyword means "no keyword" and restores the un-searched list. */
+    fun withSearch(query: LibraryQuery, search: String?): LibraryQuery {
+        val normalized = search?.takeIf { it.isNotBlank() }
+        return if (query.search == normalized) {
+            query
+        } else {
+            query.copy(search = normalized, queryGeneration = query.queryGeneration + 1)
+        }
+    }
+
+    // --- Per-condition clearing (explicit chip dismissals) --------------------------------------
+    fun clearFolder(query: LibraryQuery): LibraryQuery = withFolder(query, null)
+
+    fun clearTag(query: LibraryQuery): LibraryQuery = withTag(query, null)
+
+    fun clearSearch(query: LibraryQuery): LibraryQuery = withSearch(query, null)
+
+    /**
+     * Clears every condition at once, returning to the unfiltered "all" view. Sort preference is kept
+     * (it is not a filter), and the generation is bumped once so any in-flight result is discarded.
+     */
+    fun clearAll(query: LibraryQuery): LibraryQuery {
+        val cleared = query.copy(
+            filter = LibraryFilter.ALL,
+            folderId = null,
+            tagId = null,
+            search = null,
+        )
+        return if (cleared == query) query else cleared.copy(queryGeneration = query.queryGeneration + 1)
+    }
 }
 
 /**

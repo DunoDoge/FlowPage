@@ -199,6 +199,19 @@ data class LibraryCounts(
     val trashedCount: Int,
 )
 
+/**
+ * Live per-smart-view counts (design D07 / L05). Each number is computed from the same folder/tag/
+ * keyword conditions with only the smart-view dimension swapped, so a sidebar badge always matches the
+ * rows the view would show. ADDITIVE (task 5.1): never persisted, never estimated.
+ */
+data class LibraryViewCounts(
+    val all: Int,
+    val unread: Int,
+    val starred: Int,
+    val archived: Int,
+    val trash: Int,
+)
+
 /** Input for saving a bookmark; [rawUrl] is normalized by the repository through the single entry point. */
 data class BookmarkDraft(
     val rawUrl: String,
