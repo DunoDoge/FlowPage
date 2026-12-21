@@ -96,6 +96,12 @@ data class IntakeItem(
     val validation: IntakeValidation,
     val existingBookmarkId: BookmarkId? = null,
     val resultError: com.dunodoge.flowpage.core.model.AppErrorCode? = null,
+    /**
+     * Preview-only location of an already-existing bookmark (task 4.3), populated by the preview
+     * duplicate pass and NOT trusted at confirmation (which re-reads Room). Null when new/unknown;
+     * never persisted to disk (a later load simply recomputes it).
+     */
+    val existingLocation: ExistingBookmarkLocation? = null,
 )
 
 /** A prepared draft: source + private raw input reference + ordered items. Not a collection fact. */

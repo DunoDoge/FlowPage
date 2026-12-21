@@ -13,6 +13,7 @@ import com.dunodoge.flowpage.core.contracts.BookmarkSummary
 import com.dunodoge.flowpage.core.contracts.CollectionRepository
 import com.dunodoge.flowpage.core.contracts.CreateFolderCommand
 import com.dunodoge.flowpage.core.contracts.DeletePreview
+import com.dunodoge.flowpage.core.contracts.ExistingBookmarkLocation
 import com.dunodoge.flowpage.core.contracts.FolderNode
 import com.dunodoge.flowpage.core.contracts.LibraryCounts
 import com.dunodoge.flowpage.core.contracts.LibraryFilter
@@ -73,6 +74,9 @@ class FakeCollectionRepository(
 
     override suspend fun findExistingBookmark(rawUrl: String): AppResult<Bookmark?> =
         inner.findExistingBookmark(rawUrl)
+
+    override suspend fun locateBookmark(rawUrl: String): AppResult<ExistingBookmarkLocation?> =
+        inner.locateBookmark(rawUrl)
 
     override suspend fun saveBookmark(draft: BookmarkDraft, operationId: OperationId): AppResult<SaveBookmarkOutcome> =
         inner.saveBookmark(draft, operationId)

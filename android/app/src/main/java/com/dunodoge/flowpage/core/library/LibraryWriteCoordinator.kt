@@ -602,6 +602,15 @@ internal class LibraryWriteCoordinator(
                 SaveBookmarkOutcome.Existing(BookmarkId(existing.id), folderPathOf(existing.folderId)),
             )
         }
+        // The url unique index spans active AND trashed rows: a soft-deleted bookmark still occupies
+        // the URL. Report it as existing (with its last folder) instead of inserting a duplicate that
+        // would violate the index (task 4.3: duplicates in the recycle bin never increase the total).
+        val trashed = database.bookmarkDao().findByUrl(normalized.value)
+        if (trashed != null) {
+            return AppResult.Success(
+                SaveBookmarkOutcome.Existing(BookmarkId(trashed.id), folderPathOf(trashed.folderId)),
+            )
+        }
         val now = clock()
         val id = BookmarkId(idGenerator())
         val entity = BookmarkEntity(

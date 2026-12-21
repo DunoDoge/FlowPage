@@ -6,6 +6,7 @@ import com.dunodoge.flowpage.core.contracts.BookmarkDraft
 import com.dunodoge.flowpage.core.contracts.BookmarkMetadataChange
 import com.dunodoge.flowpage.core.contracts.BookmarkSummary
 import com.dunodoge.flowpage.core.contracts.CreateFolderCommand
+import com.dunodoge.flowpage.core.contracts.ExistingBookmarkLocation
 import com.dunodoge.flowpage.core.contracts.FolderNode
 import com.dunodoge.flowpage.core.contracts.LibraryCounts
 import com.dunodoge.flowpage.core.contracts.LibraryFilter
@@ -112,6 +113,22 @@ class RoomLibraryRepository internal constructor(
         return AppResult.Success(database.bookmarkDao().findActiveByUrl(normalized.value)?.toModel())
     }
 
+    override suspend fun locateBookmark(rawUrl: String): AppResult<ExistingBookmarkLocation?> {
+        val normalized = when (val result = LinkNormalizer.normalize(rawUrl)) {
+            is AppResult.Success -> result.value
+            is AppResult.Failure -> return AppResult.Success(null)
+        }
+        val entity = database.bookmarkDao().findByUrl(normalized.value)
+            ?: return AppResult.Success(null)
+        return AppResult.Success(
+            ExistingBookmarkLocation(
+                bookmarkId = BookmarkId(entity.id),
+                folderPath = folderPathOf(entity.folderId),
+                inTrash = entity.deletedAt != null,
+            ),
+        )
+    }
+
     // endregion
 
     // region Writes (delegate to coordinator)
@@ -173,6 +190,18 @@ class RoomLibraryRepository internal constructor(
         deletedAt = deletedAt,
     )
 
+    /** Root-to-leaf folder path for a bookmark's folderId (empty at root). Cycle-guarded. */
+    private suspend fun folderPathOf(folderId: String?): List<Folder> {
+        val path = ArrayDeque<Folder>()
+        val visited = HashSet<String>()
+        var current = folderId
+        while (current != null && visited.add(current)) {
+            val folder = database.folderDao().findById(current)?.toModel() ?: break
+            path.addFirst(folder)
+            current = folder.parentId?.value
+        }
+        return path.toList()
+    }
 
     // endregion
 

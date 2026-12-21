@@ -33,6 +33,14 @@ internal abstract class BookmarkDao {
     @Query("SELECT * FROM bookmarks WHERE url = :url AND deletedAt IS NULL LIMIT 1")
     abstract suspend fun findActiveByUrl(url: String): BookmarkEntity?
 
+    /**
+     * Any-state lookup by normalized URL (task 4.3). The `url` unique index spans active and trashed
+     * rows, so a trashed row still occupies the URL: confirmation must detect it (report the existing
+     * trash location) instead of attempting an insert that would violate the unique index.
+     */
+    @Query("SELECT * FROM bookmarks WHERE url = :url LIMIT 1")
+    abstract suspend fun findByUrl(url: String): BookmarkEntity?
+
     @Query("SELECT * FROM bookmarks WHERE id = :id")
     abstract suspend fun findById(id: String): BookmarkEntity?
 

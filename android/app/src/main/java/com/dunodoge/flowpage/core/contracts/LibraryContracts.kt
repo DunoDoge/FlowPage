@@ -52,6 +52,26 @@ interface LibraryRepository {
     suspend fun findExistingBookmark(rawUrl: String): AppResult<Bookmark?>
 
     /**
+     * Looks up an existing bookmark for the same normalized URL — ACTIVE or in the recycle bin — and
+     * reports its current location (folder path, or trash). Read-only, never mutates state.
+     *
+     * ADDITIVE (collection task 4.3): this is a source-compatible default so existing implementers
+     * still compile; implementations that can distinguish the trash override it to report [inTrash].
+     * Preview duplicate detection uses this and MUST re-read facts at confirmation rather than
+     * trusting a cached preview (design D04: the unique index is the final defence).
+     */
+    suspend fun locateBookmark(rawUrl: String): AppResult<ExistingBookmarkLocation?> {
+        val existing = findExistingBookmark(rawUrl)
+        return when (existing) {
+            is AppResult.Success -> AppResult.Success(
+                existing.value?.let { ExistingBookmarkLocation(it.id, folderPath = emptyList(), inTrash = false) },
+            )
+
+            is AppResult.Failure -> AppResult.Failure(existing.error)
+        }
+    }
+
+    /**
      * Saves a new bookmark. Postcondition: on [AppResult.Success] the bookmark is committed and
      * observable; if an equivalent (same normalized URL) bookmark already exists it returns
      * [SaveBookmarkOutcome.Existing] with its location and creates nothing. Replaying the same
@@ -199,6 +219,19 @@ sealed interface SaveBookmarkOutcome {
 
     data class Existing(val bookmarkId: BookmarkId, val folderPath: List<Folder>) : SaveBookmarkOutcome
 }
+
+/**
+ * Current location of an already-existing bookmark for a normalized URL (task 4.3). [folderPath] is
+ * empty for a root-level bookmark; [inTrash] is true when the only match is soft-deleted (recycle bin),
+ * in which case [folderPath] is the bookmark's last folder (or empty at root). Real production storage
+ * keeps a single row per normalized URL (unique index), so a trash match is still an "existing" fact —
+ * confirming must NOT create a second row.
+ */
+data class ExistingBookmarkLocation(
+    val bookmarkId: BookmarkId,
+    val folderPath: List<Folder>,
+    val inTrash: Boolean,
+)
 
 data class CreateFolderCommand(val name: String, val parentId: FolderId?)
 

@@ -6,6 +6,7 @@ import com.dunodoge.flowpage.core.contracts.BookmarkDraft
 import com.dunodoge.flowpage.core.contracts.BookmarkMetadataChange
 import com.dunodoge.flowpage.core.contracts.BookmarkSummary
 import com.dunodoge.flowpage.core.contracts.CreateFolderCommand
+import com.dunodoge.flowpage.core.contracts.ExistingBookmarkLocation
 import com.dunodoge.flowpage.core.contracts.FolderNode
 import com.dunodoge.flowpage.core.contracts.LibraryCounts
 import com.dunodoge.flowpage.core.contracts.LibraryFilter
@@ -54,6 +55,13 @@ class FakeLibraryRepository : LibraryRepository {
 
     /** Set to make the next write return this failure (simulates error paths). */
     var failNext: AppError? = null
+
+    /**
+     * Set to make the next save of this exact (already normalized) rawUrl fail once, WITHOUT caching a
+     * failure receipt — so a retry under the same operationId re-executes and can succeed (models the
+     * real coordinator, which rolls a failed item's transaction back and keeps no receipt).
+     */
+    var failForUrlOnce: String? = null
 
     /**
      * Count of committed writes (each would enqueue one outbox record in production). Used by intake
@@ -177,8 +185,27 @@ class FakeLibraryRepository : LibraryRepository {
         return AppResult.Success(bookmarks.values.firstOrNull { it.url == url && it.deletedAt == null })
     }
 
-    override suspend fun saveBookmark(draft: BookmarkDraft, operationId: OperationId): AppResult<SaveBookmarkOutcome> =
-        idempotent(operationId) {
+    override suspend fun locateBookmark(rawUrl: String): AppResult<ExistingBookmarkLocation?> {
+        val url = runCatching { NormalizedUrl.requireValid(rawUrl) }.getOrNull()
+            ?: return AppResult.Success(null)
+        val found = bookmarks.values.firstOrNull { it.url == url } ?: return AppResult.Success(null)
+        return AppResult.Success(
+            ExistingBookmarkLocation(
+                bookmarkId = found.id,
+                folderPath = folderPathOf(found.folderId),
+                inTrash = found.deletedAt != null,
+            ),
+        )
+    }
+
+    override suspend fun saveBookmark(draft: BookmarkDraft, operationId: OperationId): AppResult<SaveBookmarkOutcome> {
+        // Targeted single-shot failure that is NOT cached as a receipt, so a retry under the same
+        // operationId re-executes (the real coordinator keeps no receipt for a rolled-back item).
+        if (failForUrlOnce != null && failForUrlOnce == draft.rawUrl) {
+            failForUrlOnce = null
+            return AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.SAVE_BOOKMARK))
+        }
+        return idempotent(operationId) {
             consumeFailure()?.let { return@idempotent AppResult.Failure(it) }
             val url = runCatching { NormalizedUrl.requireValid(draft.rawUrl) }.getOrElse {
                 return@idempotent AppResult.Failure(
@@ -189,6 +216,14 @@ class FakeLibraryRepository : LibraryRepository {
             if (existing != null) {
                 AppResult.Success(SaveBookmarkOutcome.Existing(existing.id, folderPathOf(existing.folderId)))
             } else {
+                // A trashed bookmark still occupies the (unique-indexed) URL: report it as existing
+                // with its last folder rather than creating a duplicate (task 4.3).
+                val trashed = bookmarks.values.firstOrNull { it.url == url && it.deletedAt != null }
+                if (trashed != null) {
+                    return@idempotent AppResult.Success(
+                        SaveBookmarkOutcome.Existing(trashed.id, folderPathOf(trashed.folderId)),
+                    )
+                }
                 val id = BookmarkId("bm-${++seq}")
                 val bookmark = Bookmark(
                     id = id,
@@ -209,6 +244,7 @@ class FakeLibraryRepository : LibraryRepository {
                 AppResult.Success(SaveBookmarkOutcome.Created(bookmark))
             }
         }
+    }
 
     override suspend fun updateBookmark(
         id: BookmarkId,
