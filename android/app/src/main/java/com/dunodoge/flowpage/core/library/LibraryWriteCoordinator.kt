@@ -5,14 +5,19 @@ import com.dunodoge.flowpage.core.contracts.AppError
 import com.dunodoge.flowpage.core.contracts.AppResult
 import com.dunodoge.flowpage.core.contracts.BookmarkDraft
 import com.dunodoge.flowpage.core.contracts.BookmarkMetadataChange
+
+import com.dunodoge.flowpage.core.contracts.CaptureRejection
 import com.dunodoge.flowpage.core.contracts.CreateFolderCommand
 import com.dunodoge.flowpage.core.contracts.MoveFolderCommand
 import com.dunodoge.flowpage.core.contracts.OperationKind
 import com.dunodoge.flowpage.core.contracts.RenameFolderCommand
 import com.dunodoge.flowpage.core.contracts.SaveBookmarkOutcome
 import com.dunodoge.flowpage.core.contracts.SnapshotStore
+import com.dunodoge.flowpage.core.contracts.SnapshotWrite
+import com.dunodoge.flowpage.core.database.BookmarkBodyIndexEntity
 import com.dunodoge.flowpage.core.database.BookmarkEntity
 import com.dunodoge.flowpage.core.database.BookmarkTagEntity
+import com.dunodoge.flowpage.core.database.BodyIndexState
 import com.dunodoge.flowpage.core.database.FlowPageDatabase
 import com.dunodoge.flowpage.core.database.FolderEntity
 import com.dunodoge.flowpage.core.database.OperationReceiptEntity
@@ -443,6 +448,141 @@ internal class LibraryWriteCoordinator(
             AppResult.Success(Unit)
         },
     )
+
+    // endregion
+
+    // region Capture writeback (task 4.5)
+
+    /**
+     * Applies post-commit metadata enrichment under the D06 guard inside one transaction. A title change
+     * bumps rev/modifiedAt and enqueues a sync intent; a summary-only change is local-only and keeps the
+     * version. Returns [CaptureApplyOutcome.Rejected] when the bookmark is gone or its version moved on.
+     */
+    suspend fun applyCaptureMetadata(
+        id: BookmarkId,
+        expectedVersion: VersionStamp,
+        title: String?,
+        summary: String?,
+    ): AppResult<CaptureApplyOutcome> = try {
+        database.withTransaction {
+            val current = database.bookmarkDao().findById(id.value)
+            if (current == null || current.deletedAt != null) {
+                return@withTransaction AppResult.Success(
+                    CaptureApplyOutcome.Rejected(CaptureRejection.BOOKMARK_GONE),
+                )
+            }
+            if (current.toModel().version != expectedVersion) {
+                return@withTransaction AppResult.Success(
+                    CaptureApplyOutcome.Rejected(CaptureRejection.VERSION_MISMATCH),
+                )
+            }
+            val titleChanged = title != null && title != current.title
+            val summaryChanged = summary != null && summary != current.summary
+            if (!titleChanged && !summaryChanged) {
+                return@withTransaction AppResult.Success(CaptureApplyOutcome.Applied(current.toModel().version))
+            }
+            val now = clock()
+            val newRev = if (titleChanged) current.rev + 1 else current.rev
+            val newModifiedAt = if (titleChanged) now else current.modifiedAt
+            database.bookmarkDao().updateCaptureColumns(
+                id = id.value,
+                title = title ?: current.title,
+                summary = summary ?: current.summary,
+                rev = newRev,
+                modifiedAt = newModifiedAt,
+            )
+            val appliedVersion = VersionStamp(newModifiedAt, newRev, writerId)
+            if (titleChanged) {
+                enqueueCaptureUpsert(id, appliedVersion)
+            }
+            AppResult.Success(CaptureApplyOutcome.Applied(appliedVersion))
+        }
+    } catch (cancel: kotlinx.coroutines.CancellationException) {
+        throw cancel
+    } catch (failure: Exception) {
+        AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.UPDATE_BOOKMARK))
+    }
+
+    /**
+     * Applies a fetched article snapshot under the D06 guard. The snapshot file is written first (with a
+     * cheap pre-guard to skip obviously stale targets), then the optional title enrichment + body index
+     * commit in one transaction re-checked against [expectedVersion]. A guarded race leaves the bookmark
+     * untouched; the bookmark is never removed.
+     */
+    suspend fun applyCaptureArticle(
+        id: BookmarkId,
+        expectedVersion: VersionStamp,
+        snapshot: SnapshotWrite,
+        bodyText: String,
+        title: String?,
+    ): AppResult<CaptureApplyOutcome> {
+        val before = database.bookmarkDao().findById(id.value)
+            ?: return AppResult.Success(CaptureApplyOutcome.Rejected(CaptureRejection.BOOKMARK_GONE))
+        if (before.deletedAt != null) {
+            return AppResult.Success(CaptureApplyOutcome.Rejected(CaptureRejection.BOOKMARK_GONE))
+        }
+        if (before.toModel().version != expectedVersion) {
+            return AppResult.Success(CaptureApplyOutcome.Rejected(CaptureRejection.VERSION_MISMATCH))
+        }
+        val store = snapshotStore
+            ?: return AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.SNAPSHOT))
+        val meta = when (val written = store.write(snapshot)) {
+            is AppResult.Failure -> return written
+            is AppResult.Success -> written.value
+        }
+        return try {
+            database.withTransaction {
+                val current = database.bookmarkDao().findById(id.value)
+                if (current == null || current.deletedAt != null) {
+                    return@withTransaction AppResult.Success(
+                        CaptureApplyOutcome.Rejected(CaptureRejection.BOOKMARK_GONE),
+                    )
+                }
+                if (current.toModel().version != expectedVersion) {
+                    return@withTransaction AppResult.Success(
+                        CaptureApplyOutcome.Rejected(CaptureRejection.VERSION_MISMATCH),
+                    )
+                }
+                var newRev = current.rev
+                var newModifiedAt = current.modifiedAt
+                if (title != null && title != current.title) {
+                    val now = clock()
+                    newRev = current.rev + 1
+                    newModifiedAt = now
+                    database.bookmarkDao().updateCaptureColumns(
+                        id = id.value,
+                        title = title,
+                        summary = current.summary,
+                        rev = newRev,
+                        modifiedAt = newModifiedAt,
+                    )
+                    enqueueCaptureUpsert(id, VersionStamp(newModifiedAt, newRev, writerId))
+                }
+                database.bookmarkBodyIndexDao().upsert(
+                    BookmarkBodyIndexEntity(
+                        bookmarkId = id.value,
+                        bodyText = bodyText,
+                        searchText = bodyText.lowercase(java.util.Locale.ROOT),
+                        snapshotHash = meta.contentHash,
+                        indexState = BodyIndexState.READY,
+                    ),
+                )
+                AppResult.Success(CaptureApplyOutcome.Applied(VersionStamp(newModifiedAt, newRev, writerId)))
+            }
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (failure: Exception) {
+            AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.SNAPSHOT))
+        }
+    }
+
+    private suspend fun enqueueCaptureUpsert(id: BookmarkId, version: VersionStamp) {
+        enqueueOutboxIfAuthorized(
+            source = WriteSource.LOCAL_USER,
+            operationId = OperationId("capture:${id.value}:${version.modifiedAt}:${version.rev}"),
+            drafts = listOf(OutboxDraft(SyncEntityType.BOOKMARK, id.value, OutboxKind.UPSERT, version)),
+        )
+    }
 
     // endregion
 

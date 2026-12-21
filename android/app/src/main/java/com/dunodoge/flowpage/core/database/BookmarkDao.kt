@@ -105,6 +105,21 @@ internal abstract class BookmarkDao {
         purgeAfter: Long?,
     )
 
+    /**
+     * Post-commit capture enrichment (task 4.5): writes the fallback-aware title (foundation/sync column)
+     * and the local-only [summary] together. Callers pass a version-bumped [rev]/[modifiedAt] only when the
+     * title changed; a summary-only update keeps the current version. Other columns (url/folder/deleted)
+     * are intentionally untouched so a capture can never mutate identity or existence.
+     */
+    @Query("UPDATE bookmarks SET title = :title, summary = :summary, rev = :rev, modifiedAt = :modifiedAt WHERE id = :id")
+    abstract suspend fun updateCaptureColumns(
+        id: String,
+        title: String,
+        summary: String?,
+        rev: Long,
+        modifiedAt: Long,
+    )
+
     @Query("DELETE FROM bookmarks WHERE id = :id")
     abstract suspend fun deleteById(id: String)
 }

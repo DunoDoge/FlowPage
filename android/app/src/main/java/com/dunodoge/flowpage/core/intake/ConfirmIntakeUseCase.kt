@@ -67,7 +67,7 @@ class ConfirmIntakeUseCase(
         }
         val draft = BookmarkDraft(
             rawUrl = item.normalizedUrl.value,
-            title = fallbackTitle(item.normalizedUrl.value),
+            title = FallbackTitles.of(item.normalizedUrl.value),
         )
         return when (val result = repository.saveBookmark(draft, operationId)) {
             is AppResult.Success -> when (result.value) {
@@ -79,7 +79,4 @@ class ConfirmIntakeUseCase(
         }
     }
 
-    /** Domain-or-URL fallback title used until post-commit capture enriches it (task 4.5). */
-    private fun fallbackTitle(url: String): String =
-        url.substringAfter("://").substringBefore('/').ifBlank { url }
 }
