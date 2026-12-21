@@ -12,16 +12,23 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.unit.Density
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.dunodoge.flowpage.core.contracts.AppError
+import com.dunodoge.flowpage.core.contracts.Connectivity
 import com.dunodoge.flowpage.core.contracts.ExistingBookmarkLocation
 import com.dunodoge.flowpage.core.contracts.IntakeDraft
 import com.dunodoge.flowpage.core.contracts.IntakeDraftStatus
 import com.dunodoge.flowpage.core.contracts.IntakeItem
 import com.dunodoge.flowpage.core.contracts.IntakeSource
 import com.dunodoge.flowpage.core.contracts.IntakeValidation
+import com.dunodoge.flowpage.core.model.AppErrorCode
+import com.dunodoge.flowpage.core.model.BookmarkId
 import com.dunodoge.flowpage.core.model.DraftId
 import com.dunodoge.flowpage.core.model.IntakeItemId
 import com.dunodoge.flowpage.core.model.NormalizedUrl
+import com.dunodoge.flowpage.core.model.VersionStamp
+import com.dunodoge.flowpage.core.model.WriterId
 import com.dunodoge.flowpage.core.ui.theme.FlowPageTheme
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -63,7 +70,13 @@ class IntakeScreenTest {
         status = IntakeDraftStatus.READY,
     )
 
-    private fun render(state: IntakeUiState, fontScale: Float = 1f, onPaste: (() -> Unit)? = null) {
+    private fun render(
+        state: IntakeUiState,
+        fontScale: Float = 1f,
+        onPaste: (() -> Unit)? = null,
+        onRetryCapture: (IntakeItemId) -> Unit = {},
+        onOpenOriginal: (String) -> Unit = {},
+    ) {
         composeTestRule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(density = 1f, fontScale = fontScale)) {
                 FlowPageTheme {
@@ -78,11 +91,31 @@ class IntakeScreenTest {
                         onCancel = {},
                         onComplete = {},
                         onPaste = onPaste,
+                        onRetryCapture = onRetryCapture,
+                        onOpenOriginal = onOpenOriginal,
                     )
                 }
             }
         }
     }
+
+    private fun saved(
+        id: String,
+        status: IntakeEnrichmentStatus,
+        url: String = "https://example.com/a",
+    ): IntakeSavedItem = IntakeSavedItem(
+        itemId = IntakeItemId(id),
+        bookmarkId = BookmarkId("bm-$id"),
+        version = VersionStamp(1, 1, WriterId("w")),
+        url = url,
+        fallbackTitle = "example.com",
+        status = status,
+        error = if (status == IntakeEnrichmentStatus.FAILED) {
+            AppError(AppErrorCode.REMOTE_PROTOCOL_ERROR)
+        } else {
+            null
+        },
+    )
 
     @Test
     fun pasteActionIsShownWhenClipboardEntryProvided() {
@@ -205,5 +238,105 @@ class IntakeScreenTest {
             fontScale = 2f,
         )
         composeTestRule.onNodeWithTag("intake.confirm").assertIsDisplayed()
+    }
+
+    // --- 4.10 offline / capture-failure / local-save-failure UI -----------------------------------
+
+    @Test
+    fun offlineBannerIsShownOnEditingPhase() {
+        render(IntakeUiState.Editing(rawInput = "", connectivity = Connectivity.OFFLINE))
+        composeTestRule.onNodeWithTag("intake.offline").assertIsDisplayed()
+    }
+
+    @Test
+    fun pendingEnrichmentResultShowsRetryAndOfflineNotice() {
+        val result = IntakeResult(
+            total = 1,
+            newCount = 1,
+            existingCount = 0,
+            invalidCount = 0,
+            failedCount = 0,
+            failedItemIds = emptyList(),
+            savedItems = listOf(saved("item-0", IntakeEnrichmentStatus.PENDING)),
+        )
+        render(IntakeUiState.Result(result, connectivity = Connectivity.OFFLINE))
+
+        composeTestRule.onNodeWithTag("intake.result.offline").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("intake.saved.status.item-0").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("intake.saved.retryCapture.item-0").assertIsDisplayed()
+        composeTestRule.onNodeWithText("已保存 · 元数据待获取").assertIsDisplayed()
+    }
+
+    @Test
+    fun failedEnrichmentResultOffersOpenOriginalAndRetryWithFallback() {
+        val result = IntakeResult(
+            total = 1,
+            newCount = 1,
+            existingCount = 0,
+            invalidCount = 0,
+            failedCount = 0,
+            failedItemIds = emptyList(),
+            savedItems = listOf(saved("item-0", IntakeEnrichmentStatus.FAILED)),
+        )
+        render(IntakeUiState.Result(result))
+
+        composeTestRule.onNodeWithTag("intake.saved.status.item-0").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("intake.saved.openOriginal.item-0").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("intake.saved.retryCapture.item-0").assertIsDisplayed()
+        // The readable domain fallback title is rendered, not an empty/exception placeholder.
+        composeTestRule.onNodeWithText("example.com").assertIsDisplayed()
+    }
+
+    @Test
+    fun openOriginalFiresCallbackWithSavedUrl() {
+        val result = IntakeResult(
+            total = 1,
+            newCount = 1,
+            existingCount = 0,
+            invalidCount = 0,
+            failedCount = 0,
+            failedItemIds = emptyList(),
+            savedItems = listOf(saved("item-0", IntakeEnrichmentStatus.FAILED, url = "https://news.example.com/story")),
+        )
+        var openedUrl: String? = null
+        render(IntakeUiState.Result(result), onOpenOriginal = { openedUrl = it })
+
+        composeTestRule.onNodeWithTag("intake.saved.openOriginal.item-0").performClick()
+        assertEquals("https://news.example.com/story", openedUrl)
+    }
+
+    @Test
+    fun retryCaptureFiresCallbackWithItemId() {
+        val result = IntakeResult(
+            total = 1,
+            newCount = 1,
+            existingCount = 0,
+            invalidCount = 0,
+            failedCount = 0,
+            failedItemIds = emptyList(),
+            savedItems = listOf(saved("item-0", IntakeEnrichmentStatus.PENDING)),
+        )
+        var retried: IntakeItemId? = null
+        render(IntakeUiState.Result(result), onRetryCapture = { retried = it })
+
+        composeTestRule.onNodeWithTag("intake.saved.retryCapture.item-0").performClick()
+        assertEquals(IntakeItemId("item-0"), retried)
+    }
+
+    @Test
+    fun localSaveFailureResultShowsUncollectedBannerAndRetry() {
+        val result = IntakeResult(
+            total = 1,
+            newCount = 0,
+            existingCount = 0,
+            invalidCount = 0,
+            failedCount = 1,
+            failedItemIds = listOf(IntakeItemId("item-0")),
+        )
+        render(IntakeUiState.Result(result))
+
+        composeTestRule.onNodeWithTag("intake.result.failedBanner").assertIsDisplayed()
+        composeTestRule.onNodeWithText("未收藏", substring = true).assertIsDisplayed()
+        composeTestRule.onNodeWithTag("intake.retryFailed").assertIsDisplayed()
     }
 }
