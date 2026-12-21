@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import com.dunodoge.flowpage.core.contracts.AppError
 import com.dunodoge.flowpage.core.contracts.AppResult
+import com.dunodoge.flowpage.core.contracts.CaptureUseCase
 import com.dunodoge.flowpage.core.contracts.DraftStore
 import com.dunodoge.flowpage.core.contracts.IntakeUseCases
 import com.dunodoge.flowpage.core.contracts.LibraryRepository
@@ -13,12 +14,22 @@ import com.dunodoge.flowpage.core.contracts.SyncEngine
 import com.dunodoge.flowpage.core.datastore.PreferencesSettingsRepository
 import com.dunodoge.flowpage.core.files.FileDraftStore
 import com.dunodoge.flowpage.core.intake.ConfirmIntakeUseCase
+import com.dunodoge.flowpage.core.intake.DefaultCaptureUseCase
 import com.dunodoge.flowpage.core.intake.DefaultIntakeUseCases
 import com.dunodoge.flowpage.core.intake.ExplicitHttpLinkExtractor
+import com.dunodoge.flowpage.core.intake.ExtractionProviderRegistry
+import com.dunodoge.flowpage.core.intake.HttpPageMetadataFetcher
+import com.dunodoge.flowpage.core.intake.IntakePreviewUseCase
+import com.dunodoge.flowpage.core.intake.PageMetadataFetcher
 import com.dunodoge.flowpage.core.intake.PrepareIntakeUseCase
+import com.dunodoge.flowpage.core.library.CaptureBookmarkStore
 import com.dunodoge.flowpage.core.library.LocalDataModule
+import com.dunodoge.flowpage.core.library.RoomCaptureBookmarkStore
 import com.dunodoge.flowpage.core.model.AppErrorCode
 import com.dunodoge.flowpage.core.model.WriterId
+import com.dunodoge.flowpage.core.network.HttpTransport
+import com.dunodoge.flowpage.core.network.HttpTransportConfig
+import com.dunodoge.flowpage.core.network.OkHttpTransport
 import com.dunodoge.flowpage.core.security.KeystoreCredentialStore
 import com.dunodoge.flowpage.core.sync.DefaultSyncEngine
 import com.dunodoge.flowpage.core.sync.RoomSyncLocalSource
@@ -81,6 +92,61 @@ class AppContainer(application: Application) {
         DefaultIntakeUseCases(prepareUseCase = prepareIntakeUseCase, confirmUseCase = confirmIntakeUseCase)
     }
 
+    /**
+     * Read-only preview duplicate detection for the intake screen (task 4.3/4.6): annotates each OK
+     * item with the current location of an already-existing bookmark. Confirmation re-reads Room, so
+     * this annotation is a preview only and never used to write.
+     */
+    val intakePreviewUseCase: IntakePreviewUseCase by lazy {
+        IntakePreviewUseCase(draftStore = draftStore, repository = libraryRepository)
+    }
+
+    /**
+     * Credential-free HTTP transport for fetching ordinary public web pages (metadata capture, task
+     * 4.5). It follows redirects, installs no Authorization and no same-origin guard, and applies a
+     * bounded response size. It MUST NOT be the WebDAV client — that one carries credentials and is
+     * forbidden from following redirects, so it can neither fetch arbitrary pages nor safely be reused.
+     */
+    private val pageFetchTransport: HttpTransport by lazy {
+        OkHttpTransport.createForPageFetch(
+            config = HttpTransportConfig(
+                connectTimeoutMillis = 15_000L,
+                readTimeoutMillis = 30_000L,
+                maxResponseBytes = 8L * 1024L * 1024L,
+            ),
+        )
+    }
+
+    /** Generic page metadata reader (title/description) over [pageFetchTransport]. */
+    val pageMetadataFetcher: PageMetadataFetcher by lazy { HttpPageMetadataFetcher(pageFetchTransport) }
+
+    /**
+     * Verified extraction-provider registry (task 4.5). Empty in production until B-05 verifies a
+     * provider for a content-matrix row; an empty registry exposes no extraction (ARTICLE capture is
+     * Unsupported) rather than faking success.
+     */
+    val extractionProviderRegistry: ExtractionProviderRegistry by lazy {
+        ExtractionProviderRegistry(providers = emptyList())
+    }
+
+    /** Capture store sharing the local database + snapshot store through the single write coordinator. */
+    private val captureBookmarkStore: CaptureBookmarkStore by lazy {
+        RoomCaptureBookmarkStore.create(
+            database = localData.database,
+            writerId = WriterId("app-capture-writer"),
+            snapshotStore = localData.snapshotStore,
+        )
+    }
+
+    /** Post-commit metadata/article capture (task 4.5); enriches an already-saved bookmark, never rolls it back. */
+    val captureUseCase: CaptureUseCase by lazy {
+        DefaultCaptureUseCase(
+            store = captureBookmarkStore,
+            metadataFetcher = pageMetadataFetcher,
+            providers = extractionProviderRegistry,
+        )
+    }
+
     /** Real DataStore-backed settings repository (single source of device preferences). */
     val settingsRepository: SettingsRepository by lazy { PreferencesSettingsRepository.create(applicationContext) }
 
@@ -124,6 +190,8 @@ class AppContainer(application: Application) {
             localData = localData,
             syncEngine = syncEngine,
             syncConnectionStore = syncConnectionStore,
+            intakeUseCases = intakeUseCases,
+            intakePreviewUseCase = intakePreviewUseCase,
         )
     }
 

@@ -123,5 +123,14 @@ class OkHttpTransport(
             client = OkHttpClientFactory.create(config, trustedOrigin, logger),
             maxResponseBytes = config.maxResponseBytes,
         )
+
+        /** Credential-free transport for public page fetches (redirects followed, response size capped). */
+        fun createForPageFetch(
+            config: HttpTransportConfig,
+            logger: HttpLogger = HttpLogger.NONE,
+        ): OkHttpTransport = OkHttpTransport(
+            client = OkHttpClientFactory.createForPageFetch(config, logger),
+            maxResponseBytes = config.maxResponseBytes,
+        )
     }
 }

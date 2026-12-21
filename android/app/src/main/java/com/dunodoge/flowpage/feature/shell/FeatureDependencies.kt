@@ -1,9 +1,11 @@
 package com.dunodoge.flowpage.feature.shell
 
 import com.dunodoge.flowpage.core.contracts.Connectivity
+import com.dunodoge.flowpage.core.contracts.IntakeUseCases
 import com.dunodoge.flowpage.core.contracts.LibraryRepository
 import com.dunodoge.flowpage.core.contracts.SettingsRepository
 import com.dunodoge.flowpage.core.contracts.SyncEngine
+import com.dunodoge.flowpage.core.intake.IntakePreviewUseCase
 import com.dunodoge.flowpage.core.library.LocalDataModule
 import com.dunodoge.flowpage.core.sync.SyncConnectionStore
 import com.dunodoge.flowpage.feature.common.MutableConnectivitySource
@@ -33,6 +35,14 @@ class FeatureDependencies(
      * root always supplies the real store.
      */
     val syncConnectionStore: SyncConnectionStore? = null,
+    /**
+     * Unified intake use cases (prepare/remove/confirm/cancel) consumed by the intake screen (tasks
+     * 4.6/4.7). Null only for in-memory UI tests that never navigate to the intake screen; the
+     * production composition root always supplies the real use cases.
+     */
+    val intakeUseCases: IntakeUseCases? = null,
+    /** Read-only preview duplicate detection used by the intake screen (task 4.3/4.6). */
+    val intakePreviewUseCase: IntakePreviewUseCase? = null,
 ) {
     companion object {
         /** Real assembly: real repositories + the caller-supplied real sync engine. */
@@ -42,6 +52,8 @@ class FeatureDependencies(
             syncEngine: SyncEngine,
             localData: LocalDataModule? = null,
             syncConnectionStore: SyncConnectionStore? = null,
+            intakeUseCases: IntakeUseCases? = null,
+            intakePreviewUseCase: IntakePreviewUseCase? = null,
         ): FeatureDependencies = FeatureDependencies(
             libraryRepository = libraryRepository,
             settingsRepository = settingsRepository,
@@ -50,6 +62,8 @@ class FeatureDependencies(
             permissionGateway = PermissionGateway.foundation(),
             localData = localData,
             syncConnectionStore = syncConnectionStore,
+            intakeUseCases = intakeUseCases,
+            intakePreviewUseCase = intakePreviewUseCase,
         )
     }
 }
