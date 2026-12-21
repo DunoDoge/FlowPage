@@ -132,33 +132,22 @@ private class RoomBatchTransaction(
 ) : BatchTransaction {
 
     override suspend fun applyInSavepoint(id: BookmarkId, command: BatchBookmarkCommand): ItemOutcome {
-        // SAVEPOINT/RELEASE/ROLLBACK TO are transaction-control statements Room has no API for, so they
-        // are issued on the SAME SupportSQLiteDatabase the surrounding Room transaction is running on.
-        // A savepoint is the only way to roll back one item's writes (row + outbox) without aborting the
-        // batch; it is deliberately scoped to the transaction boundary, never to a data query.
-        val db = database.openHelper.writableDatabase
-        db.execSQL(SAVEPOINT_START)
+        // Per-item isolation uses Room's native NESTED `withTransaction`. Running `database.withTransaction`
+        // inside the enclosing batch `withTransaction` re-enters via the existing TransactionElement and,
+        // because the DB is already in a transaction on this thread, `beginTransaction()` opens a real
+        // SQLite SAVEPOINT; the nested block commits/rolls back only that savepoint. So a failing item is
+        // rolled back alone (row + version + outbox) while the outer batch keeps going and commits once.
+        // (This replaces the previous raw `execSQL("SAVEPOINT …")`, whose release bypassed Room's session
+        // stack and corrupted the enclosing commit, losing later items — observed on device.)
         return try {
-            val outcome = applyOne(id, command)
-            db.execSQL(SAVEPOINT_RELEASE)
-            outcome
+            database.withTransaction { applyOne(id, command) }
         } catch (cancel: CancellationException) {
-            runCatching { rollbackSavepoint(db) }
             throw cancel
         } catch (itemFailure: BatchItemFailure) {
-            rollbackSavepoint(db)
             ItemOutcome(BatchItemStatus.FAILED, itemFailure.code)
         } catch (failure: Exception) {
-            rollbackSavepoint(db)
             ItemOutcome(BatchItemStatus.FAILED, AppErrorCode.LOCAL_WRITE_FAILED)
         }
-    }
-
-    private fun rollbackSavepoint(db: androidx.sqlite.db.SupportSQLiteDatabase) {
-        // If this itself throws, the transaction is no longer recoverable: let it propagate so the outer
-        // transaction rolls back and the coordinator reports no item as success (design D10).
-        db.execSQL(SAVEPOINT_ROLLBACK)
-        db.execSQL(SAVEPOINT_RELEASE)
     }
 
     private suspend fun applyOne(id: BookmarkId, command: BatchBookmarkCommand): ItemOutcome {
@@ -209,9 +198,4 @@ private class RoomBatchTransaction(
         database.bookmarkDao().updateBusinessState(current.id, readState, starred, archived)
     }
 
-    private companion object {
-        const val SAVEPOINT_START = "SAVEPOINT fp_batch_item"
-        const val SAVEPOINT_RELEASE = "RELEASE SAVEPOINT fp_batch_item"
-        const val SAVEPOINT_ROLLBACK = "ROLLBACK TO SAVEPOINT fp_batch_item"
-    }
 }
