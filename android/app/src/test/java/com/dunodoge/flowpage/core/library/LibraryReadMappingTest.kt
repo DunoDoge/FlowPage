@@ -34,6 +34,7 @@ class LibraryReadMappingTest {
             writerId = "w",
             deletedAt = null,
             purgeAfter = null,
+            createdAt = modifiedAt,
         )
 
     /** A row carrying the persisted sort keys (task 5.2) for the exhaustive ordering tests. */
@@ -110,10 +111,17 @@ class LibraryReadMappingTest {
     }
 
     @Test
-    fun missingCreatedAtFallsBackToModifiedAt() {
-        val rows = listOf(row("x", createdAt = 0, modifiedAt = 5), row("y", createdAt = 0, modifiedAt = 9))
-        // A pre-v3/remote row without a stamp still orders deterministically on modifiedAt.
-        assertEquals(listOf("y", "x"), sortBookmarks(rows, SortOrder.LATEST).map { it.id })
+    fun zeroCreatedAtIsOrderedAsRawTimestampNotByModifiedAt() {
+        // createdAt == 0 is a genuine (oldest) stamp and must NOT fall back to modifiedAt, so the
+        // in-memory order matches the SQL keyset (raw createdAt). a/b tie at 0 -> id asc; c(createdAt=5)
+        // is newest. The old 0 -> modifiedAt fallback would have put b(50) before a(100) in LATEST.
+        val rows = listOf(
+            row("a", createdAt = 0, modifiedAt = 100),
+            row("b", createdAt = 0, modifiedAt = 50),
+            row("c", createdAt = 5, modifiedAt = 1),
+        )
+        assertEquals(listOf("c", "a", "b"), sortBookmarks(rows, SortOrder.LATEST).map { it.id })
+        assertEquals(listOf("a", "b", "c"), sortBookmarks(rows, SortOrder.EARLIEST).map { it.id })
     }
 
     @Test

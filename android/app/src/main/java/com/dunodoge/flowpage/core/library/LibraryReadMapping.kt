@@ -14,10 +14,16 @@ internal fun bookmarkDomain(url: String): String =
     url.substringAfter("://").substringBefore('/').lowercase(Locale.ROOT)
 
 /**
- * Total order for the four sort modes (design D07 / task 5.2), every one tie-broken by the stable
+ * Total order for the four sort modes (design D07 / task 5.2 / 5.4), every one tie-broken by the stable
  * bookmark id so the sequence is fully deterministic:
- * - LATEST / EARLIEST: by the stable first-collected [BookmarkEntity.createdAt] (not `modifiedAt`, which
- *   moves on every edit); a pre-v3 or remote row without a stamp falls back to `modifiedAt`.
+ * - LATEST / EARLIEST: by the raw, persisted [BookmarkEntity.createdAt] (first-collected time) — NOT
+ *   `modifiedAt` (which moves on every edit) and NOT a sort-time fallback. Using the raw column keeps this
+ *   in-memory order identical to the SQL keyset `ORDER BY` in `LibraryPagingSql` (`createdAt DESC|ASC,
+ *   id ASC`), so the paged SQL result and this list can never diverge — including at the `createdAt == 0`
+ *   boundary, where a sort-time `0 -> modifiedAt` fallback would silently order rows differently than SQL.
+ *   The write path guarantees a non-zero `createdAt` (see `LibraryWriteCoordinator.save` and
+ *   `RoomSyncLocalStore`); a legacy `0` is ordered as the genuine oldest stamp rather than rewritten
+ *   during sort, so memory and SQL stay in lock-step.
  * - TITLE: by the persisted ICU4J [BookmarkEntity.titleSortKey], with the `#` bucket (digits/symbols/
  *   other) pushed to the end via [BookmarkEntity.titleInitial] so A–Z groups precede it.
  * - DOMAIN: by the persisted ICU4J [BookmarkEntity.domainSortKey].
@@ -27,10 +33,10 @@ internal fun bookmarkDomain(url: String): String =
 internal fun sortBookmarks(entities: List<BookmarkEntity>, order: SortOrder): List<BookmarkEntity> =
     when (order) {
         SortOrder.LATEST -> entities.sortedWith(
-            compareByDescending<BookmarkEntity> { it.effectiveCreatedAt() }.thenBy { it.id },
+            compareByDescending<BookmarkEntity> { it.createdAt }.thenBy { it.id },
         )
         SortOrder.EARLIEST -> entities.sortedWith(
-            compareBy<BookmarkEntity> { it.effectiveCreatedAt() }.thenBy { it.id },
+            compareBy<BookmarkEntity> { it.createdAt }.thenBy { it.id },
         )
         SortOrder.TITLE -> entities.sortedWith(
             compareBy<BookmarkEntity> { it.titleInitial == HASH_INITIAL }
@@ -43,9 +49,6 @@ internal fun sortBookmarks(entities: List<BookmarkEntity>, order: SortOrder): Li
     }
 
 private const val HASH_INITIAL = "#"
-
-/** Stable first-collected time; a row without a v3 stamp (legacy/remote) falls back to `modifiedAt`. */
-private fun BookmarkEntity.effectiveCreatedAt(): Long = if (createdAt != 0L) createdAt else modifiedAt
 
 /**
  * Flattens a parent/child folder forest into a depth-ordered list for the sidebar. Only non-deleted

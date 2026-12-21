@@ -108,7 +108,9 @@ class RoomSyncLocalStore(
             is RemoteEntityPayload.Bookmark -> {
                 // Derive the ordering keys at import time too, so a remotely-created bookmark is
                 // sortable immediately (a remote row carries no local derived columns). createdAt takes
-                // the remote version time — a remote row has no separate first-collected stamp.
+                // the remote version time — a remote row has no separate first-collected stamp. Guard the
+                // write path (task 5.4 fix) so a malformed remote `modifiedAt == 0` still stores a
+                // non-zero first-collected stamp instead of ordering itself at the epoch.
                 val keys = BookmarkSortKeys.of(payload.value.title, payload.value.url)
                 val entity = BookmarkEntity(
                     id = record.entityId,
@@ -123,7 +125,7 @@ class RoomSyncLocalStore(
                     titleInitial = keys.titleInitial,
                     titleSortKey = keys.titleSortKey,
                     domainSortKey = keys.domainSortKey,
-                    createdAt = record.version.modifiedAt,
+                    createdAt = record.version.modifiedAt.takeIf { it != 0L } ?: clock(),
                 )
                 upsertBookmark(entity)
             }
