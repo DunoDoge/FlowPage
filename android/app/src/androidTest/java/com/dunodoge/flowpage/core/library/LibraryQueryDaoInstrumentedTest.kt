@@ -95,6 +95,9 @@ class LibraryQueryDaoInstrumentedTest {
         readState = readState,
         starred = starred,
         archived = archived,
+        // First-collected stamp doubles as the ordering key for LATEST/EARLIEST (task 5.4 fix); the
+        // fixtures below express order through `modifiedAt`, so pin createdAt to it (no sort-time fallback).
+        createdAt = modifiedAt,
     )
 
     private fun seedBookmarksAndTags() = runBlocking {
