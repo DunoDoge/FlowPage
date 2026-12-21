@@ -82,5 +82,32 @@ internal object DatabaseMigrations {
         }
     }
 
-    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
+    /**
+     * v3 -> v4: keyset pagination sort indexes (design D08 / task 5.4). Purely additive — no column or
+     * row change. Each index mirrors a `LibraryPagingSql` ORDER BY so a page is an index range scan
+     * instead of a full table scan + temp sort. Column order and ASC/DESC mirror the KSP-exported
+     * `4.json` exactly so Room's migration validation passes.
+     */
+    val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_bookmarks_sort_latest` " +
+                    "ON `bookmarks` (`createdAt` DESC, `id` ASC)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_bookmarks_sort_earliest` " +
+                    "ON `bookmarks` (`createdAt` ASC, `id` ASC)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_bookmarks_sort_title` " +
+                    "ON `bookmarks` (`titleInitial`, `titleSortKey`, `id`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_bookmarks_sort_domain` " +
+                    "ON `bookmarks` (`domainSortKey`, `id`)",
+            )
+        }
+    }
+
+    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
 }

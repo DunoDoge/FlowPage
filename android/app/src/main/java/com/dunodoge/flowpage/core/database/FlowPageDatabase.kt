@@ -6,7 +6,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 
 /** Current on-device schema version. Starts at 1; every bump adds a [DatabaseMigrations] entry. */
-const val FLOWPAGE_DATABASE_VERSION: Int = 3
+const val FLOWPAGE_DATABASE_VERSION: Int = 4
 
 /** On-device database file name. */
 const val FLOWPAGE_DATABASE_NAME: String = "flowpage.db"

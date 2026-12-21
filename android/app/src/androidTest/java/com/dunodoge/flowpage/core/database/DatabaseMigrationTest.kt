@@ -165,4 +165,49 @@ class DatabaseMigrationTest {
         }
         migrated.close()
     }
+
+    @Test
+    fun exportedSchemaValidatesAtVersionFour() {
+        helper.createDatabase(testDatabaseName, 1).close()
+        helper.runMigrationsAndValidate(
+            testDatabaseName,
+            4,
+            true,
+            DatabaseMigrations.MIGRATION_1_2,
+            DatabaseMigrations.MIGRATION_2_3,
+            DatabaseMigrations.MIGRATION_3_4,
+        ).close()
+    }
+
+    /**
+     * v3 -> v4 additive migration (task 5.4): existing rows are untouched and the four keyset sort
+     * indexes are created with the exact ASC/DESC order the pagination ORDER BY relies on.
+     */
+    @Test
+    fun migratesVersion3ToVersion4AddsSortIndexes() {
+        val db = helper.createDatabase(testDatabaseName, 3)
+        db.execSQL(
+            "INSERT INTO bookmarks (id, url, title, folderId, rev, modifiedAt, writerId, deletedAt, purgeAfter) " +
+                "VALUES ('b1', 'https://example.com/a', 'A', NULL, 1, 1, 'writer', NULL, NULL)",
+        )
+        db.close()
+
+        val migrated = helper.runMigrationsAndValidate(testDatabaseName, 4, true, DatabaseMigrations.MIGRATION_3_4)
+        val names = mutableSetOf<String>()
+        migrated.query(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'bookmarks'",
+        ).use { c ->
+            while (c.moveToNext()) names += c.getString(0)
+        }
+        assertTrue(names.contains("index_bookmarks_sort_latest"))
+        assertTrue(names.contains("index_bookmarks_sort_earliest"))
+        assertTrue(names.contains("index_bookmarks_sort_title"))
+        assertTrue(names.contains("index_bookmarks_sort_domain"))
+        // Data preserved through the additive index-only migration.
+        migrated.query("SELECT title FROM bookmarks WHERE id = 'b1'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("A", c.getString(0))
+        }
+        migrated.close()
+    }
 }
