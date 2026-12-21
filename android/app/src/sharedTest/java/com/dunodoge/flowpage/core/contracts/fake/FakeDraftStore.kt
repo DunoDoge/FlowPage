@@ -28,4 +28,7 @@ class FakeDraftStore : DraftStore {
 
     /** Test helper: current stored draft count. */
     fun size(): Int = drafts.size
+
+    /** Test helper: the most recently saved draft (insertion order), or null when none. */
+    fun latest(): IntakeDraft? = drafts.values.lastOrNull()
 }

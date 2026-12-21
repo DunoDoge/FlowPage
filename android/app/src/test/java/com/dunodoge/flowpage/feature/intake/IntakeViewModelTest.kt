@@ -3,6 +3,7 @@ package com.dunodoge.flowpage.feature.intake
 import androidx.lifecycle.SavedStateHandle
 import com.dunodoge.flowpage.core.contracts.AppResult
 import com.dunodoge.flowpage.core.contracts.IntakeItemOutcome
+import com.dunodoge.flowpage.core.contracts.IntakeSource
 import com.dunodoge.flowpage.core.contracts.fake.FakeDraftStore
 import com.dunodoge.flowpage.core.contracts.fake.FakeLibraryRepository
 import com.dunodoge.flowpage.core.intake.ConfirmIntakeUseCase
@@ -52,14 +53,18 @@ class IntakeViewModelTest {
         val preview = IntakePreviewUseCase(draftStore = draftStore, repository = library)
         private var seq = 0
 
-        fun newViewModel(dispatcher: CoroutineDispatcher, handle: SavedStateHandle = SavedStateHandle()): IntakeViewModel =
-            IntakeViewModel(
-                savedStateHandle = handle,
-                intakeUseCases = intake,
-                previewUseCase = preview,
-                workDispatcher = dispatcher,
-                idGenerator = { "batch-${++seq}" },
-            )
+        fun newViewModel(
+            dispatcher: CoroutineDispatcher,
+            handle: SavedStateHandle = SavedStateHandle(),
+            clipboardReader: (() -> String?)? = null,
+        ): IntakeViewModel = IntakeViewModel(
+            savedStateHandle = handle,
+            intakeUseCases = intake,
+            previewUseCase = preview,
+            workDispatcher = dispatcher,
+            idGenerator = { "batch-${++seq}" },
+            clipboardReader = clipboardReader,
+        )
     }
 
     private fun normalized(value: String): String =
@@ -284,5 +289,69 @@ class IntakeViewModelTest {
         snapshot = snapshot.withOutcome(IntakeItemOutcome.INVALID)
         snapshot = snapshot.withOutcome(IntakeItemOutcome.FAILED)
         assertEquals(4, snapshot.newCount + snapshot.existingCount + snapshot.invalidCount + snapshot.failedCount)
+    }
+
+    @Test
+    fun externalLaunchRunsSamePipelineAndRecordsSource() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val pipeline = Pipeline()
+        val viewModel = pipeline.newViewModel(dispatcher)
+
+        viewModel.applyExternalLaunch(IntakeSource.EXTERNAL, "https://example.com/ext")
+
+        val preview = viewModel.uiState.value as IntakeUiState.Preview
+        assertEquals(1, preview.validCount)
+        // Same prepare pipeline is used; the draft carries the external source (nothing written yet).
+        assertEquals(IntakeSource.EXTERNAL, pipeline.draftStore.latest()?.source)
+        assertEquals(0, pipeline.library.committedBookmarkCount())
+
+        viewModel.onConfirm()
+        assertEquals(1, pipeline.library.committedBookmarkCount())
+    }
+
+    @Test
+    fun pasteWithNoClipboardLeavesInputAndReportsIssue() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val pipeline = Pipeline()
+        val viewModel = pipeline.newViewModel(dispatcher, clipboardReader = { null })
+
+        viewModel.onInputChange("已输入内容")
+        viewModel.onPaste()
+
+        val editing = viewModel.uiState.value as IntakeUiState.Editing
+        assertEquals(IntakeInputIssue.CLIPBOARD_UNAVAILABLE, editing.issue)
+        // A failed read never clobbers what the user already typed and never writes.
+        assertEquals("已输入内容", editing.rawInput)
+        assertEquals(0, pipeline.library.committedBookmarkCount())
+    }
+
+    @Test
+    fun pasteWithLinkPreviewsUnderPasteSource() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val pipeline = Pipeline()
+        val viewModel = pipeline.newViewModel(dispatcher, clipboardReader = { "https://example.com/paste" })
+
+        viewModel.onPaste()
+
+        assertTrue(viewModel.uiState.value is IntakeUiState.Preview)
+        assertEquals(IntakeSource.PASTE, pipeline.draftStore.latest()?.source)
+        assertEquals(0, pipeline.library.committedBookmarkCount())
+    }
+
+    @Test
+    fun pasteWithNonLinkTextIsRejectedWithoutWriting() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val pipeline = Pipeline()
+        val viewModel = pipeline.newViewModel(dispatcher, clipboardReader = { "只是普通文字，没有链接" })
+
+        viewModel.onPaste()
+
+        val editing = viewModel.uiState.value as IntakeUiState.Editing
+        assertEquals(IntakeInputIssue.NO_SAFE_URL, editing.issue)
+        assertEquals(0, pipeline.library.committedBookmarkCount())
     }
 }

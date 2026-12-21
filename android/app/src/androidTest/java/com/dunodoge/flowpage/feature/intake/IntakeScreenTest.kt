@@ -63,7 +63,7 @@ class IntakeScreenTest {
         status = IntakeDraftStatus.READY,
     )
 
-    private fun render(state: IntakeUiState, fontScale: Float = 1f) {
+    private fun render(state: IntakeUiState, fontScale: Float = 1f, onPaste: (() -> Unit)? = null) {
         composeTestRule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(density = 1f, fontScale = fontScale)) {
                 FlowPageTheme {
@@ -77,10 +77,23 @@ class IntakeScreenTest {
                         onBackToEdit = {},
                         onCancel = {},
                         onComplete = {},
+                        onPaste = onPaste,
                     )
                 }
             }
         }
+    }
+
+    @Test
+    fun pasteActionIsShownWhenClipboardEntryProvided() {
+        render(IntakeUiState.Editing(rawInput = ""), onPaste = {})
+        composeTestRule.onNodeWithTag("intake.paste").assertIsDisplayed()
+    }
+
+    @Test
+    fun pasteActionHiddenWhenNoClipboardEntry() {
+        render(IntakeUiState.Editing(rawInput = ""))
+        composeTestRule.onNodeWithTag("intake.paste").assertDoesNotExist()
     }
 
     @Test
