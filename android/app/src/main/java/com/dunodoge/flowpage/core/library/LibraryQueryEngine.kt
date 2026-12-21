@@ -29,12 +29,17 @@ internal object LibraryQueryEngine {
     }
 
     /** Full condition match: smart view AND folder AND tag AND keyword, i.e. their intersection. */
-    fun matches(row: BookmarkEntity, tagIds: Set<String>, query: LibraryQuery): Boolean {
+    fun matches(
+        row: BookmarkEntity,
+        tagIds: Set<String>,
+        query: LibraryQuery,
+        bodyHitIds: Set<String> = emptySet(),
+    ): Boolean {
         if (!matchesSmartView(row, query.filter)) return false
         if (query.folderId != null && row.folderId != query.folderId.value) return false
         if (query.tagId != null && query.tagId.value !in tagIds) return false
         val keyword = query.search?.trim().orEmpty()
-        if (keyword.isNotEmpty() && !matchesKeyword(row, keyword)) return false
+        if (keyword.isNotEmpty() && !matchesKeyword(row, keyword, bodyHitIds)) return false
         return true
     }
 
@@ -42,7 +47,9 @@ internal object LibraryQueryEngine {
         rows: List<BookmarkEntity>,
         tagIdsOf: Map<String, Set<String>>,
         query: LibraryQuery,
-    ): List<BookmarkEntity> = rows.filter { matches(it, tagIdsOf[it.id].orEmpty(), query) }
+        bodyHitIds: Set<String> = emptySet(),
+    ): List<BookmarkEntity> =
+        rows.filter { matches(it, tagIdsOf[it.id].orEmpty(), query, bodyHitIds) }
 
     /**
      * Real per-view counts for the sidebar/smart-view badges (L05): every view is counted under the
@@ -54,10 +61,11 @@ internal object LibraryQueryEngine {
         rows: List<BookmarkEntity>,
         tagIdsOf: Map<String, Set<String>>,
         base: LibraryQuery,
+        bodyHitIds: Set<String> = emptySet(),
     ): LibraryViewCounts {
         fun count(view: LibraryFilter): Int {
             val scoped = base.copy(filter = view)
-            return rows.count { matches(it, tagIdsOf[it.id].orEmpty(), scoped) }
+            return rows.count { matches(it, tagIdsOf[it.id].orEmpty(), scoped, bodyHitIds) }
         }
         return LibraryViewCounts(
             all = count(LibraryFilter.ALL),
@@ -68,8 +76,16 @@ internal object LibraryQueryEngine {
         )
     }
 
-    /** Case-insensitive substring over the metadata fields (title, url, summary, note). */
-    private fun matchesKeyword(row: BookmarkEntity, keyword: String): Boolean =
+    /**
+     * Case-insensitive substring over the metadata fields (title, url, summary, note) OR — for a bookmark
+     * whose indexed body matched the same keyword — [bodyHitIds] (design D09 / L10). Body matching itself
+     * is performed by the escaped SQL query over `bookmark_body_index`; the engine only composes the
+     * "metadata OR body" decision here so view/folder/tag and metadata rules stay in one tested predicate.
+     */
+    private fun matchesKeyword(row: BookmarkEntity, keyword: String, bodyHitIds: Set<String>): Boolean =
+        matchesMetadata(row, keyword) || row.id in bodyHitIds
+
+    private fun matchesMetadata(row: BookmarkEntity, keyword: String): Boolean =
         row.title.contains(keyword, ignoreCase = true) ||
             row.url.contains(keyword, ignoreCase = true) ||
             (row.summary?.contains(keyword, ignoreCase = true) ?: false) ||

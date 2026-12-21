@@ -179,6 +179,17 @@ data class BookmarkSummary(
     val titleInitial: String = "",
     /** ICU4J-folded host sort key (schema v3, task 5.2); always populated for UI grouping/ordering. */
     val domainSortKey: String = "",
+    /**
+     * True when the active keyword matched this bookmark's indexed BODY (not just metadata) (task 5.3 /
+     * L11). The row always carries this marker so the UI can show a distinct "body hit" badge even when
+     * [bodySnippet] could not be produced.
+     */
+    val bodyHit: Boolean = false,
+    /**
+     * Context snippet around the body match, or null when no snippet is available. When null the UI
+     * falls back to [summary] while still honoring [bodyHit] — a failed snippet never drops the hit.
+     */
+    val bodySnippet: String? = null,
 )
 
 /** A folder in the flattened tree with its depth from the root. */

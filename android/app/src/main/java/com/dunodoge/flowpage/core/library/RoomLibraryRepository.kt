@@ -32,9 +32,11 @@ import com.dunodoge.flowpage.core.model.Tag
 import com.dunodoge.flowpage.core.model.TagId
 import com.dunodoge.flowpage.core.model.WriterId
 import com.dunodoge.flowpage.core.text.LinkNormalizer
+import com.dunodoge.flowpage.core.text.SqlLike
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import java.util.Locale
 import java.util.UUID
 
 /**
@@ -59,8 +61,11 @@ class RoomLibraryRepository internal constructor(
      */
     fun observeLibrary(query: LibraryQuery): Flow<List<BookmarkSummary>> =
         observeQuerySnapshot().map { snapshot ->
-            val matched = LibraryQueryEngine.select(snapshot.rows, snapshot.tagIdsOf, query)
-            sortBookmarks(matched, query.sort).map { it.toSummary() }
+            val keyword = query.search?.trim().orEmpty()
+            val bodyHitIds = bodyHitIdsFor(keyword)
+            val bodies = bodyTextsFor(bodyHitIds)
+            val matched = LibraryQueryEngine.select(snapshot.rows, snapshot.tagIdsOf, query, bodyHitIds)
+            sortBookmarks(matched, query.sort).map { it.toSummary(keyword, bodyHitIds, bodies) }
         }
 
     /**
@@ -69,7 +74,9 @@ class RoomLibraryRepository internal constructor(
      */
     fun observeLibraryCounts(query: LibraryQuery): Flow<LibraryCounts> =
         combine(observeQuerySnapshot(), observeCounts()) { snapshot, aggregate ->
-            val matched = LibraryQueryEngine.select(snapshot.rows, snapshot.tagIdsOf, query)
+            val keyword = query.search?.trim().orEmpty()
+            val bodyHitIds = bodyHitIdsFor(keyword)
+            val matched = LibraryQueryEngine.select(snapshot.rows, snapshot.tagIdsOf, query, bodyHitIds)
             LibraryCounts(
                 bookmarkCount = matched.count { it.deletedAt == null },
                 folderCount = aggregate.folderCount,
@@ -84,8 +91,29 @@ class RoomLibraryRepository internal constructor(
      */
     fun observeViewCounts(query: LibraryQuery): Flow<LibraryViewCounts> =
         observeQuerySnapshot().map { snapshot ->
-            LibraryQueryEngine.viewCounts(snapshot.rows, snapshot.tagIdsOf, query)
+            val keyword = query.search?.trim().orEmpty()
+            val bodyHitIds = bodyHitIdsFor(keyword)
+            LibraryQueryEngine.viewCounts(snapshot.rows, snapshot.tagIdsOf, query, bodyHitIds)
         }
+
+    /**
+     * Bookmark ids whose indexed BODY contains [keyword] (task 5.3 / L10). Runs the escaped `LIKE` over
+     * `bookmark_body_index.searchText` (already `Locale.ROOT`-lowercased, so the keyword is folded to
+     * match) — media/URL text never enters that index, so media words cannot match here. Blank keyword
+     * returns no body hits, leaving metadata-only search unaffected.
+     */
+    private suspend fun bodyHitIdsFor(keyword: String): Set<String> {
+        if (keyword.isEmpty()) return emptySet()
+        val pattern = SqlLike.containsPattern(keyword.lowercase(Locale.ROOT))
+        return database.bookmarkBodyIndexDao().searchBookmarkIds(pattern).toSet()
+    }
+
+    /** Original-case body text for the given body-hit ids only (for snippets); empty when none matched. */
+    private suspend fun bodyTextsFor(bodyHitIds: Set<String>): Map<String, String> {
+        if (bodyHitIds.isEmpty()) return emptyMap()
+        return database.bookmarkBodyIndexDao().bodyTextsFor(bodyHitIds.toList())
+            .associate { it.bookmarkId to it.bodyText }
+    }
 
     /** The committed bookmarks (active + trashed) plus their tag links, read straight from Room. */
     private data class QuerySnapshot(
@@ -93,10 +121,16 @@ class RoomLibraryRepository internal constructor(
         val tagIdsOf: Map<String, Set<String>>,
     )
 
+    /**
+     * Combines the bookmark rows, tag links and the body-index stamps. The lightweight body-index flow is
+     * included purely as a change TRIGGER: when a foreground backfill adds/updates index rows the search
+     * re-emits and body results converge (L12) — without it, an index change alone would not refresh.
+     */
     private fun observeQuerySnapshot(): Flow<QuerySnapshot> = combine(
         database.bookmarkDao().observeAll(),
         database.bookmarkTagDao().observeAllLinks(),
-    ) { rows, links ->
+        database.bookmarkBodyIndexDao().observeStamps(),
+    ) { rows, links, _ ->
         QuerySnapshot(
             rows = rows,
             tagIdsOf = links.groupBy({ it.bookmarkId }, { it.tagId }).mapValues { it.value.toSet() },
@@ -219,19 +253,32 @@ class RoomLibraryRepository internal constructor(
 
     // region Mapping
 
-    private fun BookmarkEntity.toSummary(): BookmarkSummary = BookmarkSummary(
-        id = BookmarkId(id),
-        url = NormalizedUrl.requireValid(url),
-        title = title,
-        folderId = folderId?.let(::FolderId),
-        deletedAt = deletedAt,
-        readState = ModelReadState.valueOf(readState.name),
-        starred = starred,
-        archived = archived,
-        summary = summary,
-        titleInitial = titleInitial,
-        domainSortKey = domainSortKey,
-    )
+    private fun BookmarkEntity.toSummary(
+        keyword: String,
+        bodyHitIds: Set<String>,
+        bodies: Map<String, String>,
+    ): BookmarkSummary {
+        val bodyMatch = LibrarySearch.bodyMatch(
+            isBodyHit = id in bodyHitIds,
+            bodyText = bodies[id],
+            keyword = keyword,
+        )
+        return BookmarkSummary(
+            id = BookmarkId(id),
+            url = NormalizedUrl.requireValid(url),
+            title = title,
+            folderId = folderId?.let(::FolderId),
+            deletedAt = deletedAt,
+            readState = ModelReadState.valueOf(readState.name),
+            starred = starred,
+            archived = archived,
+            summary = summary,
+            titleInitial = titleInitial,
+            domainSortKey = domainSortKey,
+            bodyHit = bodyMatch.hit,
+            bodySnippet = bodyMatch.snippet,
+        )
+    }
 
     /** Root-to-leaf folder path for a bookmark's folderId (empty at root). Cycle-guarded. */
     private suspend fun folderPathOf(folderId: String?): List<Folder> {
