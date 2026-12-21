@@ -5,10 +5,14 @@ import com.dunodoge.flowpage.core.contracts.LibraryRepository
 import com.dunodoge.flowpage.core.contracts.SnapshotStore
 import com.dunodoge.flowpage.core.contracts.getOrNull
 import com.dunodoge.flowpage.core.database.BookmarkSortKeyBackfill
+import com.dunodoge.flowpage.core.database.BodyIndexBackfill
+import com.dunodoge.flowpage.core.database.BodyIndexBackfillReport
+import com.dunodoge.flowpage.core.database.BodyTextProvider
 import com.dunodoge.flowpage.core.database.FlowPageDatabase
 import com.dunodoge.flowpage.core.files.RoomSnapshotStore
 import com.dunodoge.flowpage.core.model.ConnectionId
 import com.dunodoge.flowpage.core.model.WriterId
+import kotlinx.coroutines.CoroutineScope
 import java.util.UUID
 
 /**
@@ -34,6 +38,21 @@ class LocalDataModule private constructor(
      * writes. Never blocks the first frame — callers launch it from a background scope.
      */
     suspend fun backfillDerivedSortKeys(): Int = BookmarkSortKeyBackfill(database).runOnce()
+
+    /**
+     * Foreground body-index backfill wiring point (task 5.3 / design D09 / L12): runs one idempotent pass
+     * that indexes active bookmarks whose snapshot is available but whose body index is missing or stale.
+     * The [provider] that turns a snapshot into text-only body content is supplied by the reader/snapshot
+     * stack (7.x); this module owns only the schedule/run plumbing so metadata search stays available while
+     * the body index fills in. Re-running yields zero writes; a single failed item never blocks the others.
+     */
+    suspend fun backfillBodyIndex(provider: BodyTextProvider): BodyIndexBackfillReport =
+        BodyIndexBackfill(database, provider).runOnce()
+
+    /** Fire-and-forget variant for the composition root to launch from a background scope after first paint. */
+    fun scheduleBodyIndexBackfill(scope: CoroutineScope, provider: BodyTextProvider) {
+        BodyIndexBackfill(database, provider).schedule(scope)
+    }
 
     companion object {
         fun create(
