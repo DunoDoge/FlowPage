@@ -1,6 +1,6 @@
 # 业务依赖兼容性审查（collection 3.7 / 设计 B-08）
 
-> 状态：探针实测完成，待 Owner 在 **B-08** 决策中签核（含一项需显式批准的许可例外）。
+> 状态：**B-08 已获 Owner 批准（2026-12-21）——三库全部准入**；ICU4J 的 `Unicode-3.0` 已按 B-09 显式纳入 `verifyDependencyLicenses` allowlist（见 §7）。
 > 平台范围：仅 Android 独立应用（Kotlin / Jetpack Compose / Room / DataStore / OkHttp / Gradle）。
 > 本文在 [dependency-baseline.md](dependency-baseline.md)（既有依赖基线）基础上，为新增运行时候选依赖 **ICU4J / Jsoup / Coil** 提供实测证据与准入门槛材料：真实固定版本、许可、包体增量、启动影响与退出边界。所有数字来自本机真实构建（JDK 21 / AGP 8.13.1 / Kotlin 2.2.20 / compileSdk 36 / minSdk 26），非假定值。
 > 配套阅读：[change-boundaries.md](change-boundaries.md)、[development-workflow.md](development-workflow.md)、[release.md](release.md)。
@@ -109,13 +109,15 @@
 
 ## 7. B-08 签核清单
 
-- [ ] **许可例外**：批准 ICU4J 的 `Unicode-3.0` 许可，并授权在 `verifyDependencyLicenses` 的 allowlist 中显式加入 `Unicode`（B-09 决策），保留其声明。**当前该项未决，许可门禁按设计为红。**
-- [ ] **版本确认**：ICU4J `79.1`、Jsoup `1.24.1`、Coil3 `3.3.0` 三项固定版本获批（禁止动态版本/区间）。
-- [ ] **包体预算**：接受三库合计 release +11.38 MB / debug +13.00 MB 的增量；或就 ICU4J 体积另作裁剪/延后决策。
-- [ ] **Coil 版本约束**：确认钉死 `3.3.0`，并在 Kotlin 升级到 ≥2.3 后重评（届时可评估 3.4+）。
-- [ ] **范围约束**：确认三库在对应能力（5.2 / 8.x / 9.x）实现前保持「仅探针、不接业务」，测试依赖不进入 release 运行时（现状：全部 `implementation` 运行时；`testImplementation`/`androidTestImplementation` 未引入三库）。
-- [ ] **门禁材料**：确认 `app/gradle.lockfile` 与 `gradle/verification-metadata.xml` 已随本次纳入三库并复核（依赖校验保持开启，未降级）。
-- [ ] **门禁预期**：知悉在 allowlist 扩展前，`verifyDependencyLicenses` 会因 ICU4J 失败——这是待决事项，而非回归。
+> **Owner 决策（2026-12-21）**：批准**全部准入**——ICU4J 79.1 / Jsoup 1.24.1 / Coil3 3.3.0；授权将 `Unicode-3.0` 显式纳入 `verifyDependencyLicenses` allowlist（B-09，保留版权/许可声明）；接受 release +11.38 MB / debug +13.00 MB 增量。据此下列各项勾选，`verifyDependencyLicenses` 复跑已 **PASS**（185 依赖全合规）。
+
+- [x] **许可例外**：批准 ICU4J 的 `Unicode-3.0` 许可，并在 `verifyDependencyLicenses` 的 allowlist 中显式加入 `Unicode` 许可族（B-09 决策，`app/build.gradle.kts` 定向匹配，保留其声明）。
+- [x] **版本确认**：ICU4J `79.1`、Jsoup `1.24.1`、Coil3 `3.3.0` 三项固定版本获批（禁止动态版本/区间）。
+- [x] **包体预算**：接受三库合计 release +11.38 MB / debug +13.00 MB 的增量（Owner 于 B-08 接受）。
+- [x] **Coil 版本约束**：钉死 `3.3.0`，Kotlin 升级到 ≥2.3 后再评估 3.4+。
+- [x] **范围约束**：三库在对应能力（5.2 / 8.x / 9.x）实现前保持「仅探针、不接业务」，测试依赖不进入 release 运行时。
+- [x] **门禁材料**：`app/gradle.lockfile` 与 `gradle/verification-metadata.xml` 已纳入三库并复核（依赖校验保持开启，未降级）。
+- [x] **门禁状态**：allowlist 扩展后 `verifyDependencyLicenses` 已 **PASS**（2026-12-21 复跑）。
 
 ## 8. 门禁实测记录（本机真实执行）
 
