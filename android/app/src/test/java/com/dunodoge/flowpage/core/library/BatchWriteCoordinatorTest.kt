@@ -188,6 +188,39 @@ class BatchWriteCoordinatorTest {
         assertTrue(runner.rows.getValue("t").deleted)
     }
 
+    // ---- Outbox modelling (would expose a business-state-writes-outbox regression) ----------------
+
+    @Test
+    fun businessStateActionsDoNotEnqueueOutbox() = runTest {
+        val runner = FakeBatchRunner().apply {
+            rows["a"] = FakeRow("a")
+            rows["b"] = FakeRow("b")
+        }
+        val coordinator = BatchWriteCoordinator(runner)
+        coordinator.execute(command(linkedSetOf(BookmarkId("a"), BookmarkId("b")), BatchAction.STAR, "b-star"))
+            .success()
+        coordinator.execute(command(linkedSetOf(BookmarkId("a")), BatchAction.ARCHIVE, "b-arch")).success()
+
+        assertTrue(runner.outbox.isEmpty())
+    }
+
+    @Test
+    fun syncedActionEnqueuesOutboxForAppliedItemsOnly() = runTest {
+        val runner = FakeBatchRunner().apply {
+            rows["a"] = FakeRow("a")
+            rows["b"] = FakeRow("b")
+            failAfterMutate += "b"
+        }
+        val report = BatchWriteCoordinator(runner)
+            .execute(command(linkedSetOf(BookmarkId("a"), BookmarkId("b")), BatchAction.DELETE))
+            .success()
+
+        assertEquals(BatchItemStatus.APPLIED, report.statusOf("a"))
+        assertEquals(BatchItemStatus.FAILED, report.statusOf("b"))
+        // Only the applied synced item enqueued an intent; the failed one enqueued nothing.
+        assertEquals(listOf("a:DELETE"), runner.outbox)
+    }
+
     // ---- Fake transaction seam -------------------------------------------------------------------
 
     private data class FakeRow(
@@ -206,17 +239,23 @@ class BatchWriteCoordinatorTest {
         var fatalOnId: String? = null
         var transactionCount = 0
 
+        /** Models the sync outbox: only synced actions (MOVE/DELETE) enqueue an intent, one per item. */
+        val outbox = mutableListOf<String>()
+
         override suspend fun <R> inTransaction(block: suspend BatchTransaction.() -> R): R {
             transactionCount++
             val snapshot = rows.mapValues { it.value.copy() }.toMutableMap()
+            val outboxSnapshot = outbox.toList()
             return try {
                 val result = FakeTx(this).block()
                 if (commitFails) throw IllegalStateException("simulated commit failure")
                 result
             } catch (failure: Exception) {
-                // Whole-transaction rollback: restore every row to the pre-transaction snapshot.
+                // Whole-transaction rollback: restore every row and the outbox to the pre-transaction state.
                 rows.clear()
                 rows.putAll(snapshot)
+                outbox.clear()
+                outbox.addAll(outboxSnapshot)
                 throw failure
             }
         }
@@ -232,13 +271,17 @@ class BatchWriteCoordinatorTest {
             val savepoint = row.copy()
             mutate(row, command.action)
             if (runner.failAfterMutate.remove(id.value)) {
-                // ROLLBACK TO this item's savepoint only.
+                // ROLLBACK TO this item's savepoint only (row unchanged; no outbox recorded).
                 row.readState = savepoint.readState
                 row.starred = savepoint.starred
                 row.archived = savepoint.archived
                 row.deleted = savepoint.deleted
                 row.folderId = savepoint.folderId
                 return ItemOutcome(BatchItemStatus.FAILED, AppErrorCode.LOCAL_WRITE_FAILED)
+            }
+            // Only synced actions enqueue an outbox intent; local-only business state never does.
+            if (command.action == BatchAction.MOVE || command.action == BatchAction.DELETE) {
+                runner.outbox += "${id.value}:${command.action.name}"
             }
             return ItemOutcome(BatchItemStatus.APPLIED)
         }
