@@ -13,6 +13,11 @@ datastore = "1.1.7"
 kotlinxSerialization = "1.9.0"
 coroutines = "1.10.2"
 okhttp = "4.12.0"
+# New runtime dependencies probed for collection change 3.7 (design B-08). Fixed versions only; no
+# dynamic ranges. See docs/business-dependencies.md for the compatibility/license/size review.
+icu4j = "79.1"
+jsoup = "1.24.1"
+coil = "3.3.0"
 turbine = "1.2.1"
 junit = "4.13.2"
 androidxTestCore = "1.6.1"
@@ -54,6 +59,11 @@ kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-
 
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
 okhttp-mockwebserver = { group = "com.squareup.okhttp3", name = "mockwebserver", version.ref = "okhttp" }
+
+# Runtime candidates under B-08 compatibility probe (introduced, not yet wired into business code).
+icu4j = { group = "com.ibm.icu", name = "icu4j", version.ref = "icu4j" }
+jsoup = { group = "org.jsoup", name = "jsoup", version.ref = "jsoup" }
+coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref = "coil" }
 
 kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutines" }
 turbine = { group = "app.cash.turbine", name = "turbine", version.ref = "turbine" }

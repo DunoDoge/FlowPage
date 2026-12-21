@@ -154,6 +154,13 @@ dependencies {
 
     implementation(libs.okhttp)
 
+    // Runtime candidates under collection change 3.7 (design B-08) compatibility probe. Introduced on
+    // the runtime classpath only to validate resolution / licensing / APK size / startup impact; they
+    // are deliberately NOT wired into any business code yet. Removal is a one-line revert per entry.
+    implementation(libs.icu4j) // 5.2 Chinese title pinyin sort key (write-time only)
+    implementation(libs.jsoup) // 9.x browser-bookmark HTML import parsing
+    implementation(libs.coil.compose) // 8.x reader image loading
+
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 
