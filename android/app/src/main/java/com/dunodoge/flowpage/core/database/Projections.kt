@@ -28,6 +28,16 @@ internal data class BodyIndexCandidate(
     val bookmarkId: String,
     val snapshotHash: String,
 )
+/** Lightweight identity of a body index row; used as a change trigger and stale-hash filter (task 5.3). */
+internal data class BodyIndexStamp(
+    val bookmarkId: String,
+    val snapshotHash: String?,
+)
+/** The original-case body text of one indexed bookmark, loaded only for rows that already matched. */
+internal data class BodySearchRow(
+    val bookmarkId: String,
+    val bodyText: String,
+)
 /** A bookmark whose derived ordering keys are still empty and must be (re)computed (task 5.2). */
 internal data class SortKeyBackfillCandidate(
     val id: String,

@@ -22,6 +22,26 @@ data class BodyIndexBackfillReport(
 )
 
 /**
+ * Pure per-candidate indexing decision (design D09 / task 5.3), extracted so the "one item failing must
+ * not stop the others, and a stale snapshot must never be overwritten" rules are unit-tested on the JVM
+ * without a database:
+ * - a body the provider could not produce (null — including a thrown-and-caught extraction error) is
+ *   [Outcome.FAILED]; the row stays a candidate for a later retry and is never falsely reported as indexed;
+ * - a body produced for an outdated snapshot hash is [Outcome.STALE] (old must not clobber new);
+ * - otherwise the body is written as [Outcome.INDEXED].
+ */
+internal object BodyIndexDecision {
+
+    enum class Outcome { INDEXED, FAILED, STALE }
+
+    fun decide(body: String?, snapshotHashMatches: Boolean): Outcome = when {
+        body == null -> Outcome.FAILED
+        !snapshotHashMatches -> Outcome.STALE
+        else -> Outcome.INDEXED
+    }
+}
+
+/**
  * Idempotent, batched front-fill of [BookmarkBodyIndexEntity] (design D09 / task 3.2).
  *
  * - Reads bodies OUTSIDE the database transaction (file/parse work never occupies a transaction); the
@@ -50,9 +70,9 @@ internal class BodyIndexBackfill(
             val outcomes = database.withTransaction {
                 prepared.map { item -> writeCandidate(item) }
             }
-            indexed += outcomes.count { it == Outcome.INDEXED }
-            failed += outcomes.count { it == Outcome.FAILED }
-            stale += outcomes.count { it == Outcome.STALE }
+            indexed += outcomes.count { it == BodyIndexDecision.Outcome.INDEXED }
+            failed += outcomes.count { it == BodyIndexDecision.Outcome.FAILED }
+            stale += outcomes.count { it == BodyIndexDecision.Outcome.STALE }
         }
         return BodyIndexBackfillReport(indexed = indexed, failed = failed, stale = stale)
     }
@@ -69,10 +89,14 @@ internal class BodyIndexBackfill(
     }
 
     /** Runs inside a transaction: re-checks the current snapshot hash, then writes the guarded row. */
-    private suspend fun writeCandidate(item: PreparedCandidate): Outcome {
-        val body = item.body ?: return Outcome.FAILED
+    private suspend fun writeCandidate(item: PreparedCandidate): BodyIndexDecision.Outcome {
         val currentHash = database.articleSnapshotMetaDao().findById(item.candidate.bookmarkId)?.contentHash
-        if (currentHash != item.candidate.snapshotHash) return Outcome.STALE
+        val decision = BodyIndexDecision.decide(
+            body = item.body,
+            snapshotHashMatches = currentHash == item.candidate.snapshotHash,
+        )
+        if (decision != BodyIndexDecision.Outcome.INDEXED) return decision
+        val body = item.body!!
         database.bookmarkBodyIndexDao().upsert(
             BookmarkBodyIndexEntity(
                 bookmarkId = item.candidate.bookmarkId,
@@ -82,10 +106,8 @@ internal class BodyIndexBackfill(
                 indexState = BodyIndexState.READY,
             ),
         )
-        return Outcome.INDEXED
+        return BodyIndexDecision.Outcome.INDEXED
     }
 
     private class PreparedCandidate(val candidate: BodyIndexCandidate, val body: String?)
-
-    private enum class Outcome { INDEXED, FAILED, STALE }
 }
