@@ -230,6 +230,7 @@ class RoomLibraryRepository internal constructor(
         archived = archived,
         summary = summary,
         titleInitial = titleInitial,
+        domainSortKey = domainSortKey,
     )
 
     /** Root-to-leaf folder path for a bookmark's folderId (empty at root). Cycle-guarded. */
