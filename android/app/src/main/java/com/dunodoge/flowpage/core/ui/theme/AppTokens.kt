@@ -1,0 +1,243 @@
+package com.dunodoge.flowpage.core.ui.theme
+
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.dunodoge.flowpage.core.model.AppErrorCode
+
+/**
+ * Semantic design tokens (design D03). Pages and shared components consume these semantic names
+ * (surface / contentPrimary / actionPrimary / statusSuccess / ...) instead of raw colour values, so
+ * the same meaning renders consistently across the collection, sync and settings destinations and in
+ * both light and dark themes. Tokens are provided through [LocalAppColors] etc. by [FlowPageTheme].
+ */
+
+@Immutable
+data class AppColorTokens(
+    val surface: Color,
+    val surfaceAlt: Color,
+    val contentPrimary: Color,
+    val contentSecondary: Color,
+    val contentMuted: Color,
+    val actionPrimary: Color,
+    val onActionPrimary: Color,
+    val border: Color,
+    val statusSuccess: Color,
+    val statusWarning: Color,
+    val statusError: Color,
+    val statusInfo: Color,
+    val onStatus: Color,
+    val overlayScrim: Color,
+)
+
+@Immutable
+data class AppTypographyTokens(
+    val titleLarge: TextStyle,
+    val titleMedium: TextStyle,
+    val bodyLarge: TextStyle,
+    val bodyMedium: TextStyle,
+    val labelLarge: TextStyle,
+    val labelSmall: TextStyle,
+)
+
+@Immutable
+data class AppSpacingTokens(
+    val xxs: Dp = 2.dp,
+    val xs: Dp = 4.dp,
+    val sm: Dp = 8.dp,
+    val md: Dp = 12.dp,
+    val lg: Dp = 16.dp,
+    val xl: Dp = 24.dp,
+    val xxl: Dp = 32.dp,
+)
+
+@Immutable
+data class AppShapeTokens(
+    val small: Shape = RoundedCornerShape(8.dp),
+    val medium: Shape = RoundedCornerShape(12.dp),
+    val large: Shape = RoundedCornerShape(16.dp),
+    val pill: Shape = RoundedCornerShape(50),
+)
+
+/** Feedback tones shared by banners, status containers and buttons (success/warning/error/info). */
+enum class FeedbackKind {
+    SUCCESS,
+    WARNING,
+    ERROR,
+    INFO,
+}
+
+@Immutable
+data class AppFeedbackTokens(
+    val successContainer: Color,
+    val onSuccessContainer: Color,
+    val warningContainer: Color,
+    val onWarningContainer: Color,
+    val errorContainer: Color,
+    val onErrorContainer: Color,
+    val infoContainer: Color,
+    val onInfoContainer: Color,
+)
+
+val LightAppColors = AppColorTokens(
+    surface = Color(0xFFF7F3EC),
+    surfaceAlt = Color(0xFFFFFFFF),
+    contentPrimary = Color(0xFF1F1B16),
+    contentSecondary = Color(0xFF5A534B),
+    contentMuted = Color(0xFF8C8479),
+    actionPrimary = Color(0xFF2F6D5E),
+    onActionPrimary = Color(0xFFFFFFFF),
+    border = Color(0x1F1F1B16),
+    statusSuccess = Color(0xFF2F7D32),
+    statusWarning = Color(0xFF9A6700),
+    statusError = Color(0xFFB3261E),
+    statusInfo = Color(0xFF1F5F9E),
+    onStatus = Color(0xFFFFFFFF),
+    overlayScrim = Color(0x66000000),
+)
+
+val DarkAppColors = AppColorTokens(
+    surface = Color(0xFF16130F),
+    surfaceAlt = Color(0xFF211D18),
+    contentPrimary = Color(0xFFF3EEE6),
+    contentSecondary = Color(0xFFC7BFB4),
+    contentMuted = Color(0xFF8F867B),
+    actionPrimary = Color(0xFF7FC0AE),
+    onActionPrimary = Color(0xFF10201B),
+    border = Color(0x33F3EEE6),
+    statusSuccess = Color(0xFF8BC98F),
+    statusWarning = Color(0xFFE0B15C),
+    statusError = Color(0xFFF2B8B5),
+    statusInfo = Color(0xFF9EC6F0),
+    onStatus = Color(0xFF16130F),
+    overlayScrim = Color(0x99000000),
+)
+
+val LightAppFeedback = AppFeedbackTokens(
+    successContainer = Color(0xFFE6F1E7),
+    onSuccessContainer = Color(0xFF1B5E20),
+    warningContainer = Color(0xFFFBF0DA),
+    onWarningContainer = Color(0xFF5C4500),
+    errorContainer = Color(0xFFF9DEDC),
+    onErrorContainer = Color(0xFF8C1D18),
+    infoContainer = Color(0xFFE4EEF9),
+    onInfoContainer = Color(0xFF123E66),
+)
+
+val DarkAppFeedback = AppFeedbackTokens(
+    successContainer = Color(0xFF1E3320),
+    onSuccessContainer = Color(0xFFA9D6AC),
+    warningContainer = Color(0xFF352A12),
+    onWarningContainer = Color(0xFFEBD19A),
+    errorContainer = Color(0xFF42201D),
+    onErrorContainer = Color(0xFFF2B8B5),
+    infoContainer = Color(0xFF17293B),
+    onInfoContainer = Color(0xFFAECBEA),
+)
+
+val AppSpacing = AppSpacingTokens()
+val AppShapes = AppShapeTokens()
+
+/** Builds an [AppTypographyTokens] alias set from a Material3 baseline, keeping semantic names. */
+fun appTypographyTokens(base: Typography = Typography()): AppTypographyTokens = AppTypographyTokens(
+    titleLarge = base.headlineSmall,
+    titleMedium = base.titleMedium,
+    bodyLarge = base.bodyLarge,
+    bodyMedium = base.bodyMedium,
+    labelLarge = base.labelLarge,
+    labelSmall = base.labelSmall,
+)
+
+val LocalAppColors = staticCompositionLocalOf { LightAppColors }
+val LocalAppTypography = staticCompositionLocalOf { appTypographyTokens() }
+val LocalAppSpacing = staticCompositionLocalOf { AppSpacing }
+val LocalAppShapes = staticCompositionLocalOf { AppShapes }
+val LocalAppFeedback = staticCompositionLocalOf { LightAppFeedback }
+
+/** Convenience accessors so components read `AppTheme.colors.…` rather than the locals directly. */
+object AppTheme {
+    val colors: AppColorTokens
+        @Composable @ReadOnlyComposable get() = LocalAppColors.current
+
+    val typography: AppTypographyTokens
+        @Composable @ReadOnlyComposable get() = LocalAppTypography.current
+
+    val spacing: AppSpacingTokens
+        @Composable @ReadOnlyComposable get() = LocalAppSpacing.current
+
+    val shapes: AppShapeTokens
+        @Composable @ReadOnlyComposable get() = LocalAppShapes.current
+
+    val feedback: AppFeedbackTokens
+        @Composable @ReadOnlyComposable get() = LocalAppFeedback.current
+}
+
+/** Maps a closed error category to its consistent feedback tone. Pure so it is unit-testable. */
+fun feedbackKindFor(code: AppErrorCode): FeedbackKind = when (code) {
+    AppErrorCode.CONDITION_CONFLICT,
+    AppErrorCode.CANCELLED,
+    -> FeedbackKind.INFO
+
+    AppErrorCode.OFFLINE,
+    AppErrorCode.NETWORK_INTERRUPTED,
+    AppErrorCode.TIMEOUT,
+    AppErrorCode.RATE_LIMITED,
+    AppErrorCode.SERVICE_UNAVAILABLE,
+    AppErrorCode.REMOTE_PROTOCOL_ERROR,
+    AppErrorCode.UNSUPPORTED_SCHEMA,
+    AppErrorCode.SNAPSHOT_MISSING,
+    AppErrorCode.SNAPSHOT_CORRUPT,
+    -> FeedbackKind.WARNING
+
+    AppErrorCode.AUTHENTICATION_FAILED,
+    AppErrorCode.PERMISSION_DENIED,
+    AppErrorCode.CREDENTIAL_UNAVAILABLE,
+    AppErrorCode.FOLDER_NAME_CONFLICT,
+    AppErrorCode.FOLDER_CYCLE,
+    AppErrorCode.LOCAL_WRITE_FAILED,
+    AppErrorCode.OPERATION_ID_CONFLICT,
+    -> FeedbackKind.ERROR
+}
+
+/** Resolves the container/content colour for a feedback tone from the current token set. */
+fun AppFeedbackTokens.containerFor(kind: FeedbackKind): Color = when (kind) {
+    FeedbackKind.SUCCESS -> successContainer
+    FeedbackKind.WARNING -> warningContainer
+    FeedbackKind.ERROR -> errorContainer
+    FeedbackKind.INFO -> infoContainer
+}
+
+fun AppFeedbackTokens.contentFor(kind: FeedbackKind): Color = when (kind) {
+    FeedbackKind.SUCCESS -> onSuccessContainer
+    FeedbackKind.WARNING -> onWarningContainer
+    FeedbackKind.ERROR -> onErrorContainer
+    FeedbackKind.INFO -> onInfoContainer
+}
+
+internal fun appColorScheme(colors: AppColorTokens, dark: Boolean): ColorScheme {
+    val base = if (dark) darkColorScheme() else lightColorScheme()
+    return base.copy(
+        primary = colors.actionPrimary,
+        onPrimary = colors.onActionPrimary,
+        background = colors.surface,
+        onBackground = colors.contentPrimary,
+        surface = colors.surface,
+        onSurface = colors.contentPrimary,
+        surfaceVariant = colors.surfaceAlt,
+        onSurfaceVariant = colors.contentSecondary,
+        outline = colors.border,
+        error = colors.statusError,
+        onError = colors.onStatus,
+    )
+}

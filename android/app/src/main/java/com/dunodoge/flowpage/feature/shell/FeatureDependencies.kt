@@ -1,0 +1,55 @@
+package com.dunodoge.flowpage.feature.shell
+
+import com.dunodoge.flowpage.core.contracts.Connectivity
+import com.dunodoge.flowpage.core.contracts.LibraryRepository
+import com.dunodoge.flowpage.core.contracts.SettingsRepository
+import com.dunodoge.flowpage.core.contracts.SyncEngine
+import com.dunodoge.flowpage.core.library.LocalDataModule
+import com.dunodoge.flowpage.core.sync.SyncConnectionStore
+import com.dunodoge.flowpage.feature.common.MutableConnectivitySource
+import com.dunodoge.flowpage.feature.permission.PermissionGateway
+
+/**
+ * Dependencies for the UI shell. Constructed once in the composition root and passed down.
+ *
+ * [production] wires the real [LibraryRepository] / [SettingsRepository] and the caller-supplied,
+ * real [SyncEngine] (built in the composition root). Test doubles live only in the test source set
+ * (`src/sharedTest/.../core/contracts/fake`), so a release build never links fake services or debug
+ * backdoors (task 15.1).
+ *
+ * [localData] (snapshot store + reading positions + lifecycle maintenance) is optional so pure UI /
+ * in-memory tests can omit it; the settings page hides snapshot/maintenance actions when it is null.
+ */
+class FeatureDependencies(
+    val libraryRepository: LibraryRepository,
+    val settingsRepository: SettingsRepository,
+    val syncEngine: SyncEngine,
+    val connectivity: MutableConnectivitySource,
+    val permissionGateway: PermissionGateway,
+    val localData: LocalDataModule? = null,
+    /**
+     * Persisted sync-connection registry used by the sync-setup surface (task 9.2/9.3/9.4). Null in
+     * in-memory UI tests where the settings page hides the setup section; the production composition
+     * root always supplies the real store.
+     */
+    val syncConnectionStore: SyncConnectionStore? = null,
+) {
+    companion object {
+        /** Real assembly: real repositories + the caller-supplied real sync engine. */
+        fun production(
+            libraryRepository: LibraryRepository,
+            settingsRepository: SettingsRepository,
+            syncEngine: SyncEngine,
+            localData: LocalDataModule? = null,
+            syncConnectionStore: SyncConnectionStore? = null,
+        ): FeatureDependencies = FeatureDependencies(
+            libraryRepository = libraryRepository,
+            settingsRepository = settingsRepository,
+            syncEngine = syncEngine,
+            connectivity = MutableConnectivitySource(Connectivity.ONLINE),
+            permissionGateway = PermissionGateway.foundation(),
+            localData = localData,
+            syncConnectionStore = syncConnectionStore,
+        )
+    }
+}
