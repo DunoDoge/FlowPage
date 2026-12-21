@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 4,
-    "identityHash": "901446e6c91475d07d394d71fe4a634f",
+    "identityHash": "e6c10dfcda03fd94d53891e772bb77e8",
     "entities": [
       {
         "tableName": "bookmarks",
@@ -179,48 +179,55 @@
             "name": "index_bookmarks_sort_latest",
             "unique": false,
             "columnNames": [
-              "createdAt",
-              "id"
-            ],
-            "orders": [
-              "DESC",
-              "ASC"
-            ],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_bookmarks_sort_latest` ON `${TABLE_NAME}` (`createdAt` DESC, `id` ASC)"
-          },
-          {
-            "name": "index_bookmarks_sort_earliest",
-            "unique": false,
-            "columnNames": [
+              "deletedAt",
+              "archived",
               "createdAt",
               "id"
             ],
             "orders": [
               "ASC",
+              "ASC",
+              "DESC",
               "ASC"
             ],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_bookmarks_sort_earliest` ON `${TABLE_NAME}` (`createdAt` ASC, `id` ASC)"
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_bookmarks_sort_latest` ON `${TABLE_NAME}` (`deletedAt` ASC, `archived` ASC, `createdAt` DESC, `id` ASC)"
+          },
+          {
+            "name": "index_bookmarks_sort_earliest",
+            "unique": false,
+            "columnNames": [
+              "deletedAt",
+              "archived",
+              "createdAt",
+              "id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_bookmarks_sort_earliest` ON `${TABLE_NAME}` (`deletedAt`, `archived`, `createdAt`, `id`)"
           },
           {
             "name": "index_bookmarks_sort_title",
             "unique": false,
             "columnNames": [
+              "deletedAt",
+              "archived",
               "titleInitial",
               "titleSortKey",
               "id"
             ],
             "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_bookmarks_sort_title` ON `${TABLE_NAME}` (`titleInitial`, `titleSortKey`, `id`)"
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_bookmarks_sort_title` ON `${TABLE_NAME}` (`deletedAt`, `archived`, `titleInitial`, `titleSortKey`, `id`)"
           },
           {
             "name": "index_bookmarks_sort_domain",
             "unique": false,
             "columnNames": [
+              "deletedAt",
+              "archived",
               "domainSortKey",
               "id"
             ],
             "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_bookmarks_sort_domain` ON `${TABLE_NAME}` (`domainSortKey`, `id`)"
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_bookmarks_sort_domain` ON `${TABLE_NAME}` (`deletedAt`, `archived`, `domainSortKey`, `id`)"
           }
         ]
       },
@@ -1312,7 +1319,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '901446e6c91475d07d394d71fe4a634f')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'e6c10dfcda03fd94d53891e772bb77e8')"
     ]
   }
 }

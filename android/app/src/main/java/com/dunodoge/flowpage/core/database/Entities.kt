@@ -29,24 +29,26 @@ import com.dunodoge.flowpage.core.model.SnapshotStatus
         Index(value = ["folderId"]),
         Index(value = ["deletedAt", "purgeAfter"]),
         Index(value = ["modifiedAt"]),
-        // Keyset pagination sort indexes (schema v4, task 5.4). Each mirrors a `LibraryPagingSql`
-        // ORDER BY so a page is an index range scan, not a full table sort:
-        // - LATEST     createdAt DESC, id ASC   (newest first-collected, id ascending tie-break)
-        // - EARLIEST   createdAt ASC,  id ASC
-        // - TITLE      titleInitial, titleSortKey, id  (A–Z section and trailing `#` section)
-        // - DOMAIN     domainSortKey, id
+        // Keyset pagination sort indexes (schema v4, task 5.4). Each leads with the smart-view filter
+        // columns `(deletedAt, archived)` so the ALL/UNREAD/STARRED/ARCHIVED views get an ordered index
+        // SEARCH (no temp sort) on the sort columns that follow:
+        // - LATEST     … createdAt DESC, id ASC   (newest first-collected, id ascending tie-break)
+        // - EARLIEST   … createdAt ASC,  id ASC
+        // - TITLE      … titleInitial, titleSortKey, id  (A–Z section; `#` section is the `titleInitial='#'` range)
+        // - DOMAIN     … domainSortKey, id
+        // (TRASH — `deletedAt IS NOT NULL` — is a bounded recycle-bin view and falls back to the existing
+        // `(deletedAt, purgeAfter)` index; it is intentionally not in the L30 hot-filter path.)
         Index(
-            value = ["createdAt", "id"],
-            orders = [Index.Order.DESC, Index.Order.ASC],
+            value = ["deletedAt", "archived", "createdAt", "id"],
+            orders = [Index.Order.ASC, Index.Order.ASC, Index.Order.DESC, Index.Order.ASC],
             name = "index_bookmarks_sort_latest",
         ),
+        Index(value = ["deletedAt", "archived", "createdAt", "id"], name = "index_bookmarks_sort_earliest"),
         Index(
-            value = ["createdAt", "id"],
-            orders = [Index.Order.ASC, Index.Order.ASC],
-            name = "index_bookmarks_sort_earliest",
+            value = ["deletedAt", "archived", "titleInitial", "titleSortKey", "id"],
+            name = "index_bookmarks_sort_title",
         ),
-        Index(value = ["titleInitial", "titleSortKey", "id"], name = "index_bookmarks_sort_title"),
-        Index(value = ["domainSortKey", "id"], name = "index_bookmarks_sort_domain"),
+        Index(value = ["deletedAt", "archived", "domainSortKey", "id"], name = "index_bookmarks_sort_domain"),
     ],
 )
 data class BookmarkEntity(

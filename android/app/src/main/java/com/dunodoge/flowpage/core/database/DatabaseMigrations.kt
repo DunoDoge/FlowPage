@@ -92,19 +92,19 @@ internal object DatabaseMigrations {
         override fun migrate(db: SupportSQLiteDatabase) {
             db.execSQL(
                 "CREATE INDEX IF NOT EXISTS `index_bookmarks_sort_latest` " +
-                    "ON `bookmarks` (`createdAt` DESC, `id` ASC)",
+                    "ON `bookmarks` (`deletedAt` ASC, `archived` ASC, `createdAt` DESC, `id` ASC)",
             )
             db.execSQL(
                 "CREATE INDEX IF NOT EXISTS `index_bookmarks_sort_earliest` " +
-                    "ON `bookmarks` (`createdAt` ASC, `id` ASC)",
+                    "ON `bookmarks` (`deletedAt`, `archived`, `createdAt`, `id`)",
             )
             db.execSQL(
                 "CREATE INDEX IF NOT EXISTS `index_bookmarks_sort_title` " +
-                    "ON `bookmarks` (`titleInitial`, `titleSortKey`, `id`)",
+                    "ON `bookmarks` (`deletedAt`, `archived`, `titleInitial`, `titleSortKey`, `id`)",
             )
             db.execSQL(
                 "CREATE INDEX IF NOT EXISTS `index_bookmarks_sort_domain` " +
-                    "ON `bookmarks` (`domainSortKey`, `id`)",
+                    "ON `bookmarks` (`deletedAt`, `archived`, `domainSortKey`, `id`)",
             )
         }
     }
