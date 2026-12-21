@@ -33,6 +33,7 @@ import com.dunodoge.flowpage.core.model.LocalSettings
 import com.dunodoge.flowpage.core.ui.theme.AppTheme
 import com.dunodoge.flowpage.core.ui.theme.FlowPageTheme
 import com.dunodoge.flowpage.feature.collection.CollectionRoute
+import com.dunodoge.flowpage.feature.intake.IntakeRoute
 import com.dunodoge.flowpage.feature.settings.SettingsRoute
 import com.dunodoge.flowpage.feature.share.ShareIntakeRoute
 import com.dunodoge.flowpage.feature.share.ShareIntakeViewModel
@@ -43,6 +44,7 @@ object Routes {
     const val SYNC = "sync"
     const val SETTINGS = "settings"
     const val SHARE_INTAKE = "share-intake"
+    const val INTAKE = "intake"
 }
 
 private data class TopLevelDestination(val route: String, val label: String)
@@ -83,7 +85,7 @@ fun FlowPageApp(
         Scaffold(
             containerColor = AppTheme.colors.surface,
             bottomBar = {
-                if (currentRoute != Routes.SHARE_INTAKE) {
+                if (currentRoute != Routes.SHARE_INTAKE && currentRoute != Routes.INTAKE) {
                     AppBottomNavigationBar(
                         currentRoute = currentRoute,
                         onSelect = { route -> navController.navigateTopLevel(route) },
@@ -97,7 +99,16 @@ fun FlowPageApp(
                 modifier = Modifier.padding(innerPadding),
             ) {
                 composable(Routes.COLLECTION) {
-                    CollectionRoute(dependencies)
+                    CollectionRoute(
+                        dependencies = dependencies,
+                        onOpenIntake = { navController.navigate(Routes.INTAKE) },
+                    )
+                }
+                composable(Routes.INTAKE) {
+                    IntakeRoute(
+                        dependencies = dependencies,
+                        onClose = { navController.popBackStack() },
+                    )
                 }
                 composable(Routes.SYNC) {
                     SyncRoute(dependencies)

@@ -57,7 +57,7 @@ import kotlinx.coroutines.launch
 
 /** Stateful route: builds the [CollectionViewModel] from the composition root and binds its state. */
 @Composable
-fun CollectionRoute(dependencies: FeatureDependencies) {
+fun CollectionRoute(dependencies: FeatureDependencies, onOpenIntake: () -> Unit) {
     val viewModel: CollectionViewModel = viewModel(
         factory = viewModelFactory {
             initializer {
@@ -73,9 +73,6 @@ fun CollectionRoute(dependencies: FeatureDependencies) {
     val search by viewModel.search.collectAsStateWithLifecycle()
     val trash by viewModel.isTrash.collectAsStateWithLifecycle()
     val sort by viewModel.sort.collectAsStateWithLifecycle()
-    val draftUrl by viewModel.draftUrl.collectAsStateWithLifecycle()
-    val draftTitle by viewModel.draftTitle.collectAsStateWithLifecycle()
-    val saving by viewModel.saving.collectAsStateWithLifecycle()
     val counts by viewModel.counts.collectAsStateWithLifecycle()
     val selected by viewModel.selected.collectAsStateWithLifecycle()
     val folders by viewModel.folders.collectAsStateWithLifecycle()
@@ -88,21 +85,16 @@ fun CollectionRoute(dependencies: FeatureDependencies) {
         search = search,
         trashActive = trash,
         sortOrder = runCatching { SortOrder.valueOf(sort) }.getOrDefault(SortOrder.LATEST),
-        draftUrl = draftUrl,
-        draftTitle = draftTitle,
-        saving = saving,
         counts = counts,
         feedbackMessage = message?.text,
         feedbackKind = message?.kind ?: FeedbackKind.INFO,
         onSearchChange = viewModel::onSearchChange,
         onTrashFilterChange = viewModel::onTrashFilterChange,
         onSortChange = viewModel::onSortChange,
-        onDraftUrlChange = viewModel::onDraftUrlChange,
-        onDraftTitleChange = viewModel::onDraftTitleChange,
         onClearFilter = viewModel::clearFilters,
         onRetry = viewModel::retry,
         onSelect = viewModel::selectBookmark,
-        onSave = { scope.launch { viewModel.saveDraft() } },
+        onOpenIntake = onOpenIntake,
     )
 
     val current = selected
@@ -130,19 +122,14 @@ fun CollectionScreen(
     search: String,
     trashActive: Boolean,
     sortOrder: SortOrder,
-    draftUrl: String,
-    draftTitle: String,
-    saving: Boolean,
     feedbackMessage: String?,
     feedbackKind: FeedbackKind,
     onSearchChange: (String) -> Unit,
     onTrashFilterChange: (Boolean) -> Unit,
     onSortChange: (SortOrder) -> Unit,
-    onDraftUrlChange: (String) -> Unit,
-    onDraftTitleChange: (String) -> Unit,
     onClearFilter: () -> Unit,
     onRetry: () -> Unit,
-    onSave: () -> Unit,
+    onOpenIntake: () -> Unit,
     counts: LibraryCounts? = null,
     onSelect: (BookmarkId) -> Unit = {},
     modifier: Modifier = Modifier,
@@ -166,37 +153,11 @@ fun CollectionScreen(
             )
         }
 
-        OutlinedTextField(
-            value = draftUrl,
-            onValueChange = onDraftUrlChange,
-            modifier = Modifier.fillMaxWidth().testTag("collection.draft.url"),
-            label = { Text("链接") },
-            singleLine = true,
+        AppPrimaryButton(
+            text = "收下链接",
+            onClick = onOpenIntake,
+            modifier = Modifier.fillMaxWidth().testTag("collection.openIntake"),
         )
-        OutlinedTextField(
-            value = draftTitle,
-            onValueChange = onDraftTitleChange,
-            modifier = Modifier.fillMaxWidth().testTag("collection.draft.title"),
-            label = { Text("标题（可选）") },
-            singleLine = true,
-        )
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(AppTheme.spacing.md),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            AppPrimaryButton(
-                text = "收下",
-                onClick = onSave,
-                enabled = !saving && draftUrl.isNotBlank(),
-            )
-            if (saving) {
-                Text(
-                    text = "保存中…",
-                    style = AppTheme.typography.labelSmall,
-                    color = AppTheme.colors.contentSecondary,
-                )
-            }
-        }
 
         if (feedbackMessage != null) {
             FeedbackBanner(kind = feedbackKind, message = feedbackMessage)

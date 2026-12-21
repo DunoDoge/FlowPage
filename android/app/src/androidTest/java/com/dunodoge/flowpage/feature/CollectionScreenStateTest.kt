@@ -48,19 +48,14 @@ class CollectionScreenStateTest {
                         search = "",
                         trashActive = false,
                         sortOrder = SortOrder.LATEST,
-                        draftUrl = "https://example.com/new",
-                        draftTitle = "",
-                        saving = false,
                         feedbackMessage = null,
                         feedbackKind = FeedbackKind.INFO,
                         onSearchChange = {},
                         onTrashFilterChange = {},
                         onSortChange = {},
-                        onDraftUrlChange = {},
-                        onDraftTitleChange = {},
                         onClearFilter = {},
                         onRetry = {},
-                        onSave = {},
+                        onOpenIntake = {},
                     )
                 }
             }
@@ -101,6 +96,6 @@ class CollectionScreenStateTest {
     @Test
     fun primaryActionRemainsVisibleAtTwoHundredPercentFont() {
         render(UiState.Empty, fontScale = 2f)
-        composeTestRule.onNodeWithText("收下").assertIsDisplayed()
+        composeTestRule.onNodeWithText("收下链接").assertIsDisplayed()
     }
 }

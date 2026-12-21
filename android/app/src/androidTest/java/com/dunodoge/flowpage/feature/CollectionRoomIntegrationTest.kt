@@ -66,7 +66,7 @@ class CollectionRoomIntegrationTest {
     @Test
     fun realRoomDrivesCreateSelectEditDeleteRestore() {
         composeTestRule.setContent {
-            FlowPageTheme { CollectionRoute(dependencies) }
+            FlowPageTheme { CollectionRoute(dependencies, onOpenIntake = {}) }
         }
 
         val suffix = UUID.randomUUID().toString().take(8)
