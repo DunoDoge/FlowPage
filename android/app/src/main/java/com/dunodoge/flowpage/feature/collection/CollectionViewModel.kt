@@ -3,29 +3,36 @@ package com.dunodoge.flowpage.feature.collection
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.paging.PagingData
+import androidx.paging.cachedIn
 import com.dunodoge.flowpage.core.contracts.AppError
 import com.dunodoge.flowpage.core.contracts.AppResult
 import com.dunodoge.flowpage.core.contracts.BookmarkDraft
 import com.dunodoge.flowpage.core.contracts.BookmarkMetadataChange
 import com.dunodoge.flowpage.core.contracts.BookmarkSummary
+import com.dunodoge.flowpage.core.contracts.Connectivity
 import com.dunodoge.flowpage.core.contracts.FolderNode
 import com.dunodoge.flowpage.core.contracts.LibraryCounts
 import com.dunodoge.flowpage.core.contracts.LibraryFilter
 import com.dunodoge.flowpage.core.contracts.LibraryQuery
 import com.dunodoge.flowpage.core.contracts.LibraryRepository
+import com.dunodoge.flowpage.core.contracts.LibraryViewCounts
 import com.dunodoge.flowpage.core.contracts.OperationKind
 import com.dunodoge.flowpage.core.contracts.SaveBookmarkOutcome
-import com.dunodoge.flowpage.core.contracts.UiState
+import com.dunodoge.flowpage.core.contracts.SortCursor
 import com.dunodoge.flowpage.core.contracts.getOrNull
+import com.dunodoge.flowpage.core.library.LibraryPagingFeed
 import com.dunodoge.flowpage.core.model.AppErrorCode
 import com.dunodoge.flowpage.core.model.Bookmark
 import com.dunodoge.flowpage.core.model.BookmarkId
 import com.dunodoge.flowpage.core.model.FolderId
 import com.dunodoge.flowpage.core.model.OperationId
 import com.dunodoge.flowpage.core.model.SortOrder
+import com.dunodoge.flowpage.core.model.TagId
 import com.dunodoge.flowpage.core.ui.theme.FeedbackKind
 import com.dunodoge.flowpage.feature.common.ConnectivitySource
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -40,30 +47,35 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 /**
- * UDF ViewModel for the collection destination (design D02/D04/D10, tasks 5.7 / 7.5 / 7.6).
+ * UDF ViewModel for the collection (library) destination — tasks 5.5 / 5.6.
  *
- * - Query state (search / trash filter / sort), the selected bookmark id and the in-progress intake
- *   draft (including its persisted operationId) all live in [SavedStateHandle], so configuration
- *   change and process death restore the same destination screen, draft and pending operation.
- * - The list, the detail and the counts are pure functions of the real repository Flows: every commit
- *   refreshes the open page automatically, no manual refresh.
- * - The selected id is observed with a cancel guard: when the observed bookmark disappears the detail
- *   is vacated, but only if the current selection is still that same id (a newer selection is never
- *   cleared by an older, cancelled observation).
- * - The write paths use the repository's operationId idempotency; on failure the input is kept so the
- *   user can retry, and replaying the same operationId after process recovery returns the first result
- *   instead of writing again.
+ * - Query state (smart view / search / sort / folder / tag / generation) lives field-by-field in
+ *   [SavedStateHandle], so configuration change and process death restore the same destination screen.
+ * - The list is the REAL keyset Pager from [LibraryPagingFeed] (`LazyPagingItems` upstream): pages load
+ *   continuously and are never a full-library freeze. A condition change cancels the previous Pager via
+ *   `flatMapLatest` and bumps [CollectionQueryState.queryGeneration], so a late page from an older query
+ *   can never be appended to the newer one (L27).
+ * - Counts and per-view badges come from the same repository Flows; nothing is stored or estimated.
+ * - The selected id is observed with a cancel guard: the detail is vacated only when that same selection
+ *   disappears (a newer selection is never cleared by an older, cancelled observation).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class CollectionViewModel(
     private val savedStateHandle: SavedStateHandle,
     private val library: LibraryRepository,
     private val connectivitySource: ConnectivitySource,
+    private val feed: LibraryPagingFeed? = null,
 ) : ViewModel() {
 
-    val search: StateFlow<String> = savedStateHandle.getStateFlow(KEY_SEARCH, "")
-    val isTrash: StateFlow<Boolean> = savedStateHandle.getStateFlow(KEY_TRASH, false)
-    val sort: StateFlow<String> = savedStateHandle.getStateFlow(KEY_SORT, SortOrder.LATEST.name)
+    private val search = savedStateHandle.getStateFlow(KEY_SEARCH, "")
+    private val filterName = savedStateHandle.getStateFlow(KEY_FILTER, LibraryFilter.ALL.name)
+    private val sortName = savedStateHandle.getStateFlow(KEY_SORT, SortOrder.LATEST.name)
+    private val folderIdValue = savedStateHandle.getStateFlow<String?>(KEY_FOLDER, null)
+    private val tagIdValue = savedStateHandle.getStateFlow<String?>(KEY_TAG, null)
+
+    private val generation = MutableStateFlow(0L)
+    private val jump = MutableStateFlow<SortCursor?>(null)
+
     val draftUrl: StateFlow<String> = savedStateHandle.getStateFlow(KEY_DRAFT_URL, "")
     val draftTitle: StateFlow<String> = savedStateHandle.getStateFlow(KEY_DRAFT_TITLE, "")
     val selectedId: StateFlow<String?> = savedStateHandle.getStateFlow<String?>(KEY_SELECTED_ID, null)
@@ -77,38 +89,42 @@ class CollectionViewModel(
     private val messageState = MutableStateFlow<CollectionMessage?>(null)
     val message: StateFlow<CollectionMessage?> = messageState.asStateFlow()
 
-    private val retryTick = MutableStateFlow(0)
-    private val streamError = MutableStateFlow<AppError?>(null)
+    val connectivity: StateFlow<Connectivity> = connectivitySource.connectivity
 
-    private val queryState: StateFlow<CollectionQueryState> =
-        combine(search, isTrash, sort, retryTick) { s, trash, order, _ ->
-            CollectionQueryState(
-                search = s,
-                filter = if (trash) LibraryFilter.TRASH else LibraryFilter.ALL,
-                sort = runCatching { SortOrder.valueOf(order) }.getOrDefault(SortOrder.LATEST),
-            )
-        }.stateIn(viewModelScope, SharingStarted.Eagerly, CollectionQueryState())
+    private val baseQuery = combine(
+        search, filterName, sortName, folderIdValue, tagIdValue,
+    ) { s, filterRaw, sortRaw, folderRaw, tagRaw ->
+        CollectionQueryState(
+            search = s,
+            filter = runCatching { LibraryFilter.valueOf(filterRaw) }.getOrDefault(LibraryFilter.ALL),
+            sort = runCatching { SortOrder.valueOf(sortRaw) }.getOrDefault(SortOrder.LATEST),
+            folderId = folderRaw?.let(::FolderId),
+            tagId = tagRaw?.let(::TagId),
+        )
+    }
 
-    val uiState: StateFlow<UiState<List<BookmarkSummary>>> =
-        queryState.flatMapLatest { query ->
-            combine(
-                library.observeBookmarks(
-                    LibraryQuery(
-                        filter = query.filter,
-                        search = query.search.ifBlank { null },
-                        sort = query.sort,
-                    ),
-                ).catch {
-                    streamError.value = AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.UNKNOWN)
-                    emit(emptyList())
-                },
-                connectivitySource.connectivity,
-                streamError,
-            ) { bookmarks, connectivity, error ->
-                deriveCollectionUiState(bookmarks, query, connectivity, error)
-            }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState.Loading)
+    /** The single restorable query state shared by the pager, the counts and the condition chips. */
+    val queryState: StateFlow<CollectionQueryState> =
+        combine(baseQuery, generation) { q, gen -> q.copy(queryGeneration = gen) }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, CollectionQueryState())
 
+    /**
+     * Continuous keyset paging for the current conditions (or, when [feed] is absent — only in pure
+     * in-memory tests — a plain non-paged read so the screen still renders honestly, never faked pages).
+     */
+    val items: Flow<PagingData<BookmarkSummary>> =
+        combine(queryState, jump) { q, cursor -> q to cursor }
+            .flatMapLatest { (q, cursor) -> pagerFor(q, cursor) }
+            .cachedIn(viewModelScope)
+
+    /** Live per-smart-view badge counts derived from the same query (L05); null when paging is absent. */
+    val viewCounts: StateFlow<LibraryViewCounts?> =
+        queryState.flatMapLatest { q ->
+            val feed = feed
+            if (feed == null) flowOf<LibraryViewCounts?>(null) else feed.observeViewCounts(q.toLibraryQuery())
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** Aggregate library counts (real facts) for the header summary. */
     val counts: StateFlow<LibraryCounts?> = library.observeCounts()
         .catch { emit(LibraryCounts(0, 0, 0, 0)) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -126,9 +142,7 @@ class CollectionViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     init {
-        // Cancel guard: vacate the detail only when the observed bookmark for the *current* selection
-        // disappears. Pairing the id with its own observation means an older, cancelled id can never
-        // clear a newer selection.
+        // Cancel guard: vacate the detail only when the observation for the *current* selection disappears.
         viewModelScope.launch {
             selectedId.flatMapLatest<String?, Pair<String?, Bookmark?>> { id ->
                 if (id == null) {
@@ -146,38 +160,97 @@ class CollectionViewModel(
         }
     }
 
-    fun onSearchChange(value: String) {
-        savedStateHandle[KEY_SEARCH] = value
+    private fun pagerFor(
+        query: CollectionQueryState,
+        cursor: SortCursor?,
+    ): Flow<PagingData<BookmarkSummary>> {
+        val libraryQuery = query.toLibraryQuery()
+        val feed = feed
+        return when {
+            feed == null -> library.observeBookmarks(libraryQuery).map { PagingData.from(it) }
+            cursor != null &&
+                cursor.queryGeneration == libraryQuery.queryGeneration &&
+                libraryQuery.sort == SortOrder.TITLE ->
+                feed.libraryPagingStartingAt(libraryQuery, cursor)
+            else -> feed.libraryPaging(flowOf(libraryQuery))
+        }
     }
 
-    fun onTrashFilterChange(enabled: Boolean) {
-        savedStateHandle[KEY_TRASH] = enabled
+    // ---- Condition editing (each change bumps the generation to invalidate stale pages) -----------
+
+    fun onSearchChange(value: String) {
+        savedStateHandle[KEY_SEARCH] = value
+        bumpGeneration()
+    }
+
+    fun onSmartViewChange(view: LibraryFilter) {
+        if (queryState.value.filter == view) return
+        savedStateHandle[KEY_FILTER] = view.name
+        bumpGeneration()
     }
 
     fun onSortChange(order: SortOrder) {
+        if (queryState.value.sort == order) return
         savedStateHandle[KEY_SORT] = order.name
+        jump.value = null
+        bumpGeneration()
     }
 
-    fun onDraftUrlChange(value: String) {
-        savedStateHandle[KEY_DRAFT_URL] = value
-        // Editing the draft starts a new logical operation; drop any stale operation id.
-        savedStateHandle[KEY_DRAFT_OP_ID] = null
+    fun onFolderFilterChange(folderId: FolderId?) {
+        savedStateHandle[KEY_FOLDER] = folderId?.value
+        bumpGeneration()
     }
 
-    fun onDraftTitleChange(value: String) {
-        savedStateHandle[KEY_DRAFT_TITLE] = value
-        savedStateHandle[KEY_DRAFT_OP_ID] = null
+    fun onTagFilterChange(tagId: TagId?) {
+        savedStateHandle[KEY_TAG] = tagId?.value
+        bumpGeneration()
     }
 
-    fun clearFilters() {
+    fun clearSearch() {
         savedStateHandle[KEY_SEARCH] = ""
-        savedStateHandle[KEY_TRASH] = false
+        bumpGeneration()
     }
 
-    fun retry() {
-        streamError.value = null
-        retryTick.value += 1
+    fun clearFolderFilter() {
+        savedStateHandle[KEY_FOLDER] = null
+        bumpGeneration()
     }
+
+    fun clearTagFilter() {
+        savedStateHandle[KEY_TAG] = null
+        bumpGeneration()
+    }
+
+    /** Clears every condition at once, keeping the sort preference; a single generation bump discards in-flight results. */
+    fun clearAllConditions() {
+        savedStateHandle[KEY_SEARCH] = ""
+        savedStateHandle[KEY_FILTER] = LibraryFilter.ALL.name
+        savedStateHandle[KEY_FOLDER] = null
+        savedStateHandle[KEY_TAG] = null
+        jump.value = null
+        bumpGeneration()
+    }
+
+    /** Rebuilds the Pager for the current query (retry after a read error); no fabricated state. */
+    fun retry() {
+        bumpGeneration()
+    }
+
+    /** Jumps to the first row of a TITLE group (`A`–`Z`/`#`) via a real cursor; no-op when empty. */
+    fun onJumpToTitleGroup(initial: String) {
+        val feed = feed ?: return
+        viewModelScope.launch {
+            val libraryQuery = queryState.value.toLibraryQuery()
+            val cursor = runCatching { feed.firstCursorOfTitleGroup(libraryQuery, initial) }.getOrNull()
+            jump.value = cursor?.copy(queryGeneration = libraryQuery.queryGeneration)
+        }
+    }
+
+    private fun bumpGeneration() {
+        generation.value += 1
+    }
+
+    // ---- Selection / write paths ------------------------------------------------------------------
 
     fun selectBookmark(id: BookmarkId) {
         messageState.value = null
@@ -189,11 +262,16 @@ class CollectionViewModel(
         savedStateHandle[KEY_SELECTED_ID] = null
     }
 
-    /**
-     * Saves the current intake draft through the real repository. A persisted operationId is reused
-     * across retries/recovery so a committed-but-unacknowledged save replays its first result instead
-     * of creating a duplicate; the draft is only cleared on success, so a failure keeps the input.
-     */
+    fun onDraftUrlChange(value: String) {
+        savedStateHandle[KEY_DRAFT_URL] = value
+        savedStateHandle[KEY_DRAFT_OP_ID] = null
+    }
+
+    fun onDraftTitleChange(value: String) {
+        savedStateHandle[KEY_DRAFT_TITLE] = value
+        savedStateHandle[KEY_DRAFT_OP_ID] = null
+    }
+
     suspend fun saveDraft(): AppResult<SaveBookmarkOutcome> {
         if (savingState.value) {
             return AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.SAVE_BOOKMARK))
@@ -301,8 +379,10 @@ class CollectionViewModel(
 
     companion object {
         private const val KEY_SEARCH = "collection_search"
-        private const val KEY_TRASH = "collection_trash"
+        private const val KEY_FILTER = "collection_filter"
         private const val KEY_SORT = "collection_sort"
+        private const val KEY_FOLDER = "collection_folder"
+        private const val KEY_TAG = "collection_tag"
         private const val KEY_DRAFT_URL = "collection_draft_url"
         private const val KEY_DRAFT_TITLE = "collection_draft_title"
         private const val KEY_DRAFT_OP_ID = "collection_draft_op_id"
