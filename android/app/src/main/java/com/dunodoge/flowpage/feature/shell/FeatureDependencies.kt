@@ -7,6 +7,7 @@ import com.dunodoge.flowpage.core.contracts.LibraryRepository
 import com.dunodoge.flowpage.core.contracts.SettingsRepository
 import com.dunodoge.flowpage.core.contracts.SyncEngine
 import com.dunodoge.flowpage.core.intake.IntakePreviewUseCase
+import com.dunodoge.flowpage.core.library.LibraryPagingFeed
 import com.dunodoge.flowpage.core.library.LocalDataModule
 import com.dunodoge.flowpage.core.sync.SyncConnectionStore
 import com.dunodoge.flowpage.feature.common.MutableConnectivitySource
@@ -50,6 +51,12 @@ class FeatureDependencies(
      * be enriched (or honestly left PENDING offline) without ever rolling back.
      */
     val captureUseCase: CaptureUseCase? = null,
+    /**
+     * Keyset paging + live view counts for the collection list (tasks 5.4–5.6). In production this is the
+     * same Room-backed store as [libraryRepository] (design: one source of truth). Null in pure in-memory
+     * UI tests, where the list falls back to a plain non-paged read instead of faking pages.
+     */
+    val libraryPagingFeed: LibraryPagingFeed? = null,
 ) {
     companion object {
         /** Real assembly: real repositories + the caller-supplied real sync engine. */
@@ -62,6 +69,7 @@ class FeatureDependencies(
             intakeUseCases: IntakeUseCases? = null,
             intakePreviewUseCase: IntakePreviewUseCase? = null,
             captureUseCase: CaptureUseCase? = null,
+            libraryPagingFeed: LibraryPagingFeed? = null,
         ): FeatureDependencies = FeatureDependencies(
             libraryRepository = libraryRepository,
             settingsRepository = settingsRepository,
@@ -73,6 +81,9 @@ class FeatureDependencies(
             intakeUseCases = intakeUseCases,
             intakePreviewUseCase = intakePreviewUseCase,
             captureUseCase = captureUseCase,
+            // When the injected repository is the Room-backed store it already provides paging; otherwise
+            // (pure fakes) the feed stays null and the list degrades to a plain read. Never fake pages.
+            libraryPagingFeed = libraryPagingFeed ?: (libraryRepository as? LibraryPagingFeed),
         )
     }
 }

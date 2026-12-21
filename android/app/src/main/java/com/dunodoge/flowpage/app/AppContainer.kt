@@ -193,6 +193,7 @@ class AppContainer(application: Application) {
             intakeUseCases = intakeUseCases,
             intakePreviewUseCase = intakePreviewUseCase,
             captureUseCase = captureUseCase,
+            libraryPagingFeed = localData.libraryFeed,
         )
     }
 

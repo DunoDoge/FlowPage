@@ -23,6 +23,7 @@ import java.util.UUID
 class LocalDataModule private constructor(
     val database: FlowPageDatabase,
     val libraryRepository: LibraryRepository,
+    val libraryFeed: LibraryPagingFeed,
     val snapshotStore: SnapshotStore,
     val roomSnapshotStore: RoomSnapshotStore,
     val readingPositions: ReadingPositionRepository,
@@ -79,6 +80,7 @@ class LocalDataModule private constructor(
             return LocalDataModule(
                 database = database,
                 libraryRepository = repository,
+                libraryFeed = repository,
                 snapshotStore = snapshotStore,
                 roomSnapshotStore = snapshotStore,
                 readingPositions = readingPositions,

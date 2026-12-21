@@ -57,7 +57,7 @@ import java.util.UUID
 class RoomLibraryRepository internal constructor(
     private val database: FlowPageDatabase,
     private val coordinator: LibraryWriteCoordinator,
-) : LibraryRepository {
+) : LibraryRepository, LibraryPagingFeed {
 
     private val pagingStore: RoomKeysetPageStore by lazy { RoomKeysetPageStore(database) }
 
@@ -84,7 +84,7 @@ class RoomLibraryRepository internal constructor(
      * Query-scoped counts (mirrors `CollectionRepository.observeCounts(query)`): bookmark/trash counts
      * reflect the rows [observeLibrary] returns, while folder/tag totals come from the aggregate facts.
      */
-    fun observeLibraryCounts(query: LibraryQuery): Flow<LibraryCounts> =
+    override fun observeLibraryCounts(query: LibraryQuery): Flow<LibraryCounts> =
         combine(observeQuerySnapshot(), observeCounts()) { snapshot, aggregate ->
             val keyword = query.search?.trim().orEmpty()
             val bodyHitIds = bodyHitIdsFor(keyword)
@@ -101,7 +101,7 @@ class RoomLibraryRepository internal constructor(
      * Live per-smart-view counts for the current folder/tag/keyword conditions (L05): the sidebar shows
      * all five badges from real facts, so a badge can never disagree with the rows its view would show.
      */
-    fun observeViewCounts(query: LibraryQuery): Flow<LibraryViewCounts> =
+    override fun observeViewCounts(query: LibraryQuery): Flow<LibraryViewCounts> =
         observeQuerySnapshot().map { snapshot ->
             val keyword = query.search?.trim().orEmpty()
             val bodyHitIds = bodyHitIdsFor(keyword)
@@ -122,7 +122,7 @@ class RoomLibraryRepository internal constructor(
      * (inclusive) — used for title A–Z/`#` group jumps so the first page lands on the group's first row
      * instead of scanning past earlier groups.
      */
-    fun libraryPagingStartingAt(
+    override fun libraryPagingStartingAt(
         query: LibraryQuery,
         startCursor: SortCursor,
     ): Flow<PagingData<BookmarkSummary>> = pagingFlow(query, startCursor, inclusive = true)
@@ -133,11 +133,11 @@ class RoomLibraryRepository internal constructor(
      * condition (L27).
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    fun libraryPaging(queryFlow: Flow<LibraryQuery>): Flow<PagingData<BookmarkSummary>> =
+    override fun libraryPaging(queryFlow: Flow<LibraryQuery>): Flow<PagingData<BookmarkSummary>> =
         queryFlow.flatMapLatest { libraryPaging(it) }
 
     /** First TITLE-group row cursor for a group jump (`A`–`Z` or `#`); null when the group is empty. */
-    suspend fun firstCursorOfTitleGroup(query: LibraryQuery, initial: String): SortCursor? =
+    override suspend fun firstCursorOfTitleGroup(query: LibraryQuery, initial: String): SortCursor? =
         pagingStore.firstCursorOfTitleGroup(query, initial)
 
     private fun pagingFlow(
