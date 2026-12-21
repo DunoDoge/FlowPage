@@ -1,0 +1,48 @@
+{
+  "fixtureVersion": "1",
+  "description": "Snapshot document golden (design D13 / R01/R17): ordered text/list/quote + image + video + unknown block. Media fields must never enter text semantics; unknown block degrades to fallback text; order is preserved.",
+  "schemaVersion": 1,
+  "snapshotId": "snap-1",
+  "bookmarkId": "bm-1",
+  "contentHash": "sha256:abc123def456",
+  "title": "Example article",
+  "blocks": [
+    { "type": "heading", "blockKey": "b1", "level": 1, "text": "Title" },
+    {
+      "type": "paragraph",
+      "blockKey": "b2",
+      "text": "Hello world",
+      "links": [ { "start": 0, "endExclusive": 5, "target": "https://example.com" } ]
+    },
+    { "type": "list", "blockKey": "b3", "ordered": false, "items": ["one", "two"] },
+    { "type": "quote", "blockKey": "b4", "text": "quoted" },
+    {
+      "type": "image",
+      "blockKey": "b5",
+      "imageId": "img-1",
+      "url": "https://example.com/i.png",
+      "altText": "pic",
+      "width": 100,
+      "height": 50
+    },
+    {
+      "type": "video",
+      "blockKey": "b6",
+      "videoId": "vid-1",
+      "playPageUrl": "https://example.com/v",
+      "platform": "example",
+      "coverUrl": "https://example.com/c.png",
+      "title": "Video title",
+      "durationText": "01:00",
+      "description": "desc"
+    },
+    { "type": "unknown", "blockKey": "b7", "fallbackText": "fallback text" }
+  ],
+  "expected": {
+    "textBody": "Title\nHello world\none\ntwo\nquoted\nfallback text",
+    "textBlockCount": 5,
+    "mediaBlockCount": 2,
+    "validLinkCount": 1,
+    "blockOrder": ["b1", "b2", "b3", "b4", "b5", "b6", "b7"]
+  }
+}

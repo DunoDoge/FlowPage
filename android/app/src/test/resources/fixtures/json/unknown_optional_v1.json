@@ -1,0 +1,22 @@
+{
+  "fixtureVersion": "1",
+  "description": "Envelope carrying unknown optional fields; a tolerant reader must ignore them and still apply required fields.",
+  "futureOptional": "ignored-at-this-version",
+  "envelope": {
+    "schemaVersion": 1,
+    "recordType": "BOOKMARK",
+    "entityId": "bm-0002",
+    "rev": 1,
+    "modifiedAt": 1700000003000,
+    "writerId": "writer-abc",
+    "colorHint": "ignored",
+    "payload": {
+      "url": "https://example.com/articles/tolerant",
+      "title": "容错示例",
+      "folderId": null,
+      "deletedAt": null,
+      "tagIds": [],
+      "futurePayloadField": true
+    }
+  }
+}

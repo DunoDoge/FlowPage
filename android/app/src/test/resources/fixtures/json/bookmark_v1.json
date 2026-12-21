@@ -1,0 +1,19 @@
+{
+  "fixtureVersion": "1",
+  "description": "Normal Bookmark envelope (B-05). Only B-04 authorized fields in payload.",
+  "envelope": {
+    "schemaVersion": 1,
+    "recordType": "BOOKMARK",
+    "entityId": "bm-0001",
+    "rev": 3,
+    "modifiedAt": 1700000000000,
+    "writerId": "writer-abc",
+    "payload": {
+      "url": "https://example.com/articles/intro",
+      "title": "示例文章",
+      "folderId": "folder-01",
+      "deletedAt": null,
+      "tagIds": ["tag-01", "tag-02"]
+    }
+  }
+}

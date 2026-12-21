@@ -1,0 +1,17 @@
+{
+  "fixtureVersion": "1",
+  "description": "Missing required fields: envelope lacks entityId and payload lacks title. Must be rejected (never defaulted).",
+  "envelope": {
+    "schemaVersion": 1,
+    "recordType": "BOOKMARK",
+    "rev": 1,
+    "modifiedAt": 1700000005000,
+    "writerId": "writer-abc",
+    "payload": {
+      "url": "https://example.com/articles/missing",
+      "folderId": null,
+      "deletedAt": null,
+      "tagIds": []
+    }
+  }
+}

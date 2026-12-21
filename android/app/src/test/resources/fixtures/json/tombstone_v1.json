@@ -1,0 +1,18 @@
+{
+  "fixtureVersion": "1",
+  "description": "Tombstone record (B-06). An incoming record not newer than this tombstone must not resurrect the entity.",
+  "tombstone": {
+    "entityType": "BOOKMARK",
+    "entityId": "bm-0001",
+    "version": {
+      "modifiedAt": 1700000005000,
+      "rev": 4,
+      "writerId": "writer-abc"
+    },
+    "deletedAt": 1700000005000
+  },
+  "expected": {
+    "resurrectableByOlderOrEqual": false,
+    "resurrectableByNewer": true
+  }
+}

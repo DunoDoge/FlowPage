@@ -1,0 +1,19 @@
+{
+  "fixtureVersion": "1",
+  "description": "Empty entityId. Must be rejected.",
+  "envelope": {
+    "schemaVersion": 1,
+    "recordType": "BOOKMARK",
+    "entityId": "",
+    "rev": 1,
+    "modifiedAt": 1700000007000,
+    "writerId": "writer-abc",
+    "payload": {
+      "url": "https://example.com/articles/emptyid",
+      "title": "空实体",
+      "folderId": null,
+      "deletedAt": null,
+      "tagIds": []
+    }
+  }
+}

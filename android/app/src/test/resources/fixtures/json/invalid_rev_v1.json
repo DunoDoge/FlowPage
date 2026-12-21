@@ -1,0 +1,19 @@
+{
+  "fixtureVersion": "1",
+  "description": "Negative rev. Must be rejected.",
+  "envelope": {
+    "schemaVersion": 1,
+    "recordType": "BOOKMARK",
+    "entityId": "bm-0005",
+    "rev": -5,
+    "modifiedAt": 1700000008000,
+    "writerId": "writer-abc",
+    "payload": {
+      "url": "https://example.com/articles/negrev",
+      "title": "负版本",
+      "folderId": null,
+      "deletedAt": null,
+      "tagIds": []
+    }
+  }
+}

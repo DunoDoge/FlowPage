@@ -1,0 +1,110 @@
+{
+  "fixtureVersion": "1",
+  "description": "Library query fixtures (design 4.2 / D07–D08): smart-view ranges, folder/tag/keyword composition, sort, and query generation. Bookmark modifiedAt values are distinct to make LATEST ordering deterministic.",
+  "bookmarks": [
+    {
+      "id": "b1",
+      "url": "https://a.example/1",
+      "title": "Alpha",
+      "folder": "f1",
+      "modifiedAt": 100,
+      "readState": "UNREAD",
+      "starred": false,
+      "archived": false,
+      "deleted": false,
+      "tags": ["work"],
+      "summary": "project alpha overview"
+    },
+    {
+      "id": "b2",
+      "url": "https://b.example/2",
+      "title": "Beta",
+      "folder": "f1",
+      "modifiedAt": 200,
+      "readState": "READ",
+      "starred": true,
+      "archived": false,
+      "deleted": false,
+      "tags": ["home"],
+      "summary": null
+    },
+    {
+      "id": "b3",
+      "url": "https://c.example/3",
+      "title": "Gamma",
+      "folder": "f2",
+      "modifiedAt": 300,
+      "readState": "UNREAD",
+      "starred": false,
+      "archived": true,
+      "deleted": false,
+      "tags": ["work"],
+      "summary": "archived note"
+    },
+    {
+      "id": "b4",
+      "url": "https://d.example/4",
+      "title": "Delta",
+      "folder": null,
+      "modifiedAt": 400,
+      "readState": "READ",
+      "starred": false,
+      "archived": false,
+      "deleted": true,
+      "tags": [],
+      "summary": null
+    }
+  ],
+  "cases": [
+    {
+      "id": "all-excludes-archived-and-trash",
+      "query": { "smartView": "ALL", "sort": "LATEST" },
+      "expectedIds": ["b2", "b1"]
+    },
+    {
+      "id": "unread",
+      "query": { "smartView": "UNREAD", "sort": "LATEST" },
+      "expectedIds": ["b1"]
+    },
+    {
+      "id": "starred",
+      "query": { "smartView": "STARRED", "sort": "LATEST" },
+      "expectedIds": ["b2"]
+    },
+    {
+      "id": "archived",
+      "query": { "smartView": "ARCHIVED", "sort": "LATEST" },
+      "expectedIds": ["b3"]
+    },
+    {
+      "id": "trash",
+      "query": { "smartView": "TRASH", "sort": "LATEST" },
+      "expectedIds": ["b4"]
+    },
+    {
+      "id": "folder-direct",
+      "query": { "smartView": "ALL", "folder": "f1", "sort": "LATEST" },
+      "expectedIds": ["b2", "b1"]
+    },
+    {
+      "id": "tag",
+      "query": { "smartView": "ALL", "tag": "work", "sort": "LATEST" },
+      "expectedIds": ["b1"]
+    },
+    {
+      "id": "search-summary",
+      "query": { "smartView": "ALL", "search": "project", "sort": "LATEST" },
+      "expectedIds": ["b1"]
+    },
+    {
+      "id": "folder-plus-tag",
+      "query": { "smartView": "ALL", "folder": "f1", "tag": "home", "sort": "LATEST" },
+      "expectedIds": ["b2"]
+    },
+    {
+      "id": "title-sort",
+      "query": { "smartView": "ALL", "sort": "TITLE" },
+      "expectedIds": ["b1", "b2"]
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "fixtureVersion": "1",
+  "note": "Versioned golden fixtures for the foundation (B-05/B-06). Placeholder content only: all URLs use example.com, no real accounts, credentials, bodies or private data.",
+  "entries": [
+    { "id": "bookmark_v1", "file": "json/bookmark_v1.json", "kind": "envelope", "version": "1", "description": "Normal Bookmark envelope", "expected": "APPLY" },
+    { "id": "folder_v1", "file": "json/folder_v1.json", "kind": "envelope", "version": "1", "description": "Normal Folder envelope", "expected": "APPLY" },
+    { "id": "tag_v1", "file": "json/tag_v1.json", "kind": "envelope", "version": "1", "description": "Normal Tag envelope", "expected": "APPLY" },
+    { "id": "unknown_optional_v1", "file": "json/unknown_optional_v1.json", "kind": "envelope", "version": "1", "description": "Envelope with unknown optional fields (must be ignored)", "expected": "IGNORE" },
+    { "id": "future_major_v2", "file": "json/future_major_v2.json", "kind": "envelope", "version": "2", "description": "Future major schemaVersion=2 (isolate, do not apply/delete)", "expected": "ISOLATE" },
+    { "id": "missing_required_v1", "file": "json/missing_required_v1.json", "kind": "envelope", "version": "1", "description": "Missing required entityId/title (reject)", "expected": "REJECT" },
+    { "id": "wrong_type_v1", "file": "json/wrong_type_v1.json", "kind": "envelope", "version": "1", "description": "rev is a string not a number (reject)", "expected": "REJECT" },
+    { "id": "empty_entity_id_v1", "file": "json/empty_entity_id_v1.json", "kind": "envelope", "version": "1", "description": "Empty entityId (reject)", "expected": "REJECT" },
+    { "id": "invalid_rev_v1", "file": "json/invalid_rev_v1.json", "kind": "envelope", "version": "1", "description": "Negative rev (reject)", "expected": "REJECT" },
+    { "id": "tombstone_v1", "file": "json/tombstone_v1.json", "kind": "tombstone", "version": "1", "description": "Tombstone record preventing resurrection", "expected": "TOMBSTONE" },
+    { "id": "conflict_412_v1", "file": "json/conflict_412_v1.json", "kind": "conflict", "version": "1", "description": "412 condition conflict with both sides for LWW", "expected": "LWW_REMOTE_WINS" },
+    { "id": "snapshot_hash_v1", "file": "json/snapshot_hash_v1.json", "kind": "snapshot-hash", "version": "1", "description": "Snapshot contentHash stability boundary", "expected": "STABLE_HASH" },
+    { "id": "urls_v1", "file": "json/urls_v1.json", "kind": "urls", "version": "1", "description": "URL normalization input/expected", "expected": "NORMALIZE" },
+    { "id": "namekeys_v1", "file": "json/namekeys_v1.json", "kind": "namekeys", "version": "1", "description": "Folder/Tag nameKey trim+collapse+casefold", "expected": "NAMEKEY" },
+    { "id": "intake_urls_v1", "file": "json/intake_urls_v1.json", "kind": "intake-urls", "version": "1", "description": "Explicit-scheme extraction boundary + canonical normalization (collection 3.3)", "expected": "EXTRACT_AND_NORMALIZE" },
+    { "id": "library_query_v1", "file": "json/library_query_v1.json", "kind": "library-query", "version": "1", "description": "Smart-view/folder/tag/search/sort query fixtures (collection 3.4)", "expected": "QUERY_RESULTS" },
+    { "id": "snapshot_v1", "file": "json/snapshot_v1.json", "kind": "snapshot-document", "version": "1", "description": "Ordered text/list/quote + image/video + unknown snapshot blocks; media excluded from text semantics (collection 3.5)", "expected": "TEXT_ONLY" },
+    { "id": "import_preview_v1", "file": "json/import_preview_v1.json", "kind": "import-preview", "version": "1", "description": "Import preview count conservation + ignored markers + dangling refs (collection 3.6)", "expected": "CONSERVE" },
+    { "id": "export_manifest_v1", "file": "json/export_manifest_v1.json", "kind": "export-manifest", "version": "1", "description": "Export manifest root-fallback disclosure + expected versions (collection 3.6)", "expected": "CONSERVE" },
+    { "id": "share_lines_v1", "file": "json/share_lines_v1.json", "kind": "share-lines", "version": "1", "description": "Single empty-title fallback + batch single-line aggregation (collection 3.6)", "expected": "AGGREGATE" },
+    { "id": "multistatus_normal", "file": "xml/multistatus_normal.xml", "kind": "xml-multistatus", "version": "1", "description": "Normal 200 multistatus with ETag", "expected": "PARSE" },
+    { "id": "multistatus_namespace_prefix", "file": "xml/multistatus_namespace_prefix.xml", "kind": "xml-multistatus", "version": "1", "description": "Multistatus with non-D namespace prefix bound to DAV:", "expected": "PARSE" },
+    { "id": "multistatus_mixed_status", "file": "xml/multistatus_mixed_status.xml", "kind": "xml-multistatus", "version": "1", "description": "Per-response 200 + 404 + 403", "expected": "PARSE" },
+    { "id": "multistatus_corrupted", "file": "xml/multistatus_corrupted.xml.txt", "kind": "xml-multistatus", "version": "1", "description": "Malformed XML (parser error)", "expected": "PARSER_ERROR" },
+    { "id": "multistatus_missing_etag", "file": "xml/multistatus_missing_etag.xml", "kind": "xml-multistatus", "version": "1", "description": "200 response without getetag", "expected": "PARSE" },
+    { "id": "multistatus_invalid_etag", "file": "xml/multistatus_invalid_etag.xml", "kind": "xml-multistatus", "version": "1", "description": "200 response with unquoted/invalid ETag", "expected": "PARSE" }
+  ]
+}

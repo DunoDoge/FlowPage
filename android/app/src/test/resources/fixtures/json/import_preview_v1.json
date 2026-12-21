@@ -1,0 +1,24 @@
+{
+  "fixtureVersion": "1",
+  "description": "Import preview invariants (design D19 / T02/T03/T08): counts conserve the total; ignored toolbar/unfiled markers are disclosed; dangling folder references are reported (default-safe: skip, never root-relocate or bad FK).",
+  "cases": [
+    {
+      "id": "json-mixed-with-dangling",
+      "format": "JSON",
+      "fileVersion": 1,
+      "counts": { "total": 10, "valid": 9, "new": 4, "merged": 1, "existing": 2, "skipped": 1, "invalid": 1, "failed": 1 },
+      "ignoredSemanticMarkerCount": 0,
+      "folderReferenceIssues": 1,
+      "expected": { "conserves": true, "danglingHandledAsSkip": true }
+    },
+    {
+      "id": "html-toolbar-marker",
+      "format": "HTML",
+      "fileVersion": 0,
+      "counts": { "total": 5, "valid": 5, "new": 3, "merged": 0, "existing": 2, "skipped": 0, "invalid": 0, "failed": 0 },
+      "ignoredSemanticMarkerCount": 2,
+      "folderReferenceIssues": 0,
+      "expected": { "conserves": true, "ignoredMarkers": 2 }
+    }
+  ]
+}

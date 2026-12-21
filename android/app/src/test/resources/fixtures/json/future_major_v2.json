@@ -1,0 +1,19 @@
+{
+  "fixtureVersion": "1",
+  "description": "Future major schemaVersion=2. Must be isolated (kept pending), never applied or deleted by a version-1 client.",
+  "envelope": {
+    "schemaVersion": 2,
+    "recordType": "BOOKMARK",
+    "entityId": "bm-0003",
+    "rev": 1,
+    "modifiedAt": 1700000004000,
+    "writerId": "writer-future",
+    "payload": {
+      "url": "https://example.com/articles/future",
+      "title": "未来版本",
+      "folderId": null,
+      "deletedAt": null,
+      "tagIds": []
+    }
+  }
+}

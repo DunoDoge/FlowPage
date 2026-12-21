@@ -1,0 +1,15 @@
+{
+  "fixtureVersion": "1",
+  "description": "SnapshotSyncRecord contentHash stability boundary. Equal content must yield equal hash; empty/short/long are distinct; hash is opaque (compared for equality only).",
+  "cases": [
+    { "id": "empty", "content": "", "contentHash": "h-empty" },
+    { "id": "short", "content": "abc", "contentHash": "h-abc" },
+    { "id": "short-dup", "content": "abc", "contentHash": "h-abc" },
+    { "id": "long", "content": "Lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.", "contentHash": "h-long" }
+  ],
+  "expected": {
+    "equalContentEqualHash": true,
+    "distinctContentDistinctHash": true,
+    "hashIsOpaqueNotLength": true
+  }
+}

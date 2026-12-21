@@ -1,0 +1,22 @@
+{
+  "fixtureVersion": "1",
+  "description": "URL normalization cases (B-05): lowercase host, drop fragment, drop fixed tracking params, sort query keys.",
+  "cases": [
+    {
+      "id": "host-case-and-fragment",
+      "input": "HTTPS://Example.COM/Path?b=2&a=1#section",
+      "expected": { "value": "https://example.com/Path?a=1&b=2", "host": "example.com" }
+    },
+    {
+      "id": "tracking-params",
+      "input": "https://example.com/a?utm_source=x&utm_medium=y&q=1#top",
+      "expected": { "value": "https://example.com/a?q=1", "host": "example.com" }
+    },
+    {
+      "id": "click-id",
+      "input": "https://example.com/x?fbclid=123",
+      "expected": { "value": "https://example.com/x", "host": "example.com" }
+    }
+  ],
+  "trackingParams": ["utm_source", "utm_medium", "utm_campaign", "fbclid", "gclid"]
+}

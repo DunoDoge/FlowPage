@@ -1,0 +1,19 @@
+{
+  "fixtureVersion": "1",
+  "description": "Wrong type: rev is a string, not a number. Must be rejected.",
+  "envelope": {
+    "schemaVersion": 1,
+    "recordType": "BOOKMARK",
+    "entityId": "bm-0004",
+    "rev": "three",
+    "modifiedAt": 1700000006000,
+    "writerId": "writer-abc",
+    "payload": {
+      "url": "https://example.com/articles/wrongtype",
+      "title": "错类型",
+      "folderId": null,
+      "deletedAt": null,
+      "tagIds": []
+    }
+  }
+}

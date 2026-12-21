@@ -1,0 +1,17 @@
+{
+  "fixtureVersion": "1",
+  "description": "Normal Folder envelope (B-05). Root expressed as parentId=null.",
+  "envelope": {
+    "schemaVersion": 1,
+    "recordType": "FOLDER",
+    "entityId": "folder-01",
+    "rev": 1,
+    "modifiedAt": 1700000001000,
+    "writerId": "writer-abc",
+    "payload": {
+      "name": "工作",
+      "parentId": null,
+      "deletedAt": null
+    }
+  }
+}

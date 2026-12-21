@@ -1,0 +1,12 @@
+{
+  "fixtureVersion": "1",
+  "description": "Folder/Tag nameKey (B-05): trim + collapse internal whitespace + pragmatic Unicode case fold (lowercase(Locale.ROOT) with ss/ligature/final-sigma folding).",
+  "cases": [
+    { "kind": "FOLDER", "raw": "  工作   报告  ", "expectedNameKey": "工作 报告" },
+    { "kind": "TAG", "raw": " Reading ", "expectedNameKey": "reading" },
+    { "kind": "TAG", "raw": "Ärger", "expectedNameKey": "ärger" },
+    { "kind": "TAG", "raw": "Straße", "expectedNameKey": "strasse" },
+    { "kind": "TAG", "raw": "ﬁle", "expectedNameKey": "file" },
+    { "kind": "TAG", "raw": "ﬀ", "expectedNameKey": "ff" }
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "fixtureVersion": "1",
+  "description": "Export manifest invariants (design D20 / T10/T12): dangling bookmarks are counted in the total AND in rootFallbackCount (kept, not dropped); expectedVersions <= bookmarkCount; range generation carried for recheck.",
+  "cases": [
+    {
+      "id": "with-root-fallback",
+      "format": "HTML",
+      "fileVersion": 0,
+      "bookmarkCount": 6,
+      "folderCount": 2,
+      "tagCount": 3,
+      "rootFallbackCount": 2,
+      "expectedVersionsCount": 6,
+      "expected": { "conserves": true, "includesRootFallbackInTotal": true }
+    },
+    {
+      "id": "clean-json",
+      "format": "JSON",
+      "fileVersion": 1,
+      "bookmarkCount": 4,
+      "folderCount": 1,
+      "tagCount": 0,
+      "rootFallbackCount": 0,
+      "expectedVersionsCount": 4,
+      "expected": { "conserves": true }
+    }
+  ]
+}

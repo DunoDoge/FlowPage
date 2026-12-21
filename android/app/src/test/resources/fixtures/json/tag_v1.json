@@ -1,0 +1,15 @@
+{
+  "fixtureVersion": "1",
+  "description": "Normal Tag envelope (B-05).",
+  "envelope": {
+    "schemaVersion": 1,
+    "recordType": "TAG",
+    "entityId": "tag-01",
+    "rev": 1,
+    "modifiedAt": 1700000002000,
+    "writerId": "writer-abc",
+    "payload": {
+      "name": "阅读"
+    }
+  }
+}

@@ -1,0 +1,207 @@
+package com.dunodoge.flowpage.core.contracts
+
+import com.dunodoge.flowpage.core.model.Bookmark
+import com.dunodoge.flowpage.core.model.BookmarkId
+import com.dunodoge.flowpage.core.model.Folder
+import com.dunodoge.flowpage.core.model.FolderId
+import com.dunodoge.flowpage.core.model.NormalizedUrl
+import com.dunodoge.flowpage.core.model.OperationId
+import com.dunodoge.flowpage.core.model.ReadState
+import com.dunodoge.flowpage.core.model.SortOrder
+import com.dunodoge.flowpage.core.model.Tag
+import com.dunodoge.flowpage.core.model.TagId
+import kotlinx.coroutines.flow.Flow
+
+/**
+ * Read/write contract for the local library (design 2.2 / 2.3).
+ *
+ * Postconditions (binding on every implementation, incl. fakes/tests):
+ * - A successful `suspend` write means the change is already committed to the local transaction
+ *   (Room in production); every open [Flow]-backed query observes the same fact afterwards.
+ * - Writes are idempotent by [OperationId]: replaying the same operationId returns the first result
+ *   without re-applying the change or bumping the version again.
+ * - Failures surface only as [AppResult.Failure] carrying a stable [AppError]; raw exceptions or
+ *   transport text never escape.
+ * - Field scope is limited to the B-04 authorized metadata; business state (read/starred/archived)
+ *   is out of scope for the foundation.
+ *
+ * List query returns a stable list flow; pagination (Paging) is layered above without changing these
+ * authorization/identity semantics.
+ */
+interface LibraryRepository {
+
+    /** Emits the current result of [query] and re-emits after every committed change. */
+    fun observeBookmarks(query: LibraryQuery): Flow<List<BookmarkSummary>>
+
+    /** Emits the bookmark, or null when it does not exist (including after a committed delete). */
+    fun observeBookmark(id: BookmarkId): Flow<Bookmark?>
+
+    /** Emits the flattened folder tree (depth-ordered) and re-emits after folder changes. */
+    fun observeFolders(): Flow<List<FolderNode>>
+
+    /** Emits tags with their live bookmark counts. */
+    fun observeTagCounts(): Flow<List<TagCount>>
+
+    /** Emits aggregate counts (bookmarks, folders, tags, trash). */
+    fun observeCounts(): Flow<LibraryCounts>
+
+    /**
+     * Looks up an existing non-deleted bookmark for the same normalized URL.
+     * Postcondition: returns the bookmark or null; does not mutate state.
+     */
+    suspend fun findExistingBookmark(rawUrl: String): AppResult<Bookmark?>
+
+    /**
+     * Saves a new bookmark. Postcondition: on [AppResult.Success] the bookmark is committed and
+     * observable; if an equivalent (same normalized URL) bookmark already exists it returns
+     * [SaveBookmarkOutcome.Existing] with its location and creates nothing. Replaying the same
+     * [operationId] returns the first outcome.
+     */
+    suspend fun saveBookmark(draft: BookmarkDraft, operationId: OperationId): AppResult<SaveBookmarkOutcome>
+
+    /** Updates authorized metadata (title). Postcondition: committed + observable; idempotent by operationId. */
+    suspend fun updateBookmark(
+        id: BookmarkId,
+        change: BookmarkMetadataChange,
+        operationId: OperationId,
+    ): AppResult<Bookmark>
+
+    /** Moves a bookmark to [targetFolderId] (null = root). Postcondition: committed + observable; idempotent. */
+    suspend fun moveBookmark(
+        id: BookmarkId,
+        targetFolderId: FolderId?,
+        operationId: OperationId,
+    ): AppResult<Unit>
+
+    /** Replaces the bookmark's tag set. Postcondition: committed + observable; idempotent. */
+    suspend fun replaceTags(id: BookmarkId, tagNames: List<String>, operationId: OperationId): AppResult<Unit>
+
+    /** Soft-deletes (recoverable). Postcondition: committed + observable; idempotent. */
+    suspend fun softDeleteBookmark(id: BookmarkId, operationId: OperationId): AppResult<Unit>
+
+    /**
+     * Restores a soft-deleted bookmark. Postcondition: committed + observable; if the bookmark's folder
+     * is missing or invalid the bookmark falls back to root (folderId = null) (B-06); idempotent.
+     */
+    suspend fun restoreBookmark(id: BookmarkId, operationId: OperationId): AppResult<Unit>
+
+    /** Permanently purges (writes tombstone in production). Postcondition: committed; idempotent. */
+    suspend fun purgeBookmark(id: BookmarkId, operationId: OperationId): AppResult<Unit>
+
+    /**
+     * Postcondition: on success the folder is committed + observable; a same-parent [NameKey] collision
+     * returns FOLDER_NAME_CONFLICT; idempotent by operationId.
+     */
+    suspend fun createFolder(command: CreateFolderCommand, operationId: OperationId): AppResult<Folder>
+
+    /** Postcondition: committed + observable; same-parent name conflict returns FOLDER_NAME_CONFLICT. */
+    suspend fun renameFolder(command: RenameFolderCommand, operationId: OperationId): AppResult<Folder>
+
+    /** Postcondition: committed + observable; moving into self/subtree returns FOLDER_CYCLE. */
+    suspend fun moveFolder(command: MoveFolderCommand, operationId: OperationId): AppResult<Folder>
+
+    /**
+     * Postcondition: committed; members are NOT cascade-deleted and their bookmarks move to root
+     * (folderId = null) so they stay visible (B-06); idempotent.
+     */
+    suspend fun softDeleteFolder(id: FolderId, operationId: OperationId): AppResult<Unit>
+
+    /** Postcondition: committed; invalid restored parent falls back to root (B-06). */
+    suspend fun restoreFolder(id: FolderId, operationId: OperationId): AppResult<Unit>
+}
+
+/** Query for [LibraryRepository.observeBookmarks]. Business-state filters are added by the collection change. */
+data class LibraryQuery(
+    val filter: LibraryFilter = LibraryFilter.ALL,
+    val search: String? = null,
+    val sort: SortOrder = SortOrder.LATEST,
+    val folderId: FolderId? = null,
+    val tagId: TagId? = null,
+    val queryGeneration: Long = 0,
+) {
+    /** design 4.2 names this the `smartView`; it is the same closed [LibraryFilter] set. */
+    val smartView: LibraryFilter get() = filter
+
+    /** design 4.2 names the keyword `searchText`; it is the same value as [search]. */
+    val searchText: String? get() = search
+
+    /** Folder + tag + keyword + smart view compose on one result set; null filters are inactive. */
+    val hasActiveConditions: Boolean
+        get() = filter != LibraryFilter.ALL || folderId != null || tagId != null || !search.isNullOrBlank()
+}
+
+/**
+ * Closed smart-view set (design 4.2 `smartView`). ADDITIVE extension of the foundation enum:
+ * [ALL] / [TRASH] keep their exact prior meaning; [UNREAD] / [STARRED] / [ARCHIVED] add the
+ * remaining smart views. The default active views (ALL/UNREAD/STARRED) exclude archived and trashed
+ * bookmarks; ARCHIVED/TRASH only show their own scope (design D07).
+ */
+enum class LibraryFilter {
+    ALL,
+    UNREAD,
+    STARRED,
+    ARCHIVED,
+    TRASH,
+}
+
+/** Row projection for the bookmark list. */
+data class BookmarkSummary(
+    val id: BookmarkId,
+    val url: NormalizedUrl,
+    val title: String,
+    val folderId: FolderId?,
+    val deletedAt: Long?,
+    // Business-state columns surfaced for smart views / status rendering (LOCAL-ONLY, additive).
+    val readState: ReadState = ReadState.UNREAD,
+    val starred: Boolean = false,
+    val archived: Boolean = false,
+    val summary: String? = null,
+    val titleInitial: String = "",
+)
+
+/** A folder in the flattened tree with its depth from the root. */
+data class FolderNode(
+    val folder: Folder,
+    val depth: Int,
+)
+
+/** A tag with its live usage count. */
+data class TagCount(
+    val tag: Tag,
+    val count: Int,
+)
+
+/** Aggregate counts for the library. */
+data class LibraryCounts(
+    val bookmarkCount: Int,
+    val folderCount: Int,
+    val tagCount: Int,
+    val trashedCount: Int,
+)
+
+/** Input for saving a bookmark; [rawUrl] is normalized by the repository through the single entry point. */
+data class BookmarkDraft(
+    val rawUrl: String,
+    val title: String,
+    val folderId: FolderId? = null,
+    val tagNames: List<String> = emptyList(),
+)
+
+/** Authorized metadata changes for [LibraryRepository.updateBookmark] (B-04: title only; folder via move). */
+data class BookmarkMetadataChange(
+    val title: String,
+)
+
+/** Result of [LibraryRepository.saveBookmark]. Failure is expressed via [AppResult.Failure]. */
+sealed interface SaveBookmarkOutcome {
+
+    data class Created(val bookmark: Bookmark) : SaveBookmarkOutcome
+
+    data class Existing(val bookmarkId: BookmarkId, val folderPath: List<Folder>) : SaveBookmarkOutcome
+}
+
+data class CreateFolderCommand(val name: String, val parentId: FolderId?)
+
+data class RenameFolderCommand(val folderId: FolderId, val newName: String)
+
+data class MoveFolderCommand(val folderId: FolderId, val newParentId: FolderId?)

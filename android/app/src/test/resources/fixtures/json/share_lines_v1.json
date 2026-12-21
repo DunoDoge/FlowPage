@@ -1,0 +1,14 @@
+{
+  "fixtureVersion": "1",
+  "description": "Share text golden (design D20 / T16/T17): single-share empty title falls back to the full link; batch aggregates non-trash links into one single-line, single-space-separated text.",
+  "single": {
+    "bookmarkId": "bm-1",
+    "title": "   ",
+    "url": "https://example.com/x",
+    "expectedTitle": "https://example.com/x"
+  },
+  "batch": {
+    "links": ["https://example.com/a", "https://example.com/b", "https://example.com/c"],
+    "expected": "https://example.com/a https://example.com/b https://example.com/c"
+  }
+}

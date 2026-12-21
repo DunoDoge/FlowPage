@@ -1,0 +1,20 @@
+{
+  "fixtureVersion": "1",
+  "description": "HTTP 412 condition conflict. Both sides carry a full VersionStamp; verdict is whole-record LWW by modifiedAt -> rev -> writerId.",
+  "local": {
+    "modifiedAt": 1700000010000,
+    "rev": 2,
+    "writerId": "writer-local",
+    "data": { "title": "本地标题", "deletedAt": null }
+  },
+  "remote": {
+    "modifiedAt": 1700000019000,
+    "rev": 2,
+    "writerId": "writer-remote",
+    "data": { "title": "远端标题", "deletedAt": null }
+  },
+  "expected": {
+    "winner": "REMOTE",
+    "resolution": "LWW"
+  }
+}

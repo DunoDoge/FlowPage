@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<n0:multistatus xmlns:n0="DAV:">
+  <n0:response>
+    <n0:href>/dav/flowpage/bookmarks/bm-0100.json</n0:href>
+    <n0:propstat>
+      <n0:prop>
+        <n0:getetag>"etag-prefixed"</n0:getetag>
+      </n0:prop>
+      <n0:status>HTTP/1.1 200 OK</n0:status>
+    </n0:propstat>
+  </n0:response>
+</n0:multistatus>

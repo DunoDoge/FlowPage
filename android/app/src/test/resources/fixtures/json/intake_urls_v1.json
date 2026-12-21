@@ -1,0 +1,53 @@
+{
+  "fixtureVersion": "1",
+  "description": "Intake URL fixtures (B-04 / D04): explicit-scheme extraction boundary + canonical normalization (content params preserved, tracking params dropped, query sorted, host lowercased, fragment dropped).",
+  "extractionCases": [
+    {
+      "id": "explicit-https",
+      "input": "see https://example.com/a?b=2&a=1#frag now",
+      "expectedCandidates": ["https://example.com/a?b=2&a=1#frag"]
+    },
+    {
+      "id": "no-scheme-rejected",
+      "input": "example.com/page",
+      "expectedCandidates": []
+    },
+    {
+      "id": "dangerous-scheme-rejected",
+      "input": "javascript:alert(1)",
+      "expectedCandidates": []
+    },
+    {
+      "id": "content-params-preserved",
+      "input": "https://example.com/watch?v=1&t=30&utm_source=x",
+      "expectedCandidates": ["https://example.com/watch?v=1&t=30&utm_source=x"]
+    },
+    {
+      "id": "cjk-adjacent-boundary",
+      "input": "看这个https://example.com/x很棒",
+      "expectedCandidates": ["https://example.com/x"]
+    },
+    {
+      "id": "trailing-punctuation",
+      "input": "link https://example.com/a.",
+      "expectedCandidates": ["https://example.com/a"]
+    }
+  ],
+  "normalizationCases": [
+    {
+      "id": "host-case-and-fragment",
+      "input": "HTTPS://Example.COM/Path?b=2&a=1#section",
+      "expected": "https://example.com/Path?a=1&b=2"
+    },
+    {
+      "id": "tracking-dropped-content-kept",
+      "input": "https://example.com/watch?v=1&t=30&utm_source=x",
+      "expected": "https://example.com/watch?t=30&v=1"
+    },
+    {
+      "id": "duplicate-query-kept",
+      "input": "https://example.com/p?q=1&q=2",
+      "expected": "https://example.com/p?q=1&q=2"
+    }
+  ]
+}
