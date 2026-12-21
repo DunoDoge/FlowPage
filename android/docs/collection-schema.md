@@ -17,14 +17,14 @@
 
 | 项 | 值 |
 |---|---|
-| 当前 schema 版本 | **2**（`FLOWPAGE_DATABASE_VERSION`，`FlowPageDatabase.kt`） |
-| 导出文件 | `app/schemas/com.dunodoge.flowpage.core.database.FlowPageDatabase/2.json`（随 v1 的 `1.json` 一并提交） |
-| 迁移 | `DatabaseMigrations.MIGRATION_1_2`（登记在 `DatabaseMigrations.ALL`） |
+| 当前 schema 版本 | **3**（`FLOWPAGE_DATABASE_VERSION`，`FlowPageDatabase.kt`） |
+| 导出文件 | `app/schemas/com.dunodoge.flowpage.core.database.FlowPageDatabase/3.json`（随 v1 的 `1.json`、v2 的 `2.json` 一并提交） |
+| 迁移 | `DatabaseMigrations.MIGRATION_1_2`、`MIGRATION_2_3`（登记在 `DatabaseMigrations.ALL`） |
 | destructive fallback | 禁用（构建器只用 `.addMigrations(*DatabaseMigrations.ALL)`） |
 | 迁移内副作用 | 只做 `ALTER TABLE ADD COLUMN` / `CREATE TABLE` / `CREATE INDEX`；**不发起网络调用、不读取快照文件**（design 4.2 / D25） |
 
 > 注意：本文替代了 `database-migrations.md` 中「当前 schema 版本 = 1」的旧值；该旧文档的版本行待 DB owner
-> 在下一次维护时同步更新为 2（本次任务仅改 `docs/collection-schema.md`）。
+> 在下一次维护时同步更新为 3（本次任务仅改 `docs/collection-schema.md`）。
 
 ### v1 → v2 变更清单
 
@@ -33,8 +33,16 @@
 3. 新建 `bookmark_body_index` 表（正文文字块全文索引，见 §2.3）。
 4. 新建 `wipe_journal` 表 + `index_wipe_journal_phase` 索引（可恢复全量清理日志，见 §2.4）。
 
+### v2 → v3 变更清单（tasks 5.2 排序与分组）
+
+1. `bookmarks` 追加 2 个排序/时间列（见 §2.1）：`createdAt`（首次收藏时间，`INTEGER NOT NULL DEFAULT 0`）、
+   `domainSortKey`（域名排序键，`TEXT NOT NULL DEFAULT ''`）。二者均为 LOCAL-ONLY，不进远端 payload。
+2. 迁移 `MIGRATION_2_3` 仅做 `ALTER TABLE ADD COLUMN`，并用纯 SQL `UPDATE bookmarks SET createdAt = modifiedAt`
+   回填既有行的收藏时间（无快照读取、无网络，符合 D25），使「最新/最早」升级后立即正确；`domainSortKey`
+   留 `''`，由前台幂等排序键回填补齐（与 v2 已预留的 `titleInitial`/`titleSortKey` 同一趟回填）。
+
 所有新增非空列均带默认值（见各表），因此既有行升级后立即可用，无需回填即可读取；派生数据（正文索引、
-标题排序键）通过幂等前台回填补全（见 §4）。
+标题/域名排序键）通过幂等前台回填补全（见 §4）。
 
 ## 2. 新增字段与表
 
@@ -51,6 +59,8 @@
 | `titleSortKey` | TEXT NOT NULL | `''` | 标题排序键（B-04 拼音规则，见 §4） |
 | `deletionGroupId` | TEXT NULL | `NULL` | 删除组标识（同一次删除操作产生的一组回收项，D11） |
 | `deletedDirectly` | INTEGER NOT NULL | `0` | 是否被直接删除（非随组回收，D11） |
+| `createdAt` | INTEGER NOT NULL | `0` | 首次收藏时间（epoch ms，v3/task 5.2）；「最新/最早」排序键，编辑不改 |
+| `domainSortKey` | TEXT NOT NULL | `''` | 域名排序键（ICU4J Any-Latn→Latin-ASCII、ROOT 小写，v3/task 5.2） |
 
 既有 `bookmarks` 索引（`url` 唯一、`folderId`、`(deletedAt, purgeAfter)`、`modifiedAt`）**不变**。
 
@@ -187,8 +197,9 @@ BookmarkPayload = { url, title, folderId, deletedAt, tagIds }
 
 ## 8. 已知限制与后续
 
-- `createdAt`、`domainSortKey`、`metadataState`、`snapshotState`（design 4.2 列出但本任务边界未纳入）不在本次 v2；
-  由 tasks 5.2（域名排序键）/4.5（抓取状态）落地时追加下一版 schema（若届时仍未发布，可折叠进同一版本）。
-- 拼音排序键派生依赖 B-08 批准的 ICU4J（task 3.7）与 tasks 5.2，本任务不实现；v2 列默认 `''`。
-- `database-migrations.md` 的「当前 schema 版本 = 1」旧行待 DB owner 同步为 2（本次不改该文档）。
+- ~~`createdAt`、`domainSortKey`~~：已在 **v3（tasks 5.2）** 落地（见 §2.1 与 v2→v3 变更清单）；`metadataState`、
+  `snapshotState` 仍不在当前 schema，由 4.5（抓取状态）等后续任务落地。
+- 标题/域名排序键派生已由 tasks 5.2 实现（B-08 批准的 ICU4J，写时计算 + 前台幂等回填）；v2 列默认 `''`，
+  升级到 v3 后由回填补齐。
+- `database-migrations.md` 的「当前 schema 版本 = 1」旧行待 DB owner 同步为 3（本次不改该文档）。
 - 平台中立：本文与实现仅涉及 Android 独立应用技术栈，无其它平台术语。
