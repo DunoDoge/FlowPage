@@ -49,4 +49,34 @@ class ExplicitHttpLinkExtractorTest {
         assertTrue(extractor.extract("http://").isEmpty())
         assertTrue(extractor.extract("https://").isEmpty())
     }
+
+    @Test
+    fun schemeIsCaseInsensitiveAndRawIsPreserved() {
+        assertEquals(listOf("HTTPS://Example.COM/A?b=2"), extract("HTTPS://Example.COM/A?b=2"))
+    }
+
+    @Test
+    fun batchInternalDuplicatesCollapseToFirstOccurrence() {
+        assertEquals(
+            listOf("https://example.com/dup"),
+            extract("https://example.com/dup https://example.com/dup"),
+        )
+        assertEquals(
+            listOf("https://a.example.com/1", "https://b.example.com/2"),
+            extract("https://a.example.com/1 then https://b.example.com/2"),
+        )
+    }
+
+    @Test
+    fun longUrlWithinBoundIsKeptVerbatim() {
+        val longUrl = "https://example.com/" + "seg/".repeat(300) + "end?x=1"
+        assertTrue(longUrl.length > 500)
+        assertEquals(listOf(longUrl), extract(longUrl))
+    }
+
+    @Test
+    fun candidateBeyondBoundIsDropped() {
+        val tooLong = "https://example.com/" + "a".repeat(ExplicitHttpLinkExtractor.MAX_CANDIDATE_LENGTH)
+        assertTrue(extractor.extract(tooLong).isEmpty())
+    }
 }

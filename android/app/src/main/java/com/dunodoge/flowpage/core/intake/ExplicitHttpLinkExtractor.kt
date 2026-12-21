@@ -4,34 +4,51 @@ import com.dunodoge.flowpage.core.contracts.LinkCandidate
 import com.dunodoge.flowpage.core.contracts.LinkExtractor
 
 /**
- * Minimal, correct explicit HTTP(S) link scanner used only to prepare intake drafts (task 4.1).
+ * Full explicit HTTP(S) link scanner (design D04 / B-04 golden fixtures, task 4.2).
  *
- * It recognizes values that carry an EXPLICIT `http://` / `https://` scheme and nothing else:
- * scheme-less text (`example.com`) and other schemes (`javascript:`, `ftp://`, `mailto:`) yield no
- * candidate. The allowed charset is intentionally ASCII-only so a link followed immediately by CJK
- * text (no separating space) stops at the first non-ASCII character rather than swallowing prose.
+ * Behavior, fixed by the B-04 intake fixtures:
+ * - Only values carrying an EXPLICIT `http://` / `https://` scheme are recognized (case-insensitive
+ *   scheme). Scheme-less text (`example.com`), other schemes (`javascript:`, `ftp://`, `mailto:`) and
+ *   pure prose yield no candidate — callers reject those as unsafe.
+ * - The allowed URL charset is intentionally ASCII-only, so a link followed immediately by CJK prose
+ *   (no separating whitespace) stops at the first non-ASCII character instead of swallowing text.
+ * - Trailing sentence punctuation (`. , ; : ! ? ) ] }`) is trimmed from each candidate.
+ * - Candidates are de-duplicated WITHIN one input (batch-internal duplicate links collapse to their
+ *   first occurrence, preserving order); distinct links keep input order for determinism.
+ * - A single pathological token longer than [maxCandidateLength] is not a realistic bookmark and is
+ *   dropped. The bound is a defensive resource guard far above any real URL (well over single-line
+ *   display length); it never truncates a link that is kept — a kept link is returned verbatim and
+ *   normalization later preserves the full value.
  *
- * This is deliberately the smallest scanner needed to build a draft. The full extractor — B-04 golden
- * fixtures, tracking/content-parameter boundary cases and batch determinism — lands with task 4.2;
- * nothing here should be read as that deliverable being complete. Canonical normalization is NOT done
- * here: callers delegate to `com.dunodoge.flowpage.core.text.LinkNormalizer` (single entry point).
+ * Canonical normalization is NOT done here — callers delegate to the single
+ * `com.dunodoge.flowpage.core.text.LinkNormalizer` entry point.
  */
-class ExplicitHttpLinkExtractor : LinkExtractor {
+class ExplicitHttpLinkExtractor(
+    private val maxCandidateLength: Int = MAX_CANDIDATE_LENGTH,
+) : LinkExtractor {
 
-    private val pattern = Regex("https?://[A-Za-z0-9\\-._~:/?#\\[\\]@!'()*+,;=%&]+")
+    private val pattern = Regex("https?://[A-Za-z0-9\\-._~:/?#\\[\\]@!'()*+,;=%&]+", RegexOption.IGNORE_CASE)
 
     override fun extract(raw: String): List<LinkCandidate> =
         pattern.findAll(raw)
             .map { trimTrailingPunctuation(it.value) }
-            .filter { it.length > MIN_SCHEME_PREFIX_LENGTH }
+            .filter { it.length > MIN_SCHEME_PREFIX_LENGTH && it.length <= maxCandidateLength }
+            .distinct()
             .map { LinkCandidate(it) }
             .toList()
 
     private fun trimTrailingPunctuation(url: String): String =
         url.trimEnd('.', ',', ';', ':', '!', '?', ')', ']', '}')
 
-    private companion object {
-        // Matches the foundation FakeLinkExtractor boundary so the two never diverge on a bare scheme.
-        const val MIN_SCHEME_PREFIX_LENGTH = "https://".length
+    companion object {
+        /** Matches the foundation FakeLinkExtractor boundary so the two never diverge on a bare scheme. */
+        private const val MIN_SCHEME_PREFIX_LENGTH = "https://".length
+
+        /**
+         * Resource guard on a single candidate token. Far above any realistic URL (and far above the
+         * single-line display length the UI truncates for display only); a longer run of URL-ish bytes
+         * is treated as noise rather than a bookmark. The stored value is never truncated.
+         */
+        const val MAX_CANDIDATE_LENGTH: Int = 8192
     }
 }

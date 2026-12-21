@@ -1,6 +1,6 @@
 {
-  "fixtureVersion": "1",
-  "description": "Intake URL fixtures (B-04 / D04): explicit-scheme extraction boundary + canonical normalization (content params preserved, tracking params dropped, query sorted, host lowercased, fragment dropped).",
+  "fixtureVersion": "2",
+  "description": "Intake URL fixtures (B-04 / D04): explicit-scheme extraction boundary + canonical normalization (content params preserved, tracking params dropped, query sorted stably, host lowercased, fragment dropped, Unicode percent-encoded). batch-internal duplicates collapse; scheme/host case is normalized.",
   "extractionCases": [
     {
       "id": "explicit-https",
@@ -31,6 +31,21 @@
       "id": "trailing-punctuation",
       "input": "link https://example.com/a.",
       "expectedCandidates": ["https://example.com/a"]
+    },
+    {
+      "id": "uppercase-scheme",
+      "input": "HTTPS://Example.COM/A?b=2",
+      "expectedCandidates": ["HTTPS://Example.COM/A?b=2"]
+    },
+    {
+      "id": "batch-internal-duplicate",
+      "input": "https://example.com/dup https://example.com/dup",
+      "expectedCandidates": ["https://example.com/dup"]
+    },
+    {
+      "id": "multiple-distinct-in-one-line",
+      "input": "https://a.example.com/1 then https://b.example.com/2",
+      "expectedCandidates": ["https://a.example.com/1", "https://b.example.com/2"]
     }
   ],
   "normalizationCases": [
@@ -48,6 +63,32 @@
       "id": "duplicate-query-kept",
       "input": "https://example.com/p?q=1&q=2",
       "expected": "https://example.com/p?q=1&q=2"
+    },
+    {
+      "id": "unicode-path-percent-encoded",
+      "input": "https://example.com/路径?q=中",
+      "expected": "https://example.com/%E8%B7%AF%E5%BE%84?q=%E4%B8%AD"
+    },
+    {
+      "id": "content-params-untouched",
+      "input": "https://www.bilibili.com/video/BV1xx?p=2&t=30&spm_id_from=333.1007",
+      "expected": "https://www.bilibili.com/video/BV1xx?p=2&spm_id_from=333.1007&t=30"
+    },
+    {
+      "id": "fragment-only-dropped",
+      "input": "https://example.com/a#frag",
+      "expected": "https://example.com/a"
+    },
+    {
+      "id": "host-only-canonical",
+      "input": "http://example.com",
+      "expected": "http://example.com/"
     }
+  ],
+  "rejectionCases": [
+    { "id": "blank", "input": "   " },
+    { "id": "non-http-scheme", "input": "ftp://example.com/x" },
+    { "id": "missing-host", "input": "https:///broken" },
+    { "id": "javascript", "input": "javascript:alert(1)" }
   ]
 }
