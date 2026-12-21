@@ -208,6 +208,11 @@ val allowedLicense: (String?) -> Boolean = { raw ->
         s.contains("apache") && (s.contains("2.0") || s.contains("2 ")) -> true
         Regex("(^|[^a-z])bsd([^a-z]|$)").containsMatchIn(s) -> true
         Regex("(^|[^a-z])mit([^a-z]|$)").containsMatchIn(s) -> true
+        // Unicode/ICU License (Unicode-3.0): explicitly approved by the Owner under decision B-08
+        // (dependency admission) / B-09 (license policy) for ICU4J (collection 3.7). Permissive and
+        // OSI-recognized; the only obligation is to retain the copyright/license notice. Kept as a
+        // targeted allowance (matches the "Unicode" license family) rather than a blanket match.
+        s.contains("unicode") -> true
         else -> false
     }
 }
