@@ -5,12 +5,15 @@ import android.content.Context
 import com.dunodoge.flowpage.core.contracts.AppError
 import com.dunodoge.flowpage.core.contracts.AppResult
 import com.dunodoge.flowpage.core.contracts.DraftStore
+import com.dunodoge.flowpage.core.contracts.IntakeUseCases
 import com.dunodoge.flowpage.core.contracts.LibraryRepository
 import com.dunodoge.flowpage.core.contracts.OperationKind
 import com.dunodoge.flowpage.core.contracts.SettingsRepository
 import com.dunodoge.flowpage.core.contracts.SyncEngine
 import com.dunodoge.flowpage.core.datastore.PreferencesSettingsRepository
 import com.dunodoge.flowpage.core.files.FileDraftStore
+import com.dunodoge.flowpage.core.intake.ConfirmIntakeUseCase
+import com.dunodoge.flowpage.core.intake.DefaultIntakeUseCases
 import com.dunodoge.flowpage.core.intake.ExplicitHttpLinkExtractor
 import com.dunodoge.flowpage.core.intake.PrepareIntakeUseCase
 import com.dunodoge.flowpage.core.library.LocalDataModule
@@ -63,6 +66,19 @@ class AppContainer(application: Application) {
     /** Prepares recoverable intake drafts for all six entry points (task 4.1); committing is 4.4. */
     val prepareIntakeUseCase: PrepareIntakeUseCase by lazy {
         PrepareIntakeUseCase(draftStore = draftStore, extractor = ExplicitHttpLinkExtractor())
+    }
+
+    /** Commits a prepared draft per item in independent transactions (task 4.4). */
+    val confirmIntakeUseCase: ConfirmIntakeUseCase by lazy {
+        ConfirmIntakeUseCase(draftStore = draftStore, repository = libraryRepository)
+    }
+
+    /**
+     * Unified intake use cases consumed by the intake UI (tasks 4.6/4.7): prepare + remove + confirm +
+     * cancel over one draft store. Nothing here is a collection fact until [IntakeUseCases.confirm].
+     */
+    val intakeUseCases: IntakeUseCases by lazy {
+        DefaultIntakeUseCases(prepareUseCase = prepareIntakeUseCase, confirmUseCase = confirmIntakeUseCase)
     }
 
     /** Real DataStore-backed settings repository (single source of device preferences). */
