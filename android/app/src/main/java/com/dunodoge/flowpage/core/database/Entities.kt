@@ -55,6 +55,14 @@ data class BookmarkEntity(
     // Recycle-bin group metadata (D11): which delete operation produced this soft delete.
     val deletionGroupId: String? = null,
     @ColumnInfo(defaultValue = "0") val deletedDirectly: Boolean = false,
+    // --- Sort keys / creation time (schema v3, task 5.2, LOCAL-ONLY / B-04) ----------------------
+    // `createdAt` is the first-collected time (epoch ms) used by the LATEST/EARLIEST ordering; it does
+    // not move when a bookmark is edited (unlike `modifiedAt`). `domainSortKey` is the ICU4J-folded
+    // host key (Any-Latn -> Latin-ASCII, Locale.ROOT lower-case) used by the DOMAIN ordering. Both are
+    // derived/local facts and never enter the remote payload; historical rows are backfilled by the
+    // foreground sort-key pass (titleInitial/titleSortKey/domainSortKey) and by MIGRATION_2_3 (createdAt).
+    @ColumnInfo(defaultValue = "0") val createdAt: Long = 0,
+    @ColumnInfo(defaultValue = "''") val domainSortKey: String = "",
 )
 
 @Entity(

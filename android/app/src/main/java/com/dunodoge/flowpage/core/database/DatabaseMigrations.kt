@@ -66,5 +66,21 @@ internal object DatabaseMigrations {
         }
     }
 
-    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2)
+    /**
+     * v2 -> v3: sort keys / creation time for deterministic ordering (design D07 / task 5.2). Purely
+     * additive LOCAL-ONLY columns on `bookmarks`:
+     * - `createdAt`: stable first-collected time; backfilled from `modifiedAt` for existing rows with a
+     *   plain SQL UPDATE (no snapshot read, no network; design D25), so "最新/最早" is correct immediately.
+     * - `domainSortKey`: ICU4J-folded host key; left `''` here and filled by the idempotent foreground
+     *   sort-key backfill (title keys are recomputed in the same pass).
+     */
+    val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `bookmarks` ADD COLUMN `createdAt` INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE `bookmarks` ADD COLUMN `domainSortKey` TEXT NOT NULL DEFAULT ''")
+            db.execSQL("UPDATE `bookmarks` SET `createdAt` = `modifiedAt`")
+        }
+    }
+
+    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
 }

@@ -42,6 +42,11 @@ data class Bookmark(
     val titleSortKey: String = "",
     val deletionGroupId: String? = null,
     val deletedDirectly: Boolean = false,
+    // --- Sort keys / creation time (schema v3, LOCAL-ONLY, task 5.2) ------------------------------
+    // `createdAt` is the stable first-collected time for LATEST/EARLIEST ordering; `domainSortKey` is the
+    // ICU4J-folded host key for DOMAIN ordering. Defaults keep every existing constructor source-compatible.
+    val createdAt: Long = 0,
+    val domainSortKey: String = "",
 ) {
     /** Whole-record version stamp used for LWW arbitration. */
     val version: VersionStamp get() = VersionStamp(modifiedAt, rev, writerId)

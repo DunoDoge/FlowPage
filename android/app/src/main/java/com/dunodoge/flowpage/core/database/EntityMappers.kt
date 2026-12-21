@@ -28,6 +28,8 @@ internal fun BookmarkEntity.toModel(): Bookmark = Bookmark(
     writerId = WriterId(writerId),
     deletedAt = deletedAt,
     purgeAfter = purgeAfter,
+    createdAt = createdAt,
+    domainSortKey = domainSortKey,
 )
 
 internal fun Bookmark.toEntity(): BookmarkEntity = BookmarkEntity(
@@ -40,6 +42,8 @@ internal fun Bookmark.toEntity(): BookmarkEntity = BookmarkEntity(
     writerId = writerId.value,
     deletedAt = deletedAt,
     purgeAfter = purgeAfter,
+    createdAt = createdAt,
+    domainSortKey = domainSortKey,
 )
 
 internal fun FolderEntity.toModel(): Folder = Folder(

@@ -177,6 +177,8 @@ data class BookmarkSummary(
     val archived: Boolean = false,
     val summary: String? = null,
     val titleInitial: String = "",
+    /** ICU4J-folded host sort key (schema v3, task 5.2); always populated for UI grouping/ordering. */
+    val domainSortKey: String = "",
 )
 
 /** A folder in the flattened tree with its depth from the root. */
