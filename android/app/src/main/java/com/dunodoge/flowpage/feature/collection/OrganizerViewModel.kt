@@ -162,6 +162,15 @@ class OrganizerViewModel(
         _deletePrompt.value = null
     }
 
+    /**
+     * Deletes a folder subtree directly (the library sidebar already confirmed with the subtree count),
+     * sharing the same write path as [confirmDeleteFolder] so the tombstone/group semantics are unchanged.
+     */
+    fun deleteFolder(id: FolderId) {
+        val repo = repository ?: return
+        runWrite("已移入回收站") { repo.deleteFolderTree(id, newOp()) }
+    }
+
     // ---- Tag writes (L19 / L20) ------------------------------------------------------------------
 
     fun createTag(name: String) {

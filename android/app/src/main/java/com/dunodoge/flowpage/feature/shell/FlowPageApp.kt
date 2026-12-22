@@ -3,13 +3,16 @@ package com.dunodoge.flowpage.feature.shell
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -20,6 +23,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -28,20 +34,19 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.dunodoge.flowpage.core.model.FolderId
 import com.dunodoge.flowpage.core.model.LocalSettings
 import com.dunodoge.flowpage.core.ui.theme.AppTheme
 import com.dunodoge.flowpage.core.ui.theme.FlowPageTheme
 import com.dunodoge.flowpage.feature.collection.CollectionRoute
-import com.dunodoge.flowpage.feature.collection.OrganizerRoute
 import com.dunodoge.flowpage.feature.intake.IntakeLaunch
 import com.dunodoge.flowpage.feature.intake.IntakeRoute
 import com.dunodoge.flowpage.feature.settings.SettingsRoute
 import com.dunodoge.flowpage.feature.sync.SyncRoute
+import com.dunodoge.flowpage.feature.tags.TagsRoute
 
 object Routes {
     const val COLLECTION = "collection"
-    const val ORGANIZER = "organizer"
+    const val TAGS = "tags"
     const val SYNC = "sync"
     const val SETTINGS = "settings"
     const val INTAKE = "intake"
@@ -50,23 +55,29 @@ object Routes {
 private data class TopLevelDestination(val route: String, val label: String)
 
 private val topLevelDestinations = listOf(
-    TopLevelDestination(Routes.COLLECTION, "收藏"),
+    TopLevelDestination(Routes.COLLECTION, "笺流"),
+    TopLevelDestination(Routes.TAGS, "标签"),
     TopLevelDestination(Routes.SYNC, "同步"),
     TopLevelDestination(Routes.SETTINGS, "设置"),
 )
 
 /**
- * Single-activity Compose shell hosting the three top-level destinations (design D04 / task 5.2) and
+ * Single-activity Compose shell hosting the four top-level destinations (design D04 / product IA) and
  * the unified intake preview.
+ *
+ * The 笺流 destination owns the library sidebar internally (docked rail on wide screens, modal drawer on
+ * narrow ones); the 标签 destination carries tag management. The separate organizer page has been retired —
+ * its folder tree and tag sections moved into the sidebar and the 标签 page, and its recycle-bin deletion
+ * groups are reachable from the 回收站 smart view.
  *
  * A system entry ([initialLaunch] from ACTION_SEND / ACTION_VIEW, task 4.8) starts directly on and
  * navigates to [Routes.INTAKE], which runs the same [com.dunodoge.flowpage.feature.intake.IntakeViewModel]
  * pipeline a manual input uses; nothing is written until the user confirms. A repeated delivery (new
  * token) re-triggers the preview even while the intake route is already on screen.
  *
- * The bottom bar selects exactly one destination at a time. Switching uses `saveState`/`restoreState`
- * so each destination keeps its ViewModel (query + scroll). Navigation Compose owns the history; no
- * root-level back handler is registered.
+ * The floating bottom tab bar selects exactly one destination at a time. Switching uses
+ * `saveState`/`restoreState` so each destination keeps its ViewModel (query + scroll). Navigation Compose
+ * owns the history; no root-level back handler is registered.
  */
 @Composable
 fun FlowPageApp(
@@ -82,10 +93,8 @@ fun FlowPageApp(
         val startDestination = if (initialLaunch != null) Routes.INTAKE else Routes.COLLECTION
 
         // One-shot launch: a system entry seeds exactly one intake preview and is then consumed, so a
-        // later manual "收下链接" opens an empty editor instead of replaying the last shared link.
+        // later manual "收笺" opens an empty editor instead of replaying the last shared link.
         var pendingLaunch by remember { mutableStateOf(initialLaunch) }
-        // Folder chosen in the Organizer; consumed by the collection route to apply the filter.
-        var pendingCollectionFolder by remember { mutableStateOf<FolderId?>(null) }
 
         LaunchedEffect(initialLaunch?.token) {
             if (initialLaunch != null) {
@@ -105,8 +114,8 @@ fun FlowPageApp(
         Scaffold(
             containerColor = AppTheme.colors.surface,
             bottomBar = {
-                if (currentRoute != Routes.INTAKE && currentRoute != Routes.ORGANIZER) {
-                    AppBottomNavigationBar(
+                if (currentRoute != Routes.INTAKE) {
+                    AppFloatingTabBar(
                         currentRoute = currentRoute,
                         onSelect = { route -> navController.navigateTopLevel(route) },
                     )
@@ -125,28 +134,10 @@ fun FlowPageApp(
                             pendingLaunch = null
                             navController.navigate(Routes.INTAKE)
                         },
-                        onOpenOrganizer = if (dependencies.organizerRepository != null) {
-                            { navController.navigate(Routes.ORGANIZER) }
-                        } else {
-                            null
-                        },
-                        pendingFolderFilter = pendingCollectionFolder,
-                        onFolderFilterConsumed = { pendingCollectionFolder = null },
                     )
                 }
-                composable(Routes.ORGANIZER) {
-                    OrganizerRoute(
-                        dependencies = dependencies,
-                        onOpenFolder = { folderId ->
-                            pendingCollectionFolder = folderId
-                            navController.popBackStack(Routes.COLLECTION, inclusive = false)
-                        },
-                        onBack = {
-                            if (!navController.popBackStack()) {
-                                navController.navigate(Routes.COLLECTION) { launchSingleTop = true }
-                            }
-                        },
-                    )
+                composable(Routes.TAGS) {
+                    TagsRoute(dependencies)
                 }
                 composable(Routes.INTAKE) {
                     IntakeRoute(
@@ -166,39 +157,60 @@ fun FlowPageApp(
     }
 }
 
+/**
+ * Floating rounded tab bar (product IA): a padded pill that hovers above the content rather than a
+ * full-bleed flush bar. The selected destination gets a raised surface highlight and the action-primary
+ * label; the rest stay secondary.
+ */
 @Composable
-private fun AppBottomNavigationBar(
+private fun AppFloatingTabBar(
     currentRoute: String?,
     onSelect: (String) -> Unit,
 ) {
-    Row(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(AppTheme.colors.surfaceAlt)
             .navigationBarsPadding()
-            .heightIn(min = 56.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        topLevelDestinations.forEach { destination ->
-            val selected = currentRoute == destination.route
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = AppTheme.colors.surfaceAlt,
+            shadowElevation = 8.dp,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
             Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .selectable(
-                        selected = selected,
-                        role = Role.Tab,
-                        onClick = { onSelect(destination.route) },
-                    )
-                    .padding(vertical = AppTheme.spacing.md),
-                horizontalArrangement = Arrangement.Center,
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(
-                    text = destination.label,
-                    style = AppTheme.typography.labelLarge,
-                    color = if (selected) AppTheme.colors.actionPrimary else AppTheme.colors.contentSecondary,
-                )
+                topLevelDestinations.forEach { destination ->
+                    val selected = currentRoute == destination.route
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 44.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(if (selected) AppTheme.colors.surface else Color.Transparent)
+                            .selectable(
+                                selected = selected,
+                                role = Role.Tab,
+                                onClick = { onSelect(destination.route) },
+                            )
+                            .testTag("nav.${destination.route}"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = destination.label,
+                            style = AppTheme.typography.labelLarge,
+                            color = if (selected) AppTheme.colors.actionPrimary else AppTheme.colors.contentSecondary,
+                        )
+                    }
+                }
             }
         }
     }

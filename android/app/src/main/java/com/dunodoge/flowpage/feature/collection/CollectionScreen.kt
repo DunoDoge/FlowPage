@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -64,7 +65,7 @@ import com.dunodoge.flowpage.core.model.BookmarkId
 import com.dunodoge.flowpage.core.model.FolderId
 import com.dunodoge.flowpage.core.model.SortOrder
 import com.dunodoge.flowpage.core.ui.component.AppBottomSheet
-import com.dunodoge.flowpage.core.ui.component.AppPrimaryButton
+
 import com.dunodoge.flowpage.core.ui.component.AppSecondaryButton
 import com.dunodoge.flowpage.core.ui.component.AppTextButton
 import com.dunodoge.flowpage.core.ui.component.EmptyState
@@ -76,6 +77,17 @@ import com.dunodoge.flowpage.core.ui.component.OfflineBanner
 import com.dunodoge.flowpage.core.ui.theme.AppTheme
 import com.dunodoge.flowpage.core.ui.theme.FeedbackKind
 import com.dunodoge.flowpage.feature.shell.FeatureDependencies
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import com.dunodoge.flowpage.core.contracts.DeletionGroupMember
+import com.dunodoge.flowpage.core.contracts.DeletionGroupSummary
+import com.dunodoge.flowpage.core.contracts.TagCount
+import com.dunodoge.flowpage.core.model.DeletionGroupId
+import com.dunodoge.flowpage.core.model.TagId
+import com.dunodoge.flowpage.core.ui.component.AppInkButton
+import com.dunodoge.flowpage.feature.collection.components.LibrarySidebar
+import com.dunodoge.flowpage.feature.collection.components.LibrarySidebarHost
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
@@ -92,7 +104,7 @@ import kotlinx.coroutines.launch
 fun CollectionRoute(
     dependencies: FeatureDependencies,
     onOpenIntake: () -> Unit,
-    onOpenOrganizer: (() -> Unit)? = null,
+
     pendingFolderFilter: FolderId? = null,
     onFolderFilterConsumed: () -> Unit = {},
 ) {
@@ -120,6 +132,29 @@ fun CollectionRoute(
     val message by viewModel.message.collectAsStateWithLifecycle()
     val actionBusy by viewModel.actionBusy.collectAsStateWithLifecycle()
     val selection by viewModel.selection.collectAsStateWithLifecycle()
+
+    // Library sidebar data (product IA): the folder tree + tag counts + CRUD come from the SAME organizer
+    // ViewModel surface the 标签 page uses, and the smart views write this collection's single query filter.
+    // No parallel query or data layer is introduced.
+    val organizerViewModel: OrganizerViewModel = viewModel(
+        factory = viewModelFactory { initializer { OrganizerViewModel(repository = dependencies.organizerRepository) } },
+    )
+    val allFolders by organizerViewModel.folders.collectAsStateWithLifecycle()
+    val visibleFolders by organizerViewModel.visibleFolders.collectAsStateWithLifecycle()
+    val expandedFolders by organizerViewModel.expandedFolders.collectAsStateWithLifecycle()
+    val tagCounts by organizerViewModel.tags.collectAsStateWithLifecycle()
+    val organizerMessage by organizerViewModel.message.collectAsStateWithLifecycle()
+    // Recycle-bin deletion-group management (L18 / L25) kept reachable from the 回收站 smart view.
+    val trashGroups by organizerViewModel.trashGroups.collectAsStateWithLifecycle()
+    val trashExpandedGroups by organizerViewModel.expandedGroups.collectAsStateWithLifecycle()
+    val trashGroupMembers by organizerViewModel.groupMembers.collectAsStateWithLifecycle()
+    val purgePrompt by organizerViewModel.purgePrompt.collectAsStateWithLifecycle()
+    val emptyTrashPrompt by organizerViewModel.emptyTrashPrompt.collectAsStateWithLifecycle()
+    val restoreConflict by organizerViewModel.restoreConflict.collectAsStateWithLifecycle()
+
+    var railOpen by rememberSaveable { mutableStateOf(true) }
+    var drawerOpen by rememberSaveable { mutableStateOf(false) }
+    var trashManagerOpen by remember { mutableStateOf(false) }
 
     // Detail destination (task 6.8 / D12): the SAME selection source as the list (CollectionViewModel's
     // persisted selectedId) drives a DetailViewModel that owns the object lifecycle + stale-response guard.
@@ -207,61 +242,135 @@ fun CollectionRoute(
         runCatching { listScrollState.scrollToItem(0) }
     }
 
-    CollectionScreen(
-        listState = listState,
-        items = items,
-        listScrollState = listScrollState,
-        query = query,
-        counts = counts,
-        viewCounts = viewCounts,
-        folders = folders,
-        feedbackMessage = message?.text,
-        feedbackKind = message?.kind ?: FeedbackKind.INFO,
-        onSearchChange = viewModel::onSearchChange,
-        onSmartViewChange = viewModel::onSmartViewChange,
-        onSortChange = viewModel::onSortChange,
-        onClearSearch = viewModel::clearSearch,
-        onClearFolder = viewModel::clearFolderFilter,
-        onClearTag = viewModel::clearTagFilter,
-        onClearAllConditions = viewModel::clearAllConditions,
-        onRetry = {
-            items.retry()
-            viewModel.retry()
-        },
-        onOpenIntake = onOpenIntake,
-        onSelect = viewModel::selectBookmark,
-        onJumpToTitleGroup = viewModel::onJumpToTitleGroup,
-        onLoadMoreRetry = { items.retry() },
-        onOpenOrganizer = onOpenOrganizer,
-        batchAvailable = viewModel.batchAvailable,
-        selection = selection,
-        movePickerVisible = movePickerVisible,
-        deleteConfirmVisible = deleteConfirmVisible,
-        onEnterSelection = viewModel::enterSelectionMode,
-        onToggleSelection = viewModel::toggleSelection,
-        onSelectAllVisible = {
-            val visible = (0 until items.itemCount).mapNotNull { items.peek(it)?.id }.toSet()
-            viewModel.selectAll(visible)
-        },
-        onExitSelection = viewModel::exitSelectionMode,
-        onBatchActionRequested = { spec ->
-            when {
-                spec.requiresFolder -> movePickerVisible = true
-                spec.requiresConfirm -> deleteConfirmVisible = true
-                else -> runBatch(spec.action, null)
-            }
-        },
-        onDismissMovePicker = { movePickerVisible = false },
-        onDismissDeleteConfirm = { deleteConfirmVisible = false },
-        onMoveToFolder = { folderId ->
-            movePickerVisible = false
-            runBatch(BatchAction.MOVE, folderId)
-        },
-        onConfirmDelete = {
-            deleteConfirmVisible = false
-            runBatch(BatchAction.DELETE, null)
-        },
-    )
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isWide = maxWidth >= 1000.dp
+        LibrarySidebarHost(
+            isWide = isWide,
+            dockedOpen = railOpen,
+            drawerOpen = drawerOpen,
+            onCloseDrawer = { drawerOpen = false },
+            sidebar = {
+                LibrarySidebar(
+                    activeFilter = query.filter,
+                    viewCounts = viewCounts,
+                    activeTagId = query.tagId,
+                    activeFolderId = query.folderId,
+                    folders = visibleFolders,
+                    allFolders = allFolders,
+                    expandedFolders = expandedFolders,
+                    tags = tagCounts,
+                    onFilterSelect = { filter ->
+                        viewModel.onSmartViewChange(filter)
+                        drawerOpen = false
+                    },
+                    onFolderOpen = { folderId ->
+                        viewModel.applyFolderFilter(folderId)
+                        drawerOpen = false
+                    },
+                    onToggleFolder = organizerViewModel::toggleFolder,
+                    onCreateFolder = organizerViewModel::createFolder,
+                    onRenameFolder = organizerViewModel::renameFolder,
+                    onMoveFolder = organizerViewModel::moveFolder,
+                    onDeleteFolder = organizerViewModel::deleteFolder,
+                    onTagSelect = { tagId ->
+                        viewModel.onTagFilterChange(tagId)
+                        drawerOpen = false
+                    },
+                )
+            },
+            content = {
+                CollectionScreen(
+                    listState = listState,
+                    items = items,
+                    listScrollState = listScrollState,
+                    query = query,
+                    counts = counts,
+                    viewCounts = viewCounts,
+                    folders = folders,
+                    feedbackMessage = (message ?: organizerMessage)?.text,
+                    feedbackKind = (message ?: organizerMessage)?.kind ?: FeedbackKind.INFO,
+                    isWide = isWide,
+                    sidebarOpen = if (isWide) railOpen else drawerOpen,
+                    onToggleSidebar = {
+                        if (isWide) railOpen = !railOpen else drawerOpen = !drawerOpen
+                    },
+                    onOpenTrashManager = if (query.filter == LibraryFilter.TRASH) {
+                        { trashManagerOpen = true }
+                    } else {
+                        null
+                    },
+                    onSearchChange = viewModel::onSearchChange,
+                    onSortChange = viewModel::onSortChange,
+                    onClearSearch = viewModel::clearSearch,
+                    onClearFolder = viewModel::clearFolderFilter,
+                    onClearTag = viewModel::clearTagFilter,
+                    onClearAllConditions = viewModel::clearAllConditions,
+                    onRetry = {
+                        items.retry()
+                        viewModel.retry()
+                    },
+                    onOpenIntake = onOpenIntake,
+                    onSelect = viewModel::selectBookmark,
+                    onJumpToTitleGroup = viewModel::onJumpToTitleGroup,
+                    onLoadMoreRetry = { items.retry() },
+                    batchAvailable = viewModel.batchAvailable,
+                    selection = selection,
+                    movePickerVisible = movePickerVisible,
+                    deleteConfirmVisible = deleteConfirmVisible,
+                    onEnterSelection = viewModel::enterSelectionMode,
+                    onToggleSelection = viewModel::toggleSelection,
+                    onSelectAllVisible = {
+                        val visible = (0 until items.itemCount).mapNotNull { items.peek(it)?.id }.toSet()
+                        viewModel.selectAll(visible)
+                    },
+                    onExitSelection = viewModel::exitSelectionMode,
+                    onBatchActionRequested = { spec ->
+                        when {
+                            spec.requiresFolder -> movePickerVisible = true
+                            spec.requiresConfirm -> deleteConfirmVisible = true
+                            else -> runBatch(spec.action, null)
+                        }
+                    },
+                    onDismissMovePicker = { movePickerVisible = false },
+                    onDismissDeleteConfirm = { deleteConfirmVisible = false },
+                    onMoveToFolder = { folderId ->
+                        movePickerVisible = false
+                        runBatch(BatchAction.MOVE, folderId)
+                    },
+                    onConfirmDelete = {
+                        deleteConfirmVisible = false
+                        runBatch(BatchAction.DELETE, null)
+                    },
+                )
+            },
+        )
+    }
+
+    if (trashManagerOpen) {
+        AppBottomSheet(onDismiss = { trashManagerOpen = false }) {
+            TrashManagementContent(
+                trashGroups = trashGroups,
+                expandedGroups = trashExpandedGroups,
+                groupMembers = trashGroupMembers,
+                message = organizerMessage,
+                purgePrompt = purgePrompt,
+                emptyTrashPrompt = emptyTrashPrompt,
+                restoreConflict = restoreConflict,
+                onToggleGroup = organizerViewModel::toggleGroup,
+                onRestoreSingle = organizerViewModel::restoreSingle,
+                onRestoreGroup = organizerViewModel::restoreGroup,
+                onRequestPurgeGroup = organizerViewModel::requestPurgeGroup,
+                onConfirmPurgeGroup = organizerViewModel::confirmPurgeGroup,
+                onDismissPurgeGroup = organizerViewModel::dismissPurgeGroup,
+                onRequestEmptyTrash = organizerViewModel::requestEmptyTrash,
+                onConfirmEmptyTrash = organizerViewModel::confirmEmptyTrash,
+                onDismissEmptyTrash = organizerViewModel::dismissEmptyTrash,
+                onCancelRestoreConflict = organizerViewModel::dismissRestoreConflict,
+                onRenameConflictAndRetry = organizerViewModel::renameConflictAndRetry,
+            )
+        }
+    }
+
 
     val trashTarget = selected?.takeIf { it.isDeleted && inTrashView }
     val vm = detailViewModel
@@ -326,7 +435,6 @@ fun CollectionScreen(
     feedbackMessage: String?,
     feedbackKind: FeedbackKind,
     onSearchChange: (String) -> Unit,
-    onSmartViewChange: (LibraryFilter) -> Unit,
     onSortChange: (SortOrder) -> Unit,
     onClearSearch: () -> Unit,
     onClearFolder: () -> Unit,
@@ -338,7 +446,10 @@ fun CollectionScreen(
     onJumpToTitleGroup: (String) -> Unit,
     onLoadMoreRetry: () -> Unit,
     modifier: Modifier = Modifier,
-    onOpenOrganizer: (() -> Unit)? = null,
+    isWide: Boolean = false,
+    sidebarOpen: Boolean = false,
+    onToggleSidebar: () -> Unit = {},
+    onOpenTrashManager: (() -> Unit)? = null,
     batchAvailable: Boolean = false,
     selection: BatchSelectionState = BatchSelectionState.Idle,
     registeredActions: List<BatchActionSpec> = BatchActionRegistry.actions,
@@ -362,25 +473,40 @@ fun CollectionScreen(
         modifier = modifier.fillMaxSize().padding(AppTheme.spacing.lg),
         verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.sm),
     ) {
-        Text(
-            text = "笺流",
-            style = AppTheme.typography.titleLarge,
-            color = AppTheme.colors.contentPrimary,
-        )
-        if (counts != null) {
-            Text(
-                text = "${counts.bookmarkCount} 条 · 回收站 ${counts.trashedCount}",
-                style = AppTheme.typography.labelSmall,
-                color = AppTheme.colors.contentMuted,
-                modifier = Modifier.testTag("collection.counts"),
-            )
-        }
-
-        if (onOpenOrganizer != null) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             AppTextButton(
-                text = "整理",
-                onClick = onOpenOrganizer,
-                modifier = Modifier.testTag("collection.openOrganizer"),
+                text = "☰ 资料库",
+                onClick = onToggleSidebar,
+                modifier = Modifier.testTag("collection.libraryEntry"),
+            )
+            Spacer(modifier = Modifier.weight(1f))
+            if (counts != null) {
+                Text(
+                    text = "${counts.bookmarkCount} 条 · 回收站 ${counts.trashedCount}",
+                    style = AppTheme.typography.labelSmall,
+                    color = AppTheme.colors.contentMuted,
+                    modifier = Modifier.testTag("collection.counts"),
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Text(
+                text = "流笺",
+                fontSize = 34.sp,
+                fontWeight = FontWeight.Bold,
+                color = AppTheme.colors.contentPrimary,
+                modifier = Modifier.weight(1f).testTag("collection.title"),
+            )
+            AppInkButton(
+                text = "收笺",
+                onClick = onOpenIntake,
+                modifier = Modifier.testTag("collection.openIntake"),
             )
         }
 
@@ -395,11 +521,6 @@ fun CollectionScreen(
             )
         }
 
-        AppPrimaryButton(
-            text = "收下链接",
-            onClick = onOpenIntake,
-            modifier = Modifier.fillMaxWidth().testTag("collection.openIntake"),
-        )
 
         if (feedbackMessage != null) {
             FeedbackBanner(kind = feedbackKind, message = feedbackMessage)
@@ -413,7 +534,13 @@ fun CollectionScreen(
             singleLine = true,
         )
 
-        SmartViewChips(active = query.filter, viewCounts = viewCounts, onSelect = onSmartViewChange)
+        if (onOpenTrashManager != null) {
+            AppTextButton(
+                text = "回收站管理",
+                onClick = onOpenTrashManager,
+                modifier = Modifier.testTag("collection.trashManager"),
+            )
+        }
         ConditionChips(
             query = query,
             folderName = folders.firstOrNull { it.folder.id == query.folderId }?.folder?.name,
@@ -660,34 +787,7 @@ private fun DeleteBatchConfirmDialog(count: Int, onCancel: () -> Unit, onConfirm
 }
 
 @Composable
-private fun SmartViewChips(
-    active: LibraryFilter,
-    viewCounts: LibraryViewCounts?,
-    onSelect: (LibraryFilter) -> Unit,
-) {
-    val entries = listOf(
-        Triple(LibraryFilter.ALL, "全部", viewCounts?.all),
-        Triple(LibraryFilter.UNREAD, "未读", viewCounts?.unread),
-        Triple(LibraryFilter.STARRED, "星标", viewCounts?.starred),
-        Triple(LibraryFilter.ARCHIVED, "归档", viewCounts?.archived),
-        Triple(LibraryFilter.TRASH, "回收站", viewCounts?.trash),
-    )
-    Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(AppTheme.spacing.sm),
-    ) {
-        entries.forEach { (filter, label, count) ->
-            FilterChip(
-                selected = active == filter,
-                onClick = { onSelect(filter) },
-                label = { Text(if (count != null) "$label $count" else label) },
-                modifier = Modifier.testTag("collection.smartView.${filter.name}"),
-            )
-        }
-    }
-}
 
-@Composable
 private fun ConditionChips(
     query: CollectionQueryState,
     folderName: String?,

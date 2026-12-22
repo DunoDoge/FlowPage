@@ -6,6 +6,7 @@ import com.dunodoge.flowpage.core.contracts.BookmarkSummary
 import com.dunodoge.flowpage.core.contracts.Connectivity
 import com.dunodoge.flowpage.core.contracts.LibraryFilter
 import com.dunodoge.flowpage.core.contracts.LibraryQuery
+import com.dunodoge.flowpage.core.contracts.LibraryViewCounts
 import com.dunodoge.flowpage.core.contracts.UiState
 import com.dunodoge.flowpage.core.model.AppErrorCode
 import com.dunodoge.flowpage.core.model.BookmarkId
@@ -52,6 +53,26 @@ data class CollectionQueryState(
 data class CollectionMessage(
     val text: String,
     val kind: FeedbackKind,
+)
+
+/** One row of the library sidebar's smart-view group: the closed filter, its label and live count. */
+data class SmartViewEntry(
+    val filter: LibraryFilter,
+    val label: String,
+    val count: Int?,
+)
+
+/**
+ * Projects the live per-view counts to the sidebar's smart-view rows (design L05). Pure so the label
+ * set and count wiring are unit-tested without a Compose runtime; the order matches the product IA
+ * (全部 / 未读 / 星标 / 归档 / 回收站).
+ */
+fun smartViewEntries(viewCounts: LibraryViewCounts?): List<SmartViewEntry> = listOf(
+    SmartViewEntry(LibraryFilter.ALL, "全部", viewCounts?.all),
+    SmartViewEntry(LibraryFilter.UNREAD, "未读", viewCounts?.unread),
+    SmartViewEntry(LibraryFilter.STARRED, "星标", viewCounts?.starred),
+    SmartViewEntry(LibraryFilter.ARCHIVED, "归档", viewCounts?.archived),
+    SmartViewEntry(LibraryFilter.TRASH, "回收站", viewCounts?.trash),
 )
 
 /**
