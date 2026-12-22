@@ -28,10 +28,12 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.dunodoge.flowpage.core.model.FolderId
 import com.dunodoge.flowpage.core.model.LocalSettings
 import com.dunodoge.flowpage.core.ui.theme.AppTheme
 import com.dunodoge.flowpage.core.ui.theme.FlowPageTheme
 import com.dunodoge.flowpage.feature.collection.CollectionRoute
+import com.dunodoge.flowpage.feature.collection.OrganizerRoute
 import com.dunodoge.flowpage.feature.intake.IntakeLaunch
 import com.dunodoge.flowpage.feature.intake.IntakeRoute
 import com.dunodoge.flowpage.feature.settings.SettingsRoute
@@ -39,6 +41,7 @@ import com.dunodoge.flowpage.feature.sync.SyncRoute
 
 object Routes {
     const val COLLECTION = "collection"
+    const val ORGANIZER = "organizer"
     const val SYNC = "sync"
     const val SETTINGS = "settings"
     const val INTAKE = "intake"
@@ -81,6 +84,8 @@ fun FlowPageApp(
         // One-shot launch: a system entry seeds exactly one intake preview and is then consumed, so a
         // later manual "收下链接" opens an empty editor instead of replaying the last shared link.
         var pendingLaunch by remember { mutableStateOf(initialLaunch) }
+        // Folder chosen in the Organizer; consumed by the collection route to apply the filter.
+        var pendingCollectionFolder by remember { mutableStateOf<FolderId?>(null) }
 
         LaunchedEffect(initialLaunch?.token) {
             if (initialLaunch != null) {
@@ -100,7 +105,7 @@ fun FlowPageApp(
         Scaffold(
             containerColor = AppTheme.colors.surface,
             bottomBar = {
-                if (currentRoute != Routes.INTAKE) {
+                if (currentRoute != Routes.INTAKE && currentRoute != Routes.ORGANIZER) {
                     AppBottomNavigationBar(
                         currentRoute = currentRoute,
                         onSelect = { route -> navController.navigateTopLevel(route) },
@@ -119,6 +124,27 @@ fun FlowPageApp(
                         onOpenIntake = {
                             pendingLaunch = null
                             navController.navigate(Routes.INTAKE)
+                        },
+                        onOpenOrganizer = if (dependencies.organizerRepository != null) {
+                            { navController.navigate(Routes.ORGANIZER) }
+                        } else {
+                            null
+                        },
+                        pendingFolderFilter = pendingCollectionFolder,
+                        onFolderFilterConsumed = { pendingCollectionFolder = null },
+                    )
+                }
+                composable(Routes.ORGANIZER) {
+                    OrganizerRoute(
+                        dependencies = dependencies,
+                        onOpenFolder = { folderId ->
+                            pendingCollectionFolder = folderId
+                            navController.popBackStack(Routes.COLLECTION, inclusive = false)
+                        },
+                        onBack = {
+                            if (!navController.popBackStack()) {
+                                navController.navigate(Routes.COLLECTION) { launchSingleTop = true }
+                            }
                         },
                     )
                 }

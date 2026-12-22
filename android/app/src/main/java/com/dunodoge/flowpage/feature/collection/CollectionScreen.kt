@@ -87,7 +87,13 @@ import kotlinx.coroutines.launch
  * state, then (unhandled) fall through to detail/page history — while the list keeps its scroll context.
  */
 @Composable
-fun CollectionRoute(dependencies: FeatureDependencies, onOpenIntake: () -> Unit) {
+fun CollectionRoute(
+    dependencies: FeatureDependencies,
+    onOpenIntake: () -> Unit,
+    onOpenOrganizer: (() -> Unit)? = null,
+    pendingFolderFilter: FolderId? = null,
+    onFolderFilterConsumed: () -> Unit = {},
+) {
     val viewModel: CollectionViewModel = viewModel(
         factory = viewModelFactory {
             initializer {
@@ -115,6 +121,14 @@ fun CollectionRoute(dependencies: FeatureDependencies, onOpenIntake: () -> Unit)
     val items = viewModel.items.collectAsLazyPagingItems()
     val listScrollState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+
+    // A folder chosen in the Organizer navigates back here; apply it to the real collection query.
+    LaunchedEffect(pendingFolderFilter) {
+        if (pendingFolderFilter != null) {
+            viewModel.applyFolderFilter(pendingFolderFilter)
+            onFolderFilterConsumed()
+        }
+    }
 
     var movePickerVisible by remember { mutableStateOf(false) }
     var deleteConfirmVisible by remember { mutableStateOf(false) }
@@ -186,6 +200,7 @@ fun CollectionRoute(dependencies: FeatureDependencies, onOpenIntake: () -> Unit)
         onSelect = viewModel::selectBookmark,
         onJumpToTitleGroup = viewModel::onJumpToTitleGroup,
         onLoadMoreRetry = { items.retry() },
+        onOpenOrganizer = onOpenOrganizer,
         batchAvailable = viewModel.batchAvailable,
         selection = selection,
         movePickerVisible = movePickerVisible,
@@ -266,6 +281,7 @@ fun CollectionScreen(
     onJumpToTitleGroup: (String) -> Unit,
     onLoadMoreRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenOrganizer: (() -> Unit)? = null,
     batchAvailable: Boolean = false,
     selection: BatchSelectionState = BatchSelectionState.Idle,
     registeredActions: List<BatchActionSpec> = BatchActionRegistry.actions,
@@ -300,6 +316,14 @@ fun CollectionScreen(
                 style = AppTheme.typography.labelSmall,
                 color = AppTheme.colors.contentMuted,
                 modifier = Modifier.testTag("collection.counts"),
+            )
+        }
+
+        if (onOpenOrganizer != null) {
+            AppTextButton(
+                text = "整理",
+                onClick = onOpenOrganizer,
+                modifier = Modifier.testTag("collection.openOrganizer"),
             )
         }
 
