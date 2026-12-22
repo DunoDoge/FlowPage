@@ -9,6 +9,7 @@ import com.dunodoge.flowpage.core.contracts.fake.FakeLibraryRepository
 import com.dunodoge.flowpage.core.model.AppErrorCode
 import com.dunodoge.flowpage.core.model.Bookmark
 import com.dunodoge.flowpage.core.model.BookmarkId
+import com.dunodoge.flowpage.core.model.FolderId
 import com.dunodoge.flowpage.core.model.NormalizedUrl
 import com.dunodoge.flowpage.core.model.OperationId
 import com.dunodoge.flowpage.core.model.ReadState
@@ -186,6 +187,61 @@ class DetailViewModelTest {
 
         assertTrue(result is AppResult.Failure)
         assertEquals("A", available(viewModel.detail.value).bookmark.title)
+    }
+
+    @Test
+    fun updateDetailSubmitsTitleNoteFolderTagsInOneCall() = runTest {
+        library.seedBookmark(bookmark("a", "A"))
+        val recording = RecordingDetailRepository(library)
+        val viewModel = DetailViewModel(recording)
+        viewModel.selectBookmark(BookmarkId("a"))
+
+        val edit = DetailEdit("新标题", "新备注", FolderId("f1"), listOf("甲", "乙"))
+        assertTrue(viewModel.updateDetail(edit) is AppResult.Success)
+
+        // Exactly one write carrying every field (no separate title/move/tags round-trips).
+        assertEquals(1, recording.edits.size)
+        assertEquals(edit, recording.edits.single())
+        val state = available(viewModel.detail.value)
+        assertEquals("新标题", state.bookmark.title)
+        assertEquals("新备注", state.bookmark.note)
+        assertEquals(FolderId("f1"), state.bookmark.folderId)
+    }
+
+    @Test
+    fun restoreAfterSoftDeleteKeepsBusinessState() = runTest {
+        library.seedBookmark(bookmark("a", "A", readState = ReadState.READ, starred = true, archived = true))
+        val viewModel = DetailViewModel(library)
+        viewModel.selectBookmark(BookmarkId("a"))
+
+        library.softDeleteBookmark(BookmarkId("a"), OperationId("op-soft"))
+        assertTrue(viewModel.detail.value is DetailState.Unavailable)
+
+        library.restoreBookmark(BookmarkId("a"), OperationId("op-restore"))
+        val state = available(viewModel.detail.value)
+        assertEquals(BookmarkId("a"), state.bookmark.id)
+        assertTrue(state.bookmark.starred)
+        assertTrue(state.bookmark.archived)
+        assertEquals(ReadState.READ, state.bookmark.readState)
+    }
+
+    /**
+     * Delegating wrapper that records every [updateDetail] edit so a test can assert the detail is committed
+     * as a single full-field write (L21), while still delegating the real postconditions to the fake.
+     */
+    private class RecordingDetailRepository(
+        private val inner: FakeLibraryRepository,
+    ) : DetailWriteRepository by inner {
+        val edits = mutableListOf<DetailEdit>()
+
+        override suspend fun updateDetail(
+            id: BookmarkId,
+            edit: DetailEdit,
+            operationId: OperationId,
+        ): AppResult<Bookmark> {
+            edits += edit
+            return inner.updateDetail(id, edit, operationId)
+        }
     }
 
     /**
