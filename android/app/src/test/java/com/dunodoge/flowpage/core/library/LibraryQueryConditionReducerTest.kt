@@ -111,4 +111,30 @@ class LibraryQueryConditionReducerTest {
         // Sort is not a filter: other conditions are preserved.
         assertEquals(base.filter, changed.filter)
     }
+
+    @Test
+    fun onTagMergedMigratesActiveFilterToTargetAndBumpsGeneration() {
+        val source = TagId("a")
+        val target = TagId("b")
+        val query = LibraryQuery(tagId = source, queryGeneration = 7)
+        val migrated = LibraryQueryReducer.onTagMerged(query, source, target)
+        assertEquals(target, migrated.tagId)
+        assertEquals(8, migrated.queryGeneration)
+    }
+
+    @Test
+    fun onTagMergedLeavesUnrelatedOrNullFilterUnchanged() {
+        val source = TagId("a")
+        val target = TagId("b")
+
+        val filteredElsewhere = LibraryQuery(tagId = TagId("c"), queryGeneration = 4)
+        val unchanged = LibraryQueryReducer.onTagMerged(filteredElsewhere, source, target)
+        assertEquals(TagId("c"), unchanged.tagId)
+        assertEquals(4, unchanged.queryGeneration)
+
+        val noTag = LibraryQuery(tagId = null, queryGeneration = 2)
+        val stillNoTag = LibraryQueryReducer.onTagMerged(noTag, source, target)
+        assertNull(stillNoTag.tagId)
+        assertEquals(2, stillNoTag.queryGeneration)
+    }
 }
