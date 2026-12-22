@@ -25,10 +25,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -93,8 +91,7 @@ fun TagsScreen(
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
             Text(
                 text = "标签",
-                fontSize = 34.sp,
-                fontWeight = FontWeight.Bold,
+                style = AppTheme.typography.titleLarge,
                 color = AppTheme.colors.contentPrimary,
                 modifier = Modifier.weight(1f).testTag("tags.title"),
             )
