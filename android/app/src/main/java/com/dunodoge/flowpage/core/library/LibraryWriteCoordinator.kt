@@ -298,29 +298,25 @@ internal class LibraryWriteCoordinator(
         outboxDrafts = { folder -> folderUpsertDraft(folder.id) },
         toReceipt = { folder -> ReceiptValue(KIND_FOLDER, folder.id.value) },
         execute = {
-            val nameKey = NameKey.of(command.name)
             val parentKey = command.parentId?.value ?: ROOT_PARENT_KEY
-            val clash = database.folderDao().childrenOf(parentKey).any { it.nameKey == nameKey }
-            if (clash) {
-                return@runIdempotent AppResult.Failure(
-                    AppError(AppErrorCode.FOLDER_NAME_CONFLICT, OperationKind.CREATE_FOLDER),
+            when (
+                val plan = FolderTreeRules.planCreate(
+                    all = database.folderDao().allFolders(),
+                    parentKey = parentKey,
+                    name = command.name,
+                    newId = idGenerator,
+                    now = clock(),
+                    writerId = writerId,
                 )
+            ) {
+                is FolderMutation.Reject -> AppResult.Failure(AppError(plan.code, OperationKind.CREATE_FOLDER))
+                is FolderMutation.Insert -> {
+                    database.folderDao().insert(plan.folder)
+                    AppResult.Success(plan.folder.toModel())
+                }
+                is FolderMutation.Update ->
+                    AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.CREATE_FOLDER))
             }
-            val id = FolderId(idGenerator())
-            val now = clock()
-            val entity = FolderEntity(
-                id = id.value,
-                parentKey = parentKey,
-                name = command.name,
-                nameKey = nameKey,
-                rev = 1,
-                modifiedAt = now,
-                writerId = writerId.value,
-                deletedAt = null,
-                purgeAfter = null,
-            )
-            database.folderDao().insert(entity)
-            AppResult.Success(entity.toModel())
         },
     )
 
@@ -337,21 +333,22 @@ internal class LibraryWriteCoordinator(
         outboxDrafts = { folder -> folderUpsertDraft(folder.id) },
         toReceipt = { folder -> ReceiptValue(KIND_FOLDER, folder.id.value) },
         execute = {
-            val current = database.folderDao().findById(command.folderId.value)
-                ?: return@runIdempotent AppResult.Failure(
-                    AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.RENAME_FOLDER),
+            when (
+                val plan = FolderTreeRules.planRename(
+                    all = database.folderDao().allFolders(),
+                    folderId = command.folderId,
+                    newName = command.newName,
+                    now = clock(),
                 )
-            val nameKey = NameKey.of(command.newName)
-            val clash = database.folderDao().childrenOf(current.parentKey)
-                .any { it.id != current.id && it.nameKey == nameKey }
-            if (clash) {
-                return@runIdempotent AppResult.Failure(
-                    AppError(AppErrorCode.FOLDER_NAME_CONFLICT, OperationKind.RENAME_FOLDER),
-                )
+            ) {
+                is FolderMutation.Reject -> AppResult.Failure(AppError(plan.code, OperationKind.RENAME_FOLDER))
+                is FolderMutation.Update -> {
+                    database.folderDao().update(plan.folder)
+                    AppResult.Success(plan.folder.toModel())
+                }
+                is FolderMutation.Insert ->
+                    AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.RENAME_FOLDER))
             }
-            val updated = current.copy(name = command.newName, nameKey = nameKey, rev = current.rev + 1, modifiedAt = clock())
-            database.folderDao().update(updated)
-            AppResult.Success(updated.toModel())
         },
     )
 
@@ -368,26 +365,22 @@ internal class LibraryWriteCoordinator(
         outboxDrafts = { folder -> folderUpsertDraft(folder.id) },
         toReceipt = { folder -> ReceiptValue(KIND_FOLDER, folder.id.value) },
         execute = {
-            val current = database.folderDao().findById(command.folderId.value)
-                ?: return@runIdempotent AppResult.Failure(
-                    AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.MOVE_FOLDER),
+            when (
+                val plan = FolderTreeRules.planMove(
+                    all = database.folderDao().allFolders(),
+                    folderId = command.folderId,
+                    newParentId = command.newParentId,
+                    now = clock(),
                 )
-            if (command.newParentId != null && folderIsInSubtree(command.newParentId.value, current.id)) {
-                return@runIdempotent AppResult.Failure(
-                    AppError(AppErrorCode.FOLDER_CYCLE, OperationKind.MOVE_FOLDER),
-                )
+            ) {
+                is FolderMutation.Reject -> AppResult.Failure(AppError(plan.code, OperationKind.MOVE_FOLDER))
+                is FolderMutation.Update -> {
+                    database.folderDao().update(plan.folder)
+                    AppResult.Success(plan.folder.toModel())
+                }
+                is FolderMutation.Insert ->
+                    AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.MOVE_FOLDER))
             }
-            val newParentKey = command.newParentId?.value ?: ROOT_PARENT_KEY
-            val clash = database.folderDao().childrenOf(newParentKey)
-                .any { it.id != current.id && it.nameKey == current.nameKey }
-            if (clash) {
-                return@runIdempotent AppResult.Failure(
-                    AppError(AppErrorCode.FOLDER_NAME_CONFLICT, OperationKind.MOVE_FOLDER),
-                )
-            }
-            val updated = current.copy(parentKey = newParentKey, rev = current.rev + 1, modifiedAt = clock())
-            database.folderDao().update(updated)
-            AppResult.Success(updated.toModel())
         },
     )
 
@@ -838,16 +831,6 @@ internal class LibraryWriteCoordinator(
         return folder.deletedAt == null
     }
 
-    private suspend fun folderIsInSubtree(candidateId: String, ancestorId: String): Boolean {
-        val visited = HashSet<String>()
-        var current: String? = candidateId
-        while (current != null && visited.add(current)) {
-            if (current == ancestorId) return true
-            val entity = database.folderDao().findById(current) ?: return false
-            current = if (entity.parentKey == ROOT_PARENT_KEY) null else entity.parentKey
-        }
-        return false
-    }
 
     private suspend fun bookmarkUpsertDraft(id: BookmarkId): List<OutboxDraft> {
         val entity = database.bookmarkDao().findById(id.value) ?: return emptyList()

@@ -20,6 +20,13 @@ internal interface FolderDao {
     @Query("SELECT * FROM folders WHERE id = :id")
     suspend fun findById(id: String): FolderEntity?
 
+    /**
+     * Every folder row (including soft-deleted ones, which keep their unique-name slot until purged,
+     * B-06). Read inside the folder write transaction so name/cycle validation sees the full picture.
+     */
+    @Query("SELECT * FROM folders")
+    suspend fun allFolders(): List<FolderEntity>
+
     @Query("SELECT * FROM folders WHERE parentKey = :parentKey ORDER BY nameKey ASC, id ASC")
     suspend fun childrenOf(parentKey: String): List<FolderEntity>
 
