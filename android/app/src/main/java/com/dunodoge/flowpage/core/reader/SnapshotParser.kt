@@ -24,7 +24,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.contentOrNull
+
 import kotlinx.serialization.json.intOrNull
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -70,6 +70,9 @@ data class SnapshotLimits(
  * verifies integrity, structure and supported major version before returning a COMPLETE
  * [SnapshotDocument]. Truncated, corrupt or unknown-major content fails as a whole; a parsed prefix is
  * never returned as if it were the full article.
+ *
+ * The body must be the structured [SnapshotCodec] wire (see its KDoc for the format); a legacy
+ * plain-text capture body has no header/blocks and is rejected as corrupt rather than shown as text.
  *
  * Uses only `java.io` (no Android APIs) so the parser is exercised by plain JVM unit tests.
  */
@@ -120,11 +123,29 @@ class FileSnapshotParser(
  * Pure, platform-neutral snapshot decoding (design D13). No file or Android access, so JVM tests drive
  * it directly with raw bytes.
  *
- * The wire format is a JSON document with a mandatory header ([FORMAT_MARKER] + `schemaVersion`) and an
- * ordered `blocks` array. Media block fields are decoded into [ImageContent]/[VideoContent] only — they
- * never become text semantics. An unknown block type degrades to its [ArticleBlock.Unknown.fallbackText]
- * only when that text is verifiable; otherwise the block is skipped without disturbing the order of the
- * remaining blocks.
+ * ## Authoritative structured snapshot wire (the single source of truth)
+ *
+ * This codec is the ONLY authoritative reader of the structured snapshot wire. A valid document is a
+ * UTF-8 JSON object with:
+ * - mandatory `format` == [FORMAT_MARKER] (`"FLOWPAGE-SNAPSHOT"`) and `schemaVersion` (must equal
+ *   `SnapshotDocument.CURRENT_SCHEMA_VERSION`; a greater major fails as [AppErrorCode.UNSUPPORTED_SCHEMA]);
+ * - `snapshotId` and `bookmarkId` (must equal [SnapshotHandle.bookmarkId]);
+ * - optional `title`;
+ * - an ordered `blocks` array; each block carries `type` + a stable `blockKey` plus per-type fields
+ *   (`text`/`links` for text blocks, `items` for lists, and media fields for image/video).
+ *
+ * ## Current capture reality (7.2 prerequisite)
+ *
+ * Production capture (`DefaultCaptureUseCase.captureArticle`) currently writes the raw
+ * `article.plainText` bytes as the snapshot body — no `format` header and no blocks. Such a legacy
+ * plain-text body is NOT a valid wire document and this parser rejects it as
+ * [AppErrorCode.SNAPSHOT_CORRUPT]; a reader must never surface it as a complete article. Teaching the
+ * capture path to emit this structured wire is a prerequisite for structured snapshot writing (7.2);
+ * that writer must target [FORMAT_MARKER] + this codec.
+ *
+ * Media block fields are decoded into [ImageContent]/[VideoContent] only — they never become text
+ * semantics. An unknown block type degrades to its [ArticleBlock.Unknown.fallbackText] only when that
+ * text is verifiable; otherwise the block is skipped without disturbing the order of the remaining blocks.
  */
 internal object SnapshotCodec {
 
@@ -230,13 +251,17 @@ internal object SnapshotCodec {
         val itemsArray = block["items"] as? JsonArray ?: throw CorruptSnapshotException()
         var totalChars = 0
         val items = itemsArray.map { element ->
-            val item = element as? JsonPrimitive ?: throw CorruptSnapshotException()
-            val text = item.contentOrNull ?: throw CorruptSnapshotException()
+            val text = (element as? JsonPrimitive)?.takeIf { it.isString }?.content
+                ?: throw CorruptSnapshotException()
             totalChars += text.length
             if (totalChars > limits.maxBlockChars) throw CorruptSnapshotException()
             TextContent(text)
         }
-        val ordered = block.boolean("ordered") ?: false
+        val ordered = if (block.containsKey("ordered")) {
+            block.boolean("ordered") ?: throw CorruptSnapshotException()
+        } else {
+            false
+        }
         return ArticleBlock.ListBlock(blockKey, ordered, items)
     }
 
@@ -290,8 +315,9 @@ internal object SnapshotCodec {
             val start = link.int("start") ?: continue
             val endExclusive = link.int("endExclusive") ?: continue
             val target = link.str("target")?.takeIf { it.isNotBlank() } ?: continue
-            // Invalid ranges (out of bounds, empty, or cutting a codepoint/combining sequence) are
-            // dropped; the surrounding text itself is always preserved.
+            // Ranges that are out of bounds, empty, or that split a codepoint/grapheme sequence are
+            // dropped; the surrounding text is always preserved. Overlapping ranges are NOT specially
+            // handled: every range that passes the per-range legality check is kept (overlaps allowed).
             if (isValidLinkRange(text, start, endExclusive)) {
                 links += TextLink(start, endExclusive, target)
             }
@@ -304,15 +330,25 @@ internal object SnapshotCodec {
         return isCodePointBoundary(text, start) && isCodePointBoundary(text, endExclusive)
     }
 
-    /** A boundary never splits a surrogate pair nor separates a base character from its combining marks. */
+    /**
+     * A boundary never splits a surrogate pair, an emoji ZWJ ligature, a regional-indicator flag pair,
+     * or separates a base character from its combining marks / variation selectors.
+     */
     private fun isCodePointBoundary(text: String, index: Int): Boolean {
         if (index <= 0 || index >= text.length) return true
         if (Character.isHighSurrogate(text[index - 1]) && Character.isLowSurrogate(text[index])) return false
-        return !isCombiningMark(text[index])
+        val before = Character.codePointBefore(text, index)
+        val after = Character.codePointAt(text, index)
+        if (before == ZERO_WIDTH_JOINER || after == ZERO_WIDTH_JOINER) return false
+        if (isRegionalIndicator(before) && isRegionalIndicator(after)) return false
+        return !isCombiningCodePoint(after)
     }
 
-    private fun isCombiningMark(char: Char): Boolean {
-        val type = Character.getType(char)
+    private fun isRegionalIndicator(codePoint: Int): Boolean =
+        codePoint in REGIONAL_INDICATOR_FIRST..REGIONAL_INDICATOR_LAST
+
+    private fun isCombiningCodePoint(codePoint: Int): Boolean {
+        val type = Character.getType(codePoint)
         return type == Character.NON_SPACING_MARK.toInt() ||
             type == Character.COMBINING_SPACING_MARK.toInt() ||
             type == Character.ENCLOSING_MARK.toInt()
@@ -337,8 +373,18 @@ private fun snapshotFailure(code: AppErrorCode): AppResult.Failure =
 /** Internal signal that the snapshot body is structurally invalid; always mapped to SNAPSHOT_CORRUPT. */
 private class CorruptSnapshotException : Exception()
 
-private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
+private const val ZERO_WIDTH_JOINER = 0x200D
+private const val REGIONAL_INDICATOR_FIRST = 0x1F1E6
+private const val REGIONAL_INDICATOR_LAST = 0x1F1FF
 
-private fun JsonObject.int(key: String): Int? = (this[key] as? JsonPrimitive)?.intOrNull
+/** Reads a JSON string field strictly: numbers/booleans/null are never coerced to text. */
+private fun JsonObject.str(key: String): String? =
+    (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
-private fun JsonObject.boolean(key: String): Boolean? = (this[key] as? JsonPrimitive)?.booleanOrNull
+/** Reads a numeric field strictly: a JSON string (e.g. "3") is a type error, matching wrong_type rules. */
+private fun JsonObject.int(key: String): Int? =
+    (this[key] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
+
+/** Reads a boolean field strictly: a JSON string (e.g. "false") is a type error. */
+private fun JsonObject.boolean(key: String): Boolean? =
+    (this[key] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
