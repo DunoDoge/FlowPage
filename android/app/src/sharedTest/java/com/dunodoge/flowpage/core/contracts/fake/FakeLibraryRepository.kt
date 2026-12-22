@@ -12,6 +12,7 @@ import com.dunodoge.flowpage.core.contracts.BatchOperationReport
 import com.dunodoge.flowpage.core.contracts.BatchWriteRepository
 import com.dunodoge.flowpage.core.contracts.CreateFolderCommand
 import com.dunodoge.flowpage.core.contracts.DeletePreview
+import com.dunodoge.flowpage.core.contracts.DeletionGroupMember
 import com.dunodoge.flowpage.core.contracts.DeletionGroupSummary
 import com.dunodoge.flowpage.core.contracts.DetailEdit
 import com.dunodoge.flowpage.core.contracts.OrganizerRepository
@@ -195,6 +196,14 @@ class FakeLibraryRepository : DetailWriteRepository, BatchWriteRepository, Organ
     override fun observeDeletionGroups(): Flow<List<DeletionGroupSummary>> = revision.map {
         buildDeletionGroupSummaries()
     }
+
+    override fun observeDeletionGroupMembers(groupId: DeletionGroupId): Flow<List<DeletionGroupMember>> =
+        revision.map {
+            bookmarks.values
+                .filter { it.deletionGroupId == groupId.value && it.deletedAt != null }
+                .sortedWith(compareBy({ it.title }, { it.id.value }))
+                .map { DeletionGroupMember(it.id, it.title) }
+        }
 
     private fun buildDeletionGroupSummaries(): List<DeletionGroupSummary> {
         val groupFolders = folders.values

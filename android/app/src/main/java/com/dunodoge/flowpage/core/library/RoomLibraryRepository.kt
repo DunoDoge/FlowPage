@@ -10,6 +10,7 @@ import com.dunodoge.flowpage.core.contracts.BookmarkMetadataChange
 import com.dunodoge.flowpage.core.contracts.BookmarkSummary
 import com.dunodoge.flowpage.core.contracts.CreateFolderCommand
 import com.dunodoge.flowpage.core.contracts.DeletePreview
+import com.dunodoge.flowpage.core.contracts.DeletionGroupMember
 import com.dunodoge.flowpage.core.contracts.DeletionGroupSummary
 import com.dunodoge.flowpage.core.contracts.ExistingBookmarkLocation
 import com.dunodoge.flowpage.core.contracts.OrganizerRepository
@@ -29,6 +30,7 @@ import com.dunodoge.flowpage.core.contracts.TagCount
 import com.dunodoge.flowpage.core.contracts.TagMergeOutcome
 import com.dunodoge.flowpage.core.database.BookmarkEntity
 import com.dunodoge.flowpage.core.database.DeletionGroupBookmarkCount
+import com.dunodoge.flowpage.core.database.DeletionGroupMemberRow
 import com.dunodoge.flowpage.core.database.FlowPageDatabase
 import com.dunodoge.flowpage.core.database.FolderEntity
 import com.dunodoge.flowpage.core.database.ROOT_PARENT_KEY
@@ -287,6 +289,11 @@ class RoomLibraryRepository internal constructor(
             )
         }
     }
+
+    override fun observeDeletionGroupMembers(groupId: DeletionGroupId): Flow<List<DeletionGroupMember>> =
+        database.bookmarkDao().observeDeletionGroupMembers(groupId.value).map { rows ->
+            rows.map { row: DeletionGroupMemberRow -> DeletionGroupMember(BookmarkId(row.bookmarkId), row.title) }
+        }
 
     override fun observeCounts(): Flow<LibraryCounts> = combine(
         database.bookmarkDao().observeActiveCount(),

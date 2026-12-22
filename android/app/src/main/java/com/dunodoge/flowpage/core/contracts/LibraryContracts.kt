@@ -223,6 +223,16 @@ data class DeletionGroupSummary(
     val bookmarkCount: Int,
 )
 
+/**
+ * One trashed member bookmark of a delete group (design D11 / task 6.7 / L18), read for single-item
+ * restore. [title] is the display title; [isFolder] is reserved for a future folder-member extension.
+ */
+data class DeletionGroupMember(
+    val bookmarkId: BookmarkId,
+    val title: String,
+    val isFolder: Boolean = false,
+)
+
 /** Aggregate counts for the library. */
 data class LibraryCounts(
     val bookmarkCount: Int,

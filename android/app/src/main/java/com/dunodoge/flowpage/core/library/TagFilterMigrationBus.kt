@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 class TagFilterMigrationBus {
 
     private val _events = MutableSharedFlow<TagFilterMigration>(
+        replay = 1,
         extraBufferCapacity = 16,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )

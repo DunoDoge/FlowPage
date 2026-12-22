@@ -371,6 +371,9 @@ interface OrganizerRepository : LibraryRepository {
     /** Trashed deletion groups with their folder/bookmark counts and top-most folder name (D11). */
     fun observeDeletionGroups(): Flow<List<DeletionGroupSummary>>
 
+    /** Trashed member bookmarks of one delete group, for single-item restore (task 6.7 / L18). */
+    fun observeDeletionGroupMembers(groupId: DeletionGroupId): Flow<List<DeletionGroupMember>>
+
     /** Preview + soft-delete an entire folder subtree into one delete group (D11). */
     suspend fun deleteFolderTree(id: FolderId, operationId: OperationId): AppResult<DeletePreview>
 

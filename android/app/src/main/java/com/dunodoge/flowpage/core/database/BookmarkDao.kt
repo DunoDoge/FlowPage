@@ -15,6 +15,12 @@ data class DeletionGroupBookmarkCount(
     val bookmarkCount: Int,
 )
 
+/** Projection row for [BookmarkDao.observeDeletionGroupMembers] (task 6.7 / L18 single-item restore). */
+data class DeletionGroupMemberRow(
+    val bookmarkId: String,
+    val title: String,
+)
+
 /**
  * Internal data-access surface for bookmarks. Not exposed to pages: UI depends on
  * `core/contracts`; only the write/read coordination layer (7.x) consumes these DAOs.
@@ -76,6 +82,13 @@ internal abstract class BookmarkDao {
             "WHERE deletedAt IS NOT NULL AND deletionGroupId IS NOT NULL GROUP BY deletionGroupId",
     )
     abstract fun observeTrashedGroupBookmarkCounts(): Flow<List<DeletionGroupBookmarkCount>>
+
+    /** Trashed member bookmarks of one delete group (id+title), for single-item restore (task 6.7 / L18). */
+    @Query(
+        "SELECT id AS bookmarkId, title FROM bookmarks " +
+            "WHERE deletionGroupId = :groupId AND deletedAt IS NOT NULL ORDER BY title ASC, id ASC",
+    )
+    abstract fun observeDeletionGroupMembers(groupId: String): Flow<List<DeletionGroupMemberRow>>
 
     /**
      * Paging support: a stable, ordered window over active bookmarks. The Paging `PagingSource` /
