@@ -180,7 +180,12 @@ class FakeLibraryRepository : DetailWriteRepository, BatchWriteRepository, Organ
     override fun observeBookmark(id: BookmarkId): Flow<Bookmark?> = revision.map { bookmarks[id] }
 
     override fun observeFolders(): Flow<List<FolderNode>> = revision.map {
-        folders.values.sortedBy { it.nameKey }.map { FolderNode(it, depthOf(it)) }
+        val active = bookmarks.values.filter { it.deletedAt == null && it.folderId != null }
+        val directCounts = active.groupingBy { it.folderId!! }.eachCount()
+        folders.values.sortedBy { it.nameKey }.map { folder ->
+            val subtreeCount = liveSubtree(folder.id).sumOf { directCounts[it.id] ?: 0 }
+            FolderNode(folder, depthOf(folder), subtreeBookmarkCount = subtreeCount)
+        }
     }
 
     override fun observeTagCounts(): Flow<List<TagCount>> = revision.map {

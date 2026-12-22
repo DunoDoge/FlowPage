@@ -19,14 +19,17 @@ import com.dunodoge.flowpage.core.contracts.FolderNode
 import com.dunodoge.flowpage.core.contracts.LibraryCounts
 import com.dunodoge.flowpage.core.contracts.LibraryFilter
 import com.dunodoge.flowpage.core.contracts.LibraryQuery
+import com.dunodoge.flowpage.core.contracts.LibraryQueryReducer
 import com.dunodoge.flowpage.core.contracts.LibraryRepository
 import com.dunodoge.flowpage.core.contracts.LibraryViewCounts
 import com.dunodoge.flowpage.core.contracts.OperationKind
 import com.dunodoge.flowpage.core.contracts.SaveBookmarkOutcome
 import com.dunodoge.flowpage.core.contracts.SettingsRepository
 import com.dunodoge.flowpage.core.contracts.SortCursor
+import com.dunodoge.flowpage.core.contracts.TagFilterMigration
 import com.dunodoge.flowpage.core.contracts.getOrNull
 import com.dunodoge.flowpage.core.library.LibraryPagingFeed
+import com.dunodoge.flowpage.core.library.TagFilterMigrationBus
 import com.dunodoge.flowpage.core.model.AppErrorCode
 import com.dunodoge.flowpage.core.model.Bookmark
 import com.dunodoge.flowpage.core.model.BatchId
@@ -75,6 +78,8 @@ class CollectionViewModel(
     private val feed: LibraryPagingFeed? = null,
     private val settingsRepository: SettingsRepository? = null,
     private val batchRepository: BatchWriteRepository? = null,
+    /** L20 cross-screen: tag-filter migration directives emitted by the Organizer on merge. */
+    private val tagFilterMigrations: Flow<TagFilterMigration> = TagFilterMigrationBus.shared.events,
 ) : ViewModel() {
 
     private val search = savedStateHandle.getStateFlow(KEY_SEARCH, "")
@@ -182,6 +187,21 @@ class CollectionViewModel(
                 }
             }
         }
+        // L20: when the Organizer merges/renames the currently-filtering tag, migrate this query so the
+        // active tag filter follows the retargeted tag instead of silently becoming empty.
+        viewModelScope.launch {
+            tagFilterMigrations.collect { migration -> applyTagFilterMigration(migration) }
+        }
+    }
+
+    private fun applyTagFilterMigration(migration: TagFilterMigration) {
+        val currentTag = savedStateHandle.get<String>(KEY_TAG)?.let(::TagId)
+        val query = LibraryQuery(tagId = currentTag, queryGeneration = generation.value)
+        val migrated = LibraryQueryReducer.onTagMerged(query, migration.from, migration.to)
+        if (migrated.tagId != query.tagId) {
+            savedStateHandle[KEY_TAG] = migrated.tagId?.value
+            generation.value = migrated.queryGeneration
+        }
     }
 
     private fun pagerFor(
@@ -287,6 +307,12 @@ class CollectionViewModel(
     fun clearSelection() {
         messageState.value = null
         savedStateHandle[KEY_SELECTED_ID] = null
+    }
+
+    /** Applies a folder filter requested by another screen (e.g. an Organizer tree click). */
+    fun applyFolderFilter(folderId: FolderId?) {
+        savedStateHandle[KEY_FOLDER] = folderId?.value
+        bumpGeneration()
     }
 
     // ---- Batch selection (task 6.6 / L14 / L15 / L29) --------------------------------------------
