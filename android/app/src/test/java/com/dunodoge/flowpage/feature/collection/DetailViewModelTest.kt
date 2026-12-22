@@ -1,0 +1,181 @@
+package com.dunodoge.flowpage.feature.collection
+
+import com.dunodoge.flowpage.core.contracts.AppError
+import com.dunodoge.flowpage.core.contracts.AppResult
+import com.dunodoge.flowpage.core.contracts.DetailEdit
+import com.dunodoge.flowpage.core.contracts.DetailWriteRepository
+import com.dunodoge.flowpage.core.contracts.OperationKind
+import com.dunodoge.flowpage.core.contracts.fake.FakeLibraryRepository
+import com.dunodoge.flowpage.core.model.AppErrorCode
+import com.dunodoge.flowpage.core.model.Bookmark
+import com.dunodoge.flowpage.core.model.BookmarkId
+import com.dunodoge.flowpage.core.model.NormalizedUrl
+import com.dunodoge.flowpage.core.model.OperationId
+import com.dunodoge.flowpage.core.model.ReadState
+import com.dunodoge.flowpage.core.model.WriterId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+/**
+ * JVM tests for [DetailViewModel] (task 6.5 / L26 / L27): object lifecycle (soft delete / purge =>
+ * Unavailable, ordinary status change => Available), the id+generation stale-result guard, and edit
+ * failure keeping the stored object.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class DetailViewModelTest {
+
+    private lateinit var library: FakeLibraryRepository
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+        library = FakeLibraryRepository()
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    private fun bookmark(
+        id: String,
+        title: String,
+        readState: ReadState = ReadState.UNREAD,
+        starred: Boolean = false,
+        archived: Boolean = false,
+        deletedAt: Long? = null,
+    ): Bookmark = Bookmark(
+        id = BookmarkId(id),
+        url = NormalizedUrl.requireValid("https://example.com/$id"),
+        title = title,
+        folderId = null,
+        rev = 1,
+        modifiedAt = 1L,
+        writerId = WriterId("w"),
+        deletedAt = deletedAt,
+        purgeAfter = null,
+        readState = readState,
+        starred = starred,
+        archived = archived,
+    )
+
+    private fun available(state: DetailState): DetailState.Available {
+        assertTrue("expected Available but was $state", state is DetailState.Available)
+        return state as DetailState.Available
+    }
+
+    @Test
+    fun selectingObjectEmitsAvailable() = runTest {
+        library.seedBookmark(bookmark("a", "A"))
+        val viewModel = DetailViewModel(library)
+
+
+        viewModel.selectBookmark(BookmarkId("a"))
+
+        assertEquals(BookmarkId("a"), available(viewModel.detail.value).bookmark.id)
+    }
+
+    @Test
+    fun switchingSelectionDropsStaleResponseForOldObject() = runTest {
+        val repository = ControlledDetailRepository(library)
+        val viewModel = DetailViewModel(repository)
+
+
+        viewModel.selectBookmark(BookmarkId("a"))
+        viewModel.selectBookmark(BookmarkId("b"))
+        repository.deliver("b", bookmark("b", "B"))
+        assertEquals("B", available(viewModel.detail.value).bookmark.title)
+
+        // A delayed response for the previous object arrives late; it must not overwrite the new one.
+        repository.deliver("a", bookmark("a", "A"))
+        assertEquals("B", available(viewModel.detail.value).bookmark.title)
+    }
+
+    @Test
+    fun softDeletedSelectionBecomesUnavailable() = runTest {
+        library.seedBookmark(bookmark("a", "A"))
+        val viewModel = DetailViewModel(library)
+
+        viewModel.selectBookmark(BookmarkId("a"))
+        assertTrue(viewModel.detail.value is DetailState.Available)
+
+        library.softDeleteBookmark(BookmarkId("a"), OperationId("op-soft"))
+
+        assertTrue(viewModel.detail.value is DetailState.Unavailable)
+    }
+
+    @Test
+    fun purgedSelectionBecomesUnavailable() = runTest {
+        library.seedBookmark(bookmark("a", "A"))
+        val viewModel = DetailViewModel(library)
+
+        viewModel.selectBookmark(BookmarkId("a"))
+        assertTrue(viewModel.detail.value is DetailState.Available)
+
+        library.purgeBookmark(BookmarkId("a"), OperationId("op-purge"))
+
+        assertTrue(viewModel.detail.value is DetailState.Unavailable)
+    }
+
+    @Test
+    fun ordinaryStatusChangeUpdatesInPlace() = runTest {
+        library.seedBookmark(bookmark("a", "A"))
+        val viewModel = DetailViewModel(library)
+
+        viewModel.selectBookmark(BookmarkId("a"))
+        assertFalse(available(viewModel.detail.value).bookmark.starred)
+
+        assertTrue(viewModel.setStar(true) is AppResult.Success)
+        assertTrue(available(viewModel.detail.value).bookmark.starred)
+
+        assertTrue(viewModel.setRead(true) is AppResult.Success)
+        assertEquals(ReadState.READ, available(viewModel.detail.value).bookmark.readState)
+    }
+
+    @Test
+    fun editFailureKeepsStoredObjectAndReturnsError() = runTest {
+        library.seedBookmark(bookmark("a", "A"))
+        val viewModel = DetailViewModel(library)
+
+        viewModel.selectBookmark(BookmarkId("a"))
+
+        library.failNext = AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.UPDATE_BOOKMARK)
+        val result = viewModel.updateDetail(DetailEdit("New", "note", null, emptyList()))
+
+        assertTrue(result is AppResult.Failure)
+        assertEquals("A", available(viewModel.detail.value).bookmark.title)
+    }
+
+    /**
+     * Delegating wrapper whose per-id observation is a controllable [MutableStateFlow]. A bookmark is only
+     * "delivered" when the test calls [deliver], modelling an async response that may arrive after the user
+     * already switched to another object. Everything else delegates to the single inner fake store.
+     */
+    private class ControlledDetailRepository(
+        private val inner: FakeLibraryRepository,
+    ) : DetailWriteRepository by inner {
+        private val streams = HashMap<String, MutableStateFlow<Bookmark?>>()
+
+        private fun stream(id: String): MutableStateFlow<Bookmark?> =
+            streams.getOrPut(id) { MutableStateFlow(null) }
+
+        override fun observeBookmark(id: BookmarkId): Flow<Bookmark?> = stream(id.value)
+
+        fun deliver(id: String, bookmark: Bookmark) {
+            stream(id).value = bookmark
+        }
+    }
+}
