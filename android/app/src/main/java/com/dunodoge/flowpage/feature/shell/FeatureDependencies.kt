@@ -5,6 +5,7 @@ import com.dunodoge.flowpage.core.contracts.BatchWriteRepository
 import com.dunodoge.flowpage.core.contracts.Connectivity
 import com.dunodoge.flowpage.core.contracts.IntakeUseCases
 import com.dunodoge.flowpage.core.contracts.LibraryRepository
+import com.dunodoge.flowpage.core.contracts.OrganizerRepository
 import com.dunodoge.flowpage.core.contracts.SettingsRepository
 import com.dunodoge.flowpage.core.contracts.SyncEngine
 import com.dunodoge.flowpage.core.intake.IntakePreviewUseCase
@@ -63,6 +64,11 @@ class FeatureDependencies(
      * UI tests, where the collection screen hides the batch entry (no placeholder action bar).
      */
     val batchRepository: BatchWriteRepository? = null,
+    /**
+     * Organizer data surface for the folder-tree/tag screens (task 6.7 / L16-L19). Null in pure in-memory
+     * UI tests, where the organizer screens hide their entry.
+     */
+    val organizerRepository: OrganizerRepository? = null,
 ) {
     companion object {
         /** Real assembly: real repositories + the caller-supplied real sync engine. */
@@ -77,6 +83,7 @@ class FeatureDependencies(
             captureUseCase: CaptureUseCase? = null,
             libraryPagingFeed: LibraryPagingFeed? = null,
             batchRepository: BatchWriteRepository? = null,
+            organizerRepository: OrganizerRepository? = null,
         ): FeatureDependencies = FeatureDependencies(
             libraryRepository = libraryRepository,
             settingsRepository = settingsRepository,
@@ -92,6 +99,7 @@ class FeatureDependencies(
             // (pure fakes) the feed stays null and the list degrades to a plain read. Never fake pages.
             libraryPagingFeed = libraryPagingFeed ?: (libraryRepository as? LibraryPagingFeed),
             batchRepository = batchRepository,
+            organizerRepository = organizerRepository,
         )
     }
 }

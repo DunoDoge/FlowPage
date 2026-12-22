@@ -12,7 +12,9 @@ import com.dunodoge.flowpage.core.contracts.BatchOperationReport
 import com.dunodoge.flowpage.core.contracts.BatchWriteRepository
 import com.dunodoge.flowpage.core.contracts.CreateFolderCommand
 import com.dunodoge.flowpage.core.contracts.DeletePreview
+import com.dunodoge.flowpage.core.contracts.DeletionGroupSummary
 import com.dunodoge.flowpage.core.contracts.DetailEdit
+import com.dunodoge.flowpage.core.contracts.OrganizerRepository
 import com.dunodoge.flowpage.core.contracts.DetailWriteRepository
 import com.dunodoge.flowpage.core.contracts.ExistingBookmarkLocation
 import com.dunodoge.flowpage.core.contracts.FolderNode
@@ -23,11 +25,14 @@ import com.dunodoge.flowpage.core.contracts.LibraryQuery
 import com.dunodoge.flowpage.core.contracts.MoveFolderCommand
 import com.dunodoge.flowpage.core.contracts.OperationKind
 import com.dunodoge.flowpage.core.contracts.RenameFolderCommand
+import com.dunodoge.flowpage.core.contracts.RestoreCommand
 import com.dunodoge.flowpage.core.contracts.RestoreConflict
 import com.dunodoge.flowpage.core.contracts.RestoreConflictKind
 import com.dunodoge.flowpage.core.contracts.RestoreOutcome
 import com.dunodoge.flowpage.core.contracts.SaveBookmarkOutcome
 import com.dunodoge.flowpage.core.contracts.TagCount
+import com.dunodoge.flowpage.core.contracts.TagFilterMigration
+import com.dunodoge.flowpage.core.contracts.TagMergeOutcome
 import com.dunodoge.flowpage.core.model.AppErrorCode
 import com.dunodoge.flowpage.core.model.Bookmark
 import com.dunodoge.flowpage.core.model.BookmarkId
@@ -54,7 +59,7 @@ import kotlinx.coroutines.flow.map
  * are idempotent by operationId, and it can be told to fail ([failNext]) so tests never get a
  * "always success" stand-in.
  */
-class FakeLibraryRepository : DetailWriteRepository, BatchWriteRepository {
+class FakeLibraryRepository : DetailWriteRepository, BatchWriteRepository, OrganizerRepository {
 
     private val bookmarks = LinkedHashMap<BookmarkId, Bookmark>()
     private val folders = LinkedHashMap<FolderId, Folder>()
@@ -180,6 +185,32 @@ class FakeLibraryRepository : DetailWriteRepository, BatchWriteRepository {
 
     override fun observeTagCounts(): Flow<List<TagCount>> = revision.map {
         tags.values.map { tag -> TagCount(tag, bookmarkTags.values.count { it.contains(tag.id) }) }
+    }
+
+    override fun observeDeletionGroups(): Flow<List<DeletionGroupSummary>> = revision.map {
+        buildDeletionGroupSummaries()
+    }
+
+    private fun buildDeletionGroupSummaries(): List<DeletionGroupSummary> {
+        val groupFolders = folders.values
+            .filter { it.deletedAt != null && it.deletionGroupId != null }
+            .groupBy { it.deletionGroupId!! }
+        val bookmarkCounts = bookmarks.values
+            .filter { it.deletedAt != null && it.deletionGroupId != null }
+            .groupingBy { it.deletionGroupId!! }
+            .eachCount()
+        val groupIds = (groupFolders.keys + bookmarkCounts.keys).toSortedSet()
+        return groupIds.map { gid ->
+            val groupFolderList = groupFolders[gid].orEmpty()
+            val memberIds = groupFolderList.map { it.id }.toSet()
+            val root = groupFolderList.firstOrNull { it.parentId == null || it.parentId !in memberIds }
+            DeletionGroupSummary(
+                groupId = DeletionGroupId(gid),
+                rootFolderName = root?.name,
+                folderCount = groupFolderList.size,
+                bookmarkCount = bookmarkCounts[gid] ?: 0,
+            )
+        }
     }
 
     override fun observeCounts(): Flow<LibraryCounts> = revision.map {
@@ -490,6 +521,61 @@ class FakeLibraryRepository : DetailWriteRepository, BatchWriteRepository {
                 return@idempotent AppResult.Failure(AppError(AppErrorCode.FOLDER_NAME_CONFLICT, OperationKind.RESTORE_FOLDER))
             }
             AppResult.Success(Unit)
+        }
+
+    // ---- OrganizerRepository write surface (task 6.7 / L18 / L19) --------------------------------
+
+    override suspend fun deleteFolderTree(id: FolderId, operationId: OperationId): AppResult<DeletePreview> =
+        deleteFolderTreeInternal(id)?.let { AppResult.Success(it) }
+            ?: AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.SOFT_DELETE_FOLDER))
+
+    override suspend fun restoreDeletionGroup(command: RestoreCommand): AppResult<RestoreOutcome> =
+        AppResult.Success(
+            restoreGroupInternal(
+                groupId = command.deletionGroupId.value,
+                bookmarkIds = command.bookmarkIds,
+                folderIds = command.folderIds,
+            ),
+        )
+
+    override suspend fun purgeDeletionGroup(groupId: DeletionGroupId, operationId: OperationId): AppResult<Int> =
+        AppResult.Success(purgeGroupInternal(groupId.value))
+
+    override suspend fun emptyTrash(operationId: OperationId): AppResult<Int> =
+        AppResult.Success(emptyTrashInternal())
+
+    override suspend fun createTag(name: String, operationId: OperationId): AppResult<Tag> =
+        if (name.isBlank()) {
+            AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.CREATE_TAG))
+        } else {
+            AppResult.Success(ensureTagEntity(name))
+        }
+
+    override suspend fun renameTag(tagId: TagId, newName: String, operationId: OperationId): AppResult<Tag> =
+        renameTagEntity(tagId, newName)?.let { AppResult.Success(it) }
+            ?: AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.REPLACE_TAGS))
+
+    override suspend fun mergeTag(source: TagId, target: TagId, operationId: OperationId): AppResult<TagMergeOutcome> {
+        val tags = snapshotTags()
+        if (tags.none { it.id == source } || tags.none { it.id == target }) {
+            return AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.REPLACE_TAGS))
+        }
+        val affected = mergeTagEntities(source, target)
+        return AppResult.Success(
+            TagMergeOutcome(
+                sourceTagId = source,
+                targetTagId = target,
+                mergedBookmarkCount = affected,
+                filterMigration = TagFilterMigration(from = source, to = target),
+            ),
+        )
+    }
+
+    override suspend fun deleteTag(tagId: TagId, operationId: OperationId): AppResult<Unit> =
+        if (deleteTagEntity(tagId)) {
+            AppResult.Success(Unit)
+        } else {
+            AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.REPLACE_TAGS))
         }
 
     // ---- Deletion-group helpers (D11) — one implementation reused by the collection fake ----------

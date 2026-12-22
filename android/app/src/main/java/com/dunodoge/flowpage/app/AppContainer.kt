@@ -10,6 +10,7 @@ import com.dunodoge.flowpage.core.contracts.DraftStore
 import com.dunodoge.flowpage.core.contracts.IntakeUseCases
 import com.dunodoge.flowpage.core.contracts.LibraryRepository
 import com.dunodoge.flowpage.core.contracts.OperationKind
+import com.dunodoge.flowpage.core.contracts.OrganizerRepository
 import com.dunodoge.flowpage.core.contracts.SettingsRepository
 import com.dunodoge.flowpage.core.contracts.SyncEngine
 import com.dunodoge.flowpage.core.datastore.PreferencesSettingsRepository
@@ -71,6 +72,9 @@ class AppContainer(application: Application) {
 
     /** Batch write surface for the collection multi-select toolbar (task 6.6 / L14 / L15). */
     val batchRepository: BatchWriteRepository by lazy { localData.batchRepository }
+
+    /** Organizer data surface for the folder-tree/tag screens (task 6.7 / L16-L19). */
+    val organizerRepository: OrganizerRepository by lazy { localData.organizerRepository }
 
     /**
      * Private, bounded intake draft store (task 4.1). Local-only: never synced, exported or diagnosed,
@@ -199,6 +203,7 @@ class AppContainer(application: Application) {
             captureUseCase = captureUseCase,
             libraryPagingFeed = localData.libraryFeed,
             batchRepository = batchRepository,
+            organizerRepository = organizerRepository,
         )
     }
 

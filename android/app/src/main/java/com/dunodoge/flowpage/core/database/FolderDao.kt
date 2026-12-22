@@ -48,6 +48,10 @@ internal interface FolderDao {
     @Query("SELECT * FROM folders WHERE deletionGroupId = :groupId")
     suspend fun byDeletionGroup(groupId: String): List<FolderEntity>
 
+    /** All trashed folders carrying a delete group id, for recycle-bin group aggregation (task 6.7 / L18). */
+    @Query("SELECT * FROM folders WHERE deletedAt IS NOT NULL AND deletionGroupId IS NOT NULL")
+    fun observeTrashedGroupFolders(): Flow<List<FolderEntity>>
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(entity: FolderEntity)
 

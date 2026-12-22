@@ -359,3 +359,35 @@ interface DetailWriteRepository : LibraryRepository {
 interface BatchWriteRepository {
     suspend fun executeBatch(command: BatchBookmarkCommand): AppResult<BatchOperationReport>
 }
+/**
+ * Narrow organizer surface (task 6.7 / L16-L19). Bundles the recycle-bin read ([observeDeletionGroups]),
+ * folder-tree deletes/restores/purges and tag commands consumed by the Organizer screens (phase 2). Extends
+ * [LibraryRepository] so `observeFolders`/`observeTagCounts` are shared; the production Room repository and
+ * the production-semantics fake implement it. Kept separate from the collection/batch/detail extras so a
+ * consumer depends only on what it needs.
+ */
+interface OrganizerRepository : LibraryRepository {
+
+    /** Trashed deletion groups with their folder/bookmark counts and top-most folder name (D11). */
+    fun observeDeletionGroups(): Flow<List<DeletionGroupSummary>>
+
+    /** Preview + soft-delete an entire folder subtree into one delete group (D11). */
+    suspend fun deleteFolderTree(id: FolderId, operationId: OperationId): AppResult<DeletePreview>
+
+    /** Restores a delete group (whole tree or a narrowed member set); conflicts apply nothing. */
+    suspend fun restoreDeletionGroup(command: RestoreCommand): AppResult<RestoreOutcome>
+
+    /** Permanently purges one delete group (tombstone + journal); returns rows purged. */
+    suspend fun purgeDeletionGroup(groupId: DeletionGroupId, operationId: OperationId): AppResult<Int>
+
+    /** Permanently purges every trashed row; returns rows purged. */
+    suspend fun emptyTrash(operationId: OperationId): AppResult<Int>
+
+    suspend fun createTag(name: String, operationId: OperationId): AppResult<Tag>
+
+    suspend fun renameTag(tagId: TagId, newName: String, operationId: OperationId): AppResult<Tag>
+
+    suspend fun mergeTag(source: TagId, target: TagId, operationId: OperationId): AppResult<TagMergeOutcome>
+
+    suspend fun deleteTag(tagId: TagId, operationId: OperationId): AppResult<Unit>
+}

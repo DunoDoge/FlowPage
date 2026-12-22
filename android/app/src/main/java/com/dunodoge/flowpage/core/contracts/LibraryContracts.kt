@@ -2,6 +2,7 @@ package com.dunodoge.flowpage.core.contracts
 
 import com.dunodoge.flowpage.core.model.Bookmark
 import com.dunodoge.flowpage.core.model.BookmarkId
+import com.dunodoge.flowpage.core.model.DeletionGroupId
 import com.dunodoge.flowpage.core.model.Folder
 import com.dunodoge.flowpage.core.model.FolderId
 import com.dunodoge.flowpage.core.model.NormalizedUrl
@@ -208,6 +209,18 @@ data class FolderNode(
 data class TagCount(
     val tag: Tag,
     val count: Int,
+)
+
+/**
+ * One recycle-bin deletion group (design D11 / task 6.7 / L18), aggregated from trashed rows carrying a
+ * `deletionGroupId`. [rootFolderName] is the display name of the group's top-most folder (its parent is
+ * not part of the same group), or null for a bookmark-only group (e.g. a batch bookmark delete).
+ */
+data class DeletionGroupSummary(
+    val groupId: DeletionGroupId,
+    val rootFolderName: String?,
+    val folderCount: Int,
+    val bookmarkCount: Int,
 )
 
 /** Aggregate counts for the library. */

@@ -9,6 +9,12 @@ import androidx.sqlite.db.SupportSQLiteQuery
 
 import kotlinx.coroutines.flow.Flow
 
+/** Projection row for [BookmarkDao.observeTrashedGroupBookmarkCounts] (task 6.7 / L18). */
+data class DeletionGroupBookmarkCount(
+    val groupId: String,
+    val bookmarkCount: Int,
+)
+
 /**
  * Internal data-access surface for bookmarks. Not exposed to pages: UI depends on
  * `core/contracts`; only the write/read coordination layer (7.x) consumes these DAOs.
@@ -63,6 +69,13 @@ internal abstract class BookmarkDao {
 
     @Query("SELECT COUNT(*) FROM bookmarks WHERE deletedAt IS NOT NULL")
     abstract fun observeTrashedCount(): Flow<Int>
+
+    /** Per-delete-group count of trashed member bookmarks (task 6.7 / L18 recycle-bin aggregation). */
+    @Query(
+        "SELECT deletionGroupId AS groupId, COUNT(*) AS bookmarkCount FROM bookmarks " +
+            "WHERE deletedAt IS NOT NULL AND deletionGroupId IS NOT NULL GROUP BY deletionGroupId",
+    )
+    abstract fun observeTrashedGroupBookmarkCounts(): Flow<List<DeletionGroupBookmarkCount>>
 
     /**
      * Paging support: a stable, ordered window over active bookmarks. The Paging `PagingSource` /

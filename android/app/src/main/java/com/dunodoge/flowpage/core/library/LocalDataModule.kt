@@ -3,6 +3,7 @@ package com.dunodoge.flowpage.core.library
 import android.content.Context
 import com.dunodoge.flowpage.core.contracts.BatchWriteRepository
 import com.dunodoge.flowpage.core.contracts.LibraryRepository
+import com.dunodoge.flowpage.core.contracts.OrganizerRepository
 import com.dunodoge.flowpage.core.contracts.SnapshotStore
 import com.dunodoge.flowpage.core.contracts.getOrNull
 import com.dunodoge.flowpage.core.database.BookmarkSortKeyBackfill
@@ -26,6 +27,7 @@ class LocalDataModule private constructor(
     val libraryRepository: LibraryRepository,
     val libraryFeed: LibraryPagingFeed,
     val batchRepository: BatchWriteRepository,
+    val organizerRepository: OrganizerRepository,
     val snapshotStore: SnapshotStore,
     val roomSnapshotStore: RoomSnapshotStore,
     val readingPositions: ReadingPositionRepository,
@@ -84,6 +86,7 @@ class LocalDataModule private constructor(
                 libraryRepository = repository,
                 libraryFeed = repository,
                 batchRepository = repository,
+                organizerRepository = repository,
                 snapshotStore = snapshotStore,
                 roomSnapshotStore = snapshotStore,
                 readingPositions = readingPositions,

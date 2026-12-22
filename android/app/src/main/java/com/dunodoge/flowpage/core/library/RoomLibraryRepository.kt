@@ -10,7 +10,9 @@ import com.dunodoge.flowpage.core.contracts.BookmarkMetadataChange
 import com.dunodoge.flowpage.core.contracts.BookmarkSummary
 import com.dunodoge.flowpage.core.contracts.CreateFolderCommand
 import com.dunodoge.flowpage.core.contracts.DeletePreview
+import com.dunodoge.flowpage.core.contracts.DeletionGroupSummary
 import com.dunodoge.flowpage.core.contracts.ExistingBookmarkLocation
+import com.dunodoge.flowpage.core.contracts.OrganizerRepository
 import com.dunodoge.flowpage.core.contracts.FolderNode
 import com.dunodoge.flowpage.core.contracts.LibraryCounts
 
@@ -26,7 +28,10 @@ import com.dunodoge.flowpage.core.contracts.SaveBookmarkOutcome
 import com.dunodoge.flowpage.core.contracts.TagCount
 import com.dunodoge.flowpage.core.contracts.TagMergeOutcome
 import com.dunodoge.flowpage.core.database.BookmarkEntity
+import com.dunodoge.flowpage.core.database.DeletionGroupBookmarkCount
 import com.dunodoge.flowpage.core.database.FlowPageDatabase
+import com.dunodoge.flowpage.core.database.FolderEntity
+import com.dunodoge.flowpage.core.database.ROOT_PARENT_KEY
 import com.dunodoge.flowpage.core.database.toModel
 import com.dunodoge.flowpage.core.model.Bookmark
 import com.dunodoge.flowpage.core.model.BookmarkId
@@ -66,7 +71,7 @@ import java.util.UUID
 class RoomLibraryRepository internal constructor(
     private val database: FlowPageDatabase,
     private val coordinator: LibraryWriteCoordinator,
-) : DetailWriteRepository, LibraryPagingFeed, BatchWriteRepository {
+) : DetailWriteRepository, LibraryPagingFeed, BatchWriteRepository, OrganizerRepository {
 
     private val pagingStore: RoomKeysetPageStore by lazy { RoomKeysetPageStore(database) }
 
@@ -252,6 +257,37 @@ class RoomLibraryRepository internal constructor(
             }
         }
 
+    override fun observeDeletionGroups(): Flow<List<DeletionGroupSummary>> =
+        combine(
+            database.folderDao().observeTrashedGroupFolders(),
+            database.bookmarkDao().observeTrashedGroupBookmarkCounts(),
+        ) { folders, counts -> buildDeletionGroupSummaries(folders, counts) }
+
+    /**
+     * Aggregates trashed rows by delete group (D11/L18). The root name is the top-most folder whose parent
+     * is not part of the same group (root or an already-missing/other-group parent); a bookmark-only group
+     * (batch bookmark delete) has no folder and reports a null root name.
+     */
+    private fun buildDeletionGroupSummaries(
+        folders: List<FolderEntity>,
+        counts: List<DeletionGroupBookmarkCount>,
+    ): List<DeletionGroupSummary> {
+        val countByGroup = counts.associate { it.groupId to it.bookmarkCount }
+        val foldersByGroup = folders.filter { it.deletionGroupId != null }.groupBy { it.deletionGroupId!! }
+        val groupIds = (foldersByGroup.keys + countByGroup.keys).toSortedSet()
+        return groupIds.map { gid ->
+            val groupFolders = foldersByGroup[gid].orEmpty()
+            val memberIds = groupFolders.map { it.id }.toSet()
+            val root = groupFolders.firstOrNull { it.parentKey == ROOT_PARENT_KEY || it.parentKey !in memberIds }
+            DeletionGroupSummary(
+                groupId = DeletionGroupId(gid),
+                rootFolderName = root?.name,
+                folderCount = groupFolders.size,
+                bookmarkCount = countByGroup[gid] ?: 0,
+            )
+        }
+    }
+
     override fun observeCounts(): Flow<LibraryCounts> = combine(
         database.bookmarkDao().observeActiveCount(),
         database.bookmarkDao().observeTrashedCount(),
@@ -342,19 +378,19 @@ class RoomLibraryRepository internal constructor(
     // region Deletion group (task 6.3 / D11 / L18 / L24 / L25)
 
     /** Deletes a folder's whole subtree into one recycle-bin group (D11); see [LibraryWriteCoordinator]. */
-    suspend fun deleteFolderTree(id: FolderId, operationId: OperationId): AppResult<DeletePreview> =
+    override suspend fun deleteFolderTree(id: FolderId, operationId: OperationId): AppResult<DeletePreview> =
         coordinator.deleteFolderTree(id, operationId)
 
     /** Restores a delete group whole, or narrowed to selected members (single-item restore). */
-    suspend fun restoreDeletionGroup(command: RestoreCommand): AppResult<RestoreOutcome> =
+    override suspend fun restoreDeletionGroup(command: RestoreCommand): AppResult<RestoreOutcome> =
         coordinator.restoreDeletionGroup(command)
 
     /** Permanently deletes an entire delete group (tombstones + PurgeJournal). Returns rows purged. */
-    suspend fun purgeDeletionGroup(groupId: DeletionGroupId, operationId: OperationId): AppResult<Int> =
+    override suspend fun purgeDeletionGroup(groupId: DeletionGroupId, operationId: OperationId): AppResult<Int> =
         coordinator.purgeDeletionGroup(groupId, operationId)
 
     /** Permanently deletes every trashed row (empty recycle bin; tombstones + PurgeJournal). Returns rows purged. */
-    suspend fun emptyTrash(operationId: OperationId): AppResult<Int> =
+    override suspend fun emptyTrash(operationId: OperationId): AppResult<Int> =
         coordinator.emptyTrash(operationId)
 
     // endregion
@@ -373,19 +409,19 @@ class RoomLibraryRepository internal constructor(
     // region Tags (task 6.4 / L19 / L20)
 
     /** Creates a tag or reuses the one whose normalized name matches; idempotent by [operationId]. */
-    suspend fun createTag(name: String, operationId: OperationId): AppResult<Tag> =
+    override suspend fun createTag(name: String, operationId: OperationId): AppResult<Tag> =
         coordinator.createTag(name, operationId)
 
     /** Renames a tag; a name clash with another tag returns `TAG_NAME_CONFLICT` with zero changes. */
-    suspend fun renameTag(tagId: TagId, newName: String, operationId: OperationId): AppResult<Tag> =
+    override suspend fun renameTag(tagId: TagId, newName: String, operationId: OperationId): AppResult<Tag> =
         coordinator.renameTag(tagId, newName, operationId)
 
     /** Merges [source] into [target], migrating associations and the active filter directive. */
-    suspend fun mergeTag(source: TagId, target: TagId, operationId: OperationId): AppResult<TagMergeOutcome> =
+    override suspend fun mergeTag(source: TagId, target: TagId, operationId: OperationId): AppResult<TagMergeOutcome> =
         coordinator.mergeTag(source, target, operationId)
 
     /** Deletes a tag and its associations only; affected bookmarks are never removed. */
-    suspend fun deleteTag(tagId: TagId, operationId: OperationId): AppResult<Unit> =
+    override suspend fun deleteTag(tagId: TagId, operationId: OperationId): AppResult<Unit> =
         coordinator.deleteTag(tagId, operationId)
 
     // endregion
