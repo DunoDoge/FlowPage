@@ -69,7 +69,7 @@ data class AppSpacingTokens(
 data class AppShapeTokens(
     val small: CornerBasedShape = RoundedCornerShape(6.dp),
     val medium: CornerBasedShape = RoundedCornerShape(12.dp),
-    val large: CornerBasedShape = RoundedCornerShape(16.dp),
+    val large: CornerBasedShape = RoundedCornerShape(12.dp),
     val pill: CornerBasedShape = RoundedCornerShape(50),
 )
 
@@ -164,7 +164,7 @@ val AppMaterialShapes = Shapes().copy(
     extraSmall = AppShapes.small,
     small = RoundedCornerShape(8.dp),
     medium = AppShapes.medium,
-    large = RoundedCornerShape(12.dp),
+    large = AppShapes.large,
     extraLarge = RoundedCornerShape(12.dp),
 )
 
