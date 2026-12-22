@@ -243,6 +243,15 @@ internal fun appColorScheme(colors: AppColorTokens, dark: Boolean): ColorScheme 
         onSurface = colors.contentPrimary,
         surfaceVariant = colors.surfaceAlt,
         onSurfaceVariant = colors.contentSecondary,
+        // Neutralise the remaining M3 "container" roles so chips, switches and other controls never
+        // fall back to the default lavender. Secondary roles mirror the ink/surface-alt family.
+        secondary = colors.contentSecondary,
+        onSecondary = colors.surface,
+        secondaryContainer = colors.surfaceAlt,
+        onSecondaryContainer = colors.contentPrimary,
+        surfaceContainer = colors.surfaceAlt,
+        surfaceContainerHigh = colors.surfaceAlt,
+        surfaceContainerHighest = colors.surfaceAlt,
         outline = colors.border,
         error = colors.statusError,
         onError = colors.onStatus,

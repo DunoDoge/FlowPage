@@ -78,8 +78,7 @@ import com.dunodoge.flowpage.core.ui.theme.AppTheme
 import com.dunodoge.flowpage.core.ui.theme.FeedbackKind
 import com.dunodoge.flowpage.feature.shell.FeatureDependencies
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
+
 import com.dunodoge.flowpage.core.contracts.DeletionGroupMember
 import com.dunodoge.flowpage.core.contracts.DeletionGroupSummary
 import com.dunodoge.flowpage.core.contracts.TagCount
@@ -491,8 +490,7 @@ fun CollectionScreen(
         ) {
             Text(
                 text = "流笺",
-                fontSize = 34.sp,
-                fontWeight = FontWeight.Bold,
+                style = AppTheme.typography.titleLarge,
                 color = AppTheme.colors.contentPrimary,
                 modifier = Modifier.weight(1f).testTag("collection.title"),
             )

@@ -73,7 +73,7 @@ fun AppTextButton(
 }
 /**
  * Compact dark ("ink") action button: a solid ink fill with reversed label text. Used by the home header's
- * 收笺 entry (product IA) — a small dark button, distinct from the green primary full-width action.
+ * 收笺 entry (product IA) — a small dark button, distinct from the full-width primary action.
  */
 @Composable
 fun AppInkButton(
