@@ -24,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -82,7 +83,9 @@ fun SettingsScreen(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(AppTheme.spacing.lg),
+            // Bottom inset (88dp) so the final row can scroll clear of the floating tab bar at large
+            // font scales (200%); the pill overlaps the last line without it.
+            .padding(start = AppTheme.spacing.lg, top = AppTheme.spacing.lg, end = AppTheme.spacing.lg, bottom = 88.dp),
         verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.md),
     ) {
         Text(
