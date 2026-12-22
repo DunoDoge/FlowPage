@@ -19,6 +19,8 @@ import com.dunodoge.flowpage.core.contracts.RestoreOutcome
 import com.dunodoge.flowpage.core.contracts.SaveBookmarkOutcome
 import com.dunodoge.flowpage.core.contracts.SnapshotStore
 import com.dunodoge.flowpage.core.contracts.SnapshotWrite
+import com.dunodoge.flowpage.core.contracts.TagFilterMigration
+import com.dunodoge.flowpage.core.contracts.TagMergeOutcome
 import com.dunodoge.flowpage.core.database.BookmarkBodyIndexEntity
 import com.dunodoge.flowpage.core.database.BookmarkEntity
 import com.dunodoge.flowpage.core.database.BookmarkTagEntity
@@ -45,6 +47,8 @@ import com.dunodoge.flowpage.core.model.OutboxKind
 import com.dunodoge.flowpage.core.model.OutboxStatus
 import com.dunodoge.flowpage.core.model.Retention
 import com.dunodoge.flowpage.core.model.SyncEntityType
+import com.dunodoge.flowpage.core.model.Tag
+import com.dunodoge.flowpage.core.model.TagId
 import com.dunodoge.flowpage.core.model.VersionStamp
 import com.dunodoge.flowpage.core.model.WriterId
 import com.dunodoge.flowpage.core.text.BookmarkSortKeys
@@ -730,6 +734,220 @@ internal class LibraryWriteCoordinator(
 
     // endregion
 
+    // region Tags (task 6.4 / L19 / L20)
+
+    /**
+     * Creates a tag or reuses the existing one with an equal `nameKey` (equal names share a tag). A
+     * blank name fails with `LOCAL_WRITE_FAILED` and writes nothing. Idempotent by [operationId]; a
+     * replay returns the first result without a second write or outbox row. Tags participate in the
+     * remote record set (`RemoteEntityPayload.Tag`), so a freshly created tag enqueues a TAG upsert.
+     */
+    suspend fun createTag(
+        name: String,
+        operationId: OperationId,
+        source: WriteSource = WriteSource.LOCAL_USER,
+    ): AppResult<Tag> {
+        val trimmed = name.trim()
+        var createdNew = false
+        return runIdempotent(
+            source = source,
+            operationId = operationId,
+            operationKind = OperationKind.CREATE_TAG,
+            fingerprint = "CREATE_TAG|${NameKey.of(trimmed)}",
+            decode = { receipt -> decodeTag(receipt) },
+            outboxDrafts = { tag -> if (createdNew) tagUpsertDraft(tag.id) else emptyList() },
+            toReceipt = { tag -> ReceiptValue(KIND_TAG, tag.id.value) },
+            execute = {
+                if (trimmed.isEmpty()) {
+                    return@runIdempotent AppResult.Failure(
+                        AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.CREATE_TAG),
+                    )
+                }
+                val nameKey = NameKey.of(trimmed)
+                val existing = database.tagDao().findByNameKey(nameKey)
+                if (existing != null) {
+                    AppResult.Success(existing.toModel())
+                } else {
+                    val now = clock()
+                    val entity = TagEntity(
+                        id = idGenerator(),
+                        name = trimmed,
+                        nameKey = nameKey,
+                        rev = 1,
+                        modifiedAt = now,
+                        writerId = writerId.value,
+                    )
+                    database.tagDao().insert(entity)
+                    createdNew = true
+                    AppResult.Success(entity.toModel())
+                }
+            },
+        )
+    }
+
+    /**
+     * Renames a tag. A missing target fails with `LOCAL_WRITE_FAILED`; a `nameKey` clash with ANOTHER
+     * tag aborts with `TAG_NAME_CONFLICT` and applies zero changes (the aborted transaction rolls back
+     * before the receipt/outbox). Bookmark associations are keyed by tag id, so they are untouched and
+     * no bookmark version changes. A TAG upsert carries the new name to the remote set.
+     */
+    suspend fun renameTag(
+        tagId: TagId,
+        newName: String,
+        operationId: OperationId,
+        source: WriteSource = WriteSource.LOCAL_USER,
+    ): AppResult<Tag> {
+        val trimmed = newName.trim()
+        return runIdempotent(
+            source = source,
+            operationId = operationId,
+            operationKind = OperationKind.RENAME_TAG,
+            fingerprint = "RENAME_TAG|${tagId.value}|${NameKey.of(trimmed)}",
+            decode = { receipt -> decodeTag(receipt) },
+            outboxDrafts = { tag -> tagUpsertDraft(tag.id) },
+            toReceipt = { tag -> ReceiptValue(KIND_TAG, tag.id.value) },
+            execute = {
+                val current = database.tagDao().findById(tagId.value)
+                    ?: return@runIdempotent AppResult.Failure(
+                        AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.RENAME_TAG),
+                    )
+                if (trimmed.isEmpty()) {
+                    return@runIdempotent AppResult.Failure(
+                        AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.RENAME_TAG),
+                    )
+                }
+                val newKey = NameKey.of(trimmed)
+                val clash = database.tagDao().findByNameKey(newKey)
+                if (clash != null && clash.id != current.id) {
+                    return@runIdempotent AppResult.Failure(
+                        AppError(AppErrorCode.TAG_NAME_CONFLICT, OperationKind.RENAME_TAG),
+                    )
+                }
+                val updated = current.copy(
+                    name = trimmed,
+                    nameKey = newKey,
+                    rev = current.rev + 1,
+                    modifiedAt = clock(),
+                )
+                database.tagDao().update(updated)
+                AppResult.Success(updated.toModel())
+            },
+        )
+    }
+
+    /**
+     * Merges [source] into [target] in ONE transaction (D11 / L19). Ordering is deliberate so an abort
+     * can never drop a relation: (1) insert each affected bookmark's (bookmark, target) link — the
+     * `(bookmarkId, tagId)` primary key with `OnConflict.IGNORE` de-duplicates a bookmark that already
+     * had the target; (2) delete the (bookmark, source) links; (3) bump every affected bookmark's
+     * rev/modifiedAt and (4) delete the source tag row. Bookmarks are NEVER deleted. Each affected
+     * bookmark gets its own BOOKMARK upsert using a `BOOKMARK:<id>` sub-key so the composite
+     * `(operationId, connectionId)` outbox key cannot collide across the many entities of one merge.
+     */
+    suspend fun mergeTag(
+        sourceTag: TagId,
+        targetTag: TagId,
+        operationId: OperationId,
+        writeSource: WriteSource = WriteSource.LOCAL_USER,
+    ): AppResult<TagMergeOutcome> {
+        var affectedIds: List<BookmarkId> = emptyList()
+        return runIdempotent(
+            source = writeSource,
+            operationId = operationId,
+            operationKind = OperationKind.MERGE_TAG,
+            fingerprint = "MERGE_TAG|${sourceTag.value}|${targetTag.value}",
+            decode = { receipt ->
+                AppResult.Success(
+                    TagMergeOutcome(
+                        sourceTagId = sourceTag,
+                        targetTagId = targetTag,
+                        mergedBookmarkCount = receipt.resultPayload.toIntOrNull() ?: 0,
+                        filterMigration = TagFilterMigration(from = sourceTag, to = targetTag),
+                    ),
+                )
+            },
+            outboxDrafts = { affectedIds.flatMap { id -> bookmarkUpsertDraft(id, "BOOKMARK:${id.value}") } },
+            toReceipt = { outcome -> ReceiptValue(KIND_TAG_MERGE, outcome.mergedBookmarkCount.toString()) },
+            execute = {
+                if (sourceTag == targetTag) {
+                    return@runIdempotent AppResult.Failure(
+                        AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.MERGE_TAG),
+                    )
+                }
+                database.tagDao().findById(sourceTag.value)
+                    ?: return@runIdempotent AppResult.Failure(
+                        AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.MERGE_TAG),
+                    )
+                database.tagDao().findById(targetTag.value)
+                    ?: return@runIdempotent AppResult.Failure(
+                        AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.MERGE_TAG),
+                    )
+                val ids = database.bookmarkTagDao().bookmarkIdsOf(sourceTag.value)
+                val now = clock()
+                // (1) add target links first (IGNORE de-dupes a bookmark that already had the target)
+                if (ids.isNotEmpty()) {
+                    database.bookmarkTagDao().insertAll(ids.map { BookmarkTagEntity(it, targetTag.value) })
+                }
+                // (2) remove the source links
+                database.bookmarkTagDao().deleteForTag(sourceTag.value)
+                // (3) bump each affected bookmark's version (tags live in a separate table)
+                for (bookmarkId in ids) {
+                    database.bookmarkDao().findById(bookmarkId)?.let { entity ->
+                        database.bookmarkDao().update(entity.copy(rev = entity.rev + 1, modifiedAt = now))
+                    }
+                }
+                // (4) delete the now-empty source tag row (never a bookmark)
+                database.tagDao().deleteById(sourceTag.value)
+                affectedIds = ids.map(::BookmarkId)
+                AppResult.Success(
+                    TagMergeOutcome(
+                        sourceTagId = sourceTag,
+                        targetTagId = targetTag,
+                        mergedBookmarkCount = ids.size,
+                        filterMigration = TagFilterMigration(from = sourceTag, to = targetTag),
+                    ),
+                )
+            },
+        )
+    }
+
+    /**
+     * Deletes a tag and its associations only (task 6.4 / L19). Affected bookmarks are never removed;
+     * they are version-bumped so the changed relation set is re-synced, each with a `BOOKMARK:<id>`
+     * sub-key. Missing tag is an idempotent no-op.
+     */
+    suspend fun deleteTag(
+        tagId: TagId,
+        operationId: OperationId,
+        source: WriteSource = WriteSource.LOCAL_USER,
+    ): AppResult<Unit> {
+        var affectedIds: List<BookmarkId> = emptyList()
+        return runIdempotent(
+            source = source,
+            operationId = operationId,
+            operationKind = OperationKind.DELETE_TAG,
+            fingerprint = "DELETE_TAG|${tagId.value}",
+            decode = { AppResult.Success(Unit) },
+            outboxDrafts = { affectedIds.flatMap { id -> bookmarkUpsertDraft(id, "BOOKMARK:${id.value}") } },
+            toReceipt = { ReceiptValue(KIND_UNIT, "") },
+            execute = {
+                val ids = database.bookmarkTagDao().bookmarkIdsOf(tagId.value)
+                val now = clock()
+                database.bookmarkTagDao().deleteForTag(tagId.value)
+                database.tagDao().deleteById(tagId.value)
+                for (bookmarkId in ids) {
+                    database.bookmarkDao().findById(bookmarkId)?.let { entity ->
+                        database.bookmarkDao().update(entity.copy(rev = entity.rev + 1, modifiedAt = now))
+                    }
+                }
+                affectedIds = ids.map(::BookmarkId)
+                AppResult.Success(Unit)
+            },
+        )
+    }
+
+    // endregion
+
     // region Capture writeback (task 4.5)
 
     /**
@@ -1109,9 +1327,23 @@ internal class LibraryWriteCoordinator(
     }
 
 
-    private suspend fun bookmarkUpsertDraft(id: BookmarkId): List<OutboxDraft> {
+    private suspend fun bookmarkUpsertDraft(id: BookmarkId, subKey: String = ""): List<OutboxDraft> {
         val entity = database.bookmarkDao().findById(id.value) ?: return emptyList()
-        return listOf(OutboxDraft(SyncEntityType.BOOKMARK, id.value, OutboxKind.UPSERT, entity.toModel().version))
+        return listOf(
+            OutboxDraft(
+                SyncEntityType.BOOKMARK,
+                id.value,
+                OutboxKind.UPSERT,
+                entity.toModel().version,
+                subKey = subKey,
+            ),
+        )
+    }
+
+    /** Sync intent for one tag upsert (tags are a first-class remote entity). */
+    private suspend fun tagUpsertDraft(id: TagId): List<OutboxDraft> {
+        val entity = database.tagDao().findById(id.value) ?: return emptyList()
+        return listOf(OutboxDraft(SyncEntityType.TAG, id.value, OutboxKind.UPSERT, entity.toModel().version))
     }
 
     private suspend fun folderUpsertDraft(id: FolderId): List<OutboxDraft> {
@@ -1263,6 +1495,12 @@ internal class LibraryWriteCoordinator(
         return AppResult.Success(folder)
     }
 
+    private suspend fun decodeTag(receipt: OperationReceiptEntity): AppResult<Tag> {
+        val tag = database.tagDao().findById(receipt.resultPayload)?.toModel()
+            ?: return AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.CREATE_TAG))
+        return AppResult.Success(tag)
+    }
+
     private suspend fun purgeBookmarkRow(entity: BookmarkEntity, now: Long): String {
         val version = entity.toModel().version
         database.tombstoneDao().insert(
@@ -1316,6 +1554,8 @@ internal class LibraryWriteCoordinator(
         const val KIND_EXISTING = "EXISTING"
         const val KIND_BOOKMARK = "BOOKMARK"
         const val KIND_FOLDER = "FOLDER"
+        const val KIND_TAG = "TAG"
+        const val KIND_TAG_MERGE = "TAG_MERGE"
         const val KIND_UNIT = "UNIT"
         const val KIND_DELETE_PREVIEW = "DELETE_PREVIEW"
         const val UNIT_SEPARATOR = "\u001F"

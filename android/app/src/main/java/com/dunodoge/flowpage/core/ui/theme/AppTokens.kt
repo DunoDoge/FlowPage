@@ -205,6 +205,7 @@ fun feedbackKindFor(code: AppErrorCode): FeedbackKind = when (code) {
     AppErrorCode.CREDENTIAL_UNAVAILABLE,
     AppErrorCode.FOLDER_NAME_CONFLICT,
     AppErrorCode.FOLDER_CYCLE,
+    AppErrorCode.TAG_NAME_CONFLICT,
     AppErrorCode.LOCAL_WRITE_FAILED,
     AppErrorCode.OPERATION_ID_CONFLICT,
     -> FeedbackKind.ERROR

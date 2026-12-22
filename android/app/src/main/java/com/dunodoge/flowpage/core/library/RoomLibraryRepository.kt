@@ -22,6 +22,7 @@ import com.dunodoge.flowpage.core.contracts.RestoreCommand
 import com.dunodoge.flowpage.core.contracts.RestoreOutcome
 import com.dunodoge.flowpage.core.contracts.SaveBookmarkOutcome
 import com.dunodoge.flowpage.core.contracts.TagCount
+import com.dunodoge.flowpage.core.contracts.TagMergeOutcome
 import com.dunodoge.flowpage.core.database.BookmarkEntity
 import com.dunodoge.flowpage.core.database.FlowPageDatabase
 import com.dunodoge.flowpage.core.database.toModel
@@ -359,6 +360,26 @@ class RoomLibraryRepository internal constructor(
      */
     suspend fun executeBatch(command: BatchBookmarkCommand): AppResult<BatchOperationReport> =
         batchCoordinator.execute(command)
+
+    // endregion
+
+    // region Tags (task 6.4 / L19 / L20)
+
+    /** Creates a tag or reuses the one whose normalized name matches; idempotent by [operationId]. */
+    suspend fun createTag(name: String, operationId: OperationId): AppResult<Tag> =
+        coordinator.createTag(name, operationId)
+
+    /** Renames a tag; a name clash with another tag returns `TAG_NAME_CONFLICT` with zero changes. */
+    suspend fun renameTag(tagId: TagId, newName: String, operationId: OperationId): AppResult<Tag> =
+        coordinator.renameTag(tagId, newName, operationId)
+
+    /** Merges [source] into [target], migrating associations and the active filter directive. */
+    suspend fun mergeTag(source: TagId, target: TagId, operationId: OperationId): AppResult<TagMergeOutcome> =
+        coordinator.mergeTag(source, target, operationId)
+
+    /** Deletes a tag and its associations only; affected bookmarks are never removed. */
+    suspend fun deleteTag(tagId: TagId, operationId: OperationId): AppResult<Unit> =
+        coordinator.deleteTag(tagId, operationId)
 
     // endregion
 

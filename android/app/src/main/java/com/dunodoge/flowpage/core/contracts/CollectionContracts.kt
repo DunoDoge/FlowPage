@@ -303,6 +303,12 @@ interface CollectionRepository : LibraryRepository {
      */
     suspend fun emptyTrash(operationId: OperationId): AppResult<Int>
 
+    /**
+     * Creates a tag, or returns the existing tag whose `nameKey` matches (equal names reuse a tag).
+     * Idempotent by [operationId]. A blank name fails with `LOCAL_WRITE_FAILED` and writes nothing.
+     */
+    suspend fun createTag(name: String, operationId: OperationId): AppResult<Tag>
+
     /** Renames a tag; delegates to the write coordinator; returns the updated tag. */
     suspend fun renameTag(tagId: TagId, newName: String, operationId: OperationId): AppResult<Tag>
 

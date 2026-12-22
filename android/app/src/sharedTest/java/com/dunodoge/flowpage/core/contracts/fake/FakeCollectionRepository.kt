@@ -220,6 +220,13 @@ class FakeCollectionRepository(
 
     // ---- Tag management ------------------------------------------------------------------------
 
+    override suspend fun createTag(name: String, operationId: OperationId): AppResult<Tag> {
+        if (name.isBlank()) {
+            return AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.CREATE_TAG))
+        }
+        return AppResult.Success(inner.ensureTagEntity(name))
+    }
+
     override suspend fun renameTag(tagId: TagId, newName: String, operationId: OperationId): AppResult<Tag> =
         inner.renameTagEntity(tagId, newName)
             ?.let { AppResult.Success(it) }

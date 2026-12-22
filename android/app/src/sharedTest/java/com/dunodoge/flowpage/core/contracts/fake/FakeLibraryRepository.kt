@@ -678,6 +678,12 @@ class FakeLibraryRepository : LibraryRepository {
     /** Test helper: find a tag id by nameKey. */
     fun tagIdForName(name: String): TagId? = tags.values.firstOrNull { it.nameKey == NameKey.of(name) }?.id
 
+    /** Test helper: find-or-create a tag by name (trimmed) and return the full [Tag] object. */
+    fun ensureTagEntity(name: String): Tag {
+        val id = ensureTag(name.trim())
+        return tags.getValue(id)
+    }
+
     /** Test helper: rename a tag in place. */
     fun renameTagEntity(id: TagId, newName: String): Tag? {
         val current = tags[id] ?: return null

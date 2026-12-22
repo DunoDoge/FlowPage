@@ -39,6 +39,10 @@ enum class OperationKind {
     MOVE_FOLDER,
     SOFT_DELETE_FOLDER,
     RESTORE_FOLDER,
+    CREATE_TAG,
+    RENAME_TAG,
+    MERGE_TAG,
+    DELETE_TAG,
     SYNC,
     SNAPSHOT,
     CREDENTIAL,
@@ -71,6 +75,7 @@ private fun stableMessageFor(code: com.dunodoge.flowpage.core.model.AppErrorCode
         com.dunodoge.flowpage.core.model.AppErrorCode.UNSUPPORTED_SCHEMA -> "数据版本不受支持，已保留本地内容。"
         com.dunodoge.flowpage.core.model.AppErrorCode.FOLDER_NAME_CONFLICT -> "同一层级已存在同名文件夹。"
         com.dunodoge.flowpage.core.model.AppErrorCode.FOLDER_CYCLE -> "不能把文件夹移动到自身或其子文件夹内。"
+        com.dunodoge.flowpage.core.model.AppErrorCode.TAG_NAME_CONFLICT -> "已存在同名标签。"
         com.dunodoge.flowpage.core.model.AppErrorCode.LOCAL_WRITE_FAILED -> "本地保存失败，请重试。"
         com.dunodoge.flowpage.core.model.AppErrorCode.SNAPSHOT_MISSING -> "正文快照缺失，可重新抓取。"
         com.dunodoge.flowpage.core.model.AppErrorCode.SNAPSHOT_CORRUPT -> "正文快照已损坏，可重新抓取。"

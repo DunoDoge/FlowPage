@@ -23,6 +23,10 @@ internal interface BookmarkTagDao {
     @Query("SELECT bookmarkId FROM bookmark_tags WHERE tagId = :tagId")
     fun observeBookmarkIds(tagId: String): Flow<List<String>>
 
+    /** One-shot bookmark ids linked to a tag (tag merge/delete impact set, task 6.4). */
+    @Query("SELECT bookmarkId FROM bookmark_tags WHERE tagId = :tagId")
+    suspend fun bookmarkIdsOf(tagId: String): List<String>
+
     @Query("SELECT tagId FROM bookmark_tags WHERE bookmarkId = :bookmarkId")
     suspend fun tagIdsOf(bookmarkId: String): List<String>
 
