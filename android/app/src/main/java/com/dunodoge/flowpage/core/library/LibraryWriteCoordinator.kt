@@ -754,7 +754,7 @@ internal class LibraryWriteCoordinator(
             operationId = operationId,
             operationKind = OperationKind.CREATE_TAG,
             fingerprint = "CREATE_TAG|${NameKey.of(trimmed)}",
-            decode = { receipt -> decodeTag(receipt) },
+            decode = { receipt -> decodeTag(receipt, OperationKind.CREATE_TAG) },
             outboxDrafts = { tag -> if (createdNew) tagUpsertDraft(tag.id) else emptyList() },
             toReceipt = { tag -> ReceiptValue(KIND_TAG, tag.id.value) },
             execute = {
@@ -803,7 +803,7 @@ internal class LibraryWriteCoordinator(
             operationId = operationId,
             operationKind = OperationKind.RENAME_TAG,
             fingerprint = "RENAME_TAG|${tagId.value}|${NameKey.of(trimmed)}",
-            decode = { receipt -> decodeTag(receipt) },
+            decode = { receipt -> decodeTag(receipt, OperationKind.RENAME_TAG) },
             outboxDrafts = { tag -> tagUpsertDraft(tag.id) },
             toReceipt = { tag -> ReceiptValue(KIND_TAG, tag.id.value) },
             execute = {
@@ -815,6 +815,10 @@ internal class LibraryWriteCoordinator(
                     return@runIdempotent AppResult.Failure(
                         AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.RENAME_TAG),
                     )
+                }
+                // Renaming to the exact same display name is a no-op: no version bump, no TAG upsert.
+                if (trimmed == current.name) {
+                    return@runIdempotent AppResult.Success(current.toModel())
                 }
                 val newKey = NameKey.of(trimmed)
                 val clash = database.tagDao().findByNameKey(newKey)
@@ -1495,9 +1499,9 @@ internal class LibraryWriteCoordinator(
         return AppResult.Success(folder)
     }
 
-    private suspend fun decodeTag(receipt: OperationReceiptEntity): AppResult<Tag> {
+    private suspend fun decodeTag(receipt: OperationReceiptEntity, operationKind: OperationKind): AppResult<Tag> {
         val tag = database.tagDao().findById(receipt.resultPayload)?.toModel()
-            ?: return AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.CREATE_TAG))
+            ?: return AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, operationKind))
         return AppResult.Success(tag)
     }
 
