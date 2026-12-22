@@ -1,7 +1,10 @@
 package com.dunodoge.flowpage.feature.collection
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +22,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
@@ -27,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -45,6 +50,7 @@ import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
+import com.dunodoge.flowpage.core.contracts.BatchAction
 import com.dunodoge.flowpage.core.contracts.BookmarkSummary
 import com.dunodoge.flowpage.core.contracts.Connectivity
 import com.dunodoge.flowpage.core.contracts.FolderNode
@@ -52,6 +58,7 @@ import com.dunodoge.flowpage.core.contracts.LibraryCounts
 import com.dunodoge.flowpage.core.contracts.LibraryFilter
 import com.dunodoge.flowpage.core.contracts.LibraryViewCounts
 import com.dunodoge.flowpage.core.model.BookmarkId
+import com.dunodoge.flowpage.core.model.FolderId
 import com.dunodoge.flowpage.core.model.SortOrder
 import com.dunodoge.flowpage.core.ui.component.AppBottomSheet
 import com.dunodoge.flowpage.core.ui.component.AppPrimaryButton
@@ -72,6 +79,10 @@ import kotlinx.coroutines.launch
  * Stateful route: builds the [CollectionViewModel] from the composition root and drives the real keyset
  * Pager ([CollectionViewModel.items]) into `LazyPagingItems` so the list loads continuously instead of
  * freezing on a full-library read (tasks 5.5 / 5.6).
+ *
+ * Batch selection (task 6.6 / L14 / L15 / L29 / L31): the route owns the transient dialog/picker layer so
+ * a single [BackHandler] can enforce the return priority — dismiss dialog/picker, then exit the batch
+ * state, then (unhandled) fall through to detail/page history — while the list keeps its scroll context.
  */
 @Composable
 fun CollectionRoute(dependencies: FeatureDependencies, onOpenIntake: () -> Unit) {
@@ -84,6 +95,7 @@ fun CollectionRoute(dependencies: FeatureDependencies, onOpenIntake: () -> Unit)
                     connectivitySource = dependencies.connectivity,
                     feed = dependencies.libraryPagingFeed,
                     settingsRepository = dependencies.settingsRepository,
+                    batchRepository = dependencies.batchRepository,
                 )
             }
         },
@@ -96,10 +108,41 @@ fun CollectionRoute(dependencies: FeatureDependencies, onOpenIntake: () -> Unit)
     val folders by viewModel.folders.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     val actionBusy by viewModel.actionBusy.collectAsStateWithLifecycle()
+    val selection by viewModel.selection.collectAsStateWithLifecycle()
 
     val items = viewModel.items.collectAsLazyPagingItems()
     val listScrollState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+
+    var movePickerVisible by remember { mutableStateOf(false) }
+    var deleteConfirmVisible by remember { mutableStateOf(false) }
+
+    fun runBatch(action: BatchAction, folderId: FolderId?) {
+        scope.launch { viewModel.runBatch(action, folderId) }
+    }
+
+    // Single back handler enforces the L29 priority: dismiss dialog/picker → exit batch state → unhandled
+    // (falls through to navigation so detail/page history still work).
+    BackHandler(
+        enabled = resolveCollectionBackTarget(
+            deleteConfirmVisible,
+            movePickerVisible,
+            selection is BatchSelectionState.Active,
+        ) != CollectionBackTarget.NONE,
+    ) {
+        when (
+            resolveCollectionBackTarget(
+                deleteConfirmVisible,
+                movePickerVisible,
+                selection is BatchSelectionState.Active,
+            )
+        ) {
+            CollectionBackTarget.DISMISS_DELETE_CONFIRM -> deleteConfirmVisible = false
+            CollectionBackTarget.DISMISS_MOVE_PICKER -> movePickerVisible = false
+            CollectionBackTarget.EXIT_SELECTION -> viewModel.exitSelectionMode()
+            CollectionBackTarget.NONE -> Unit
+        }
+    }
 
     val refresh = items.loadState.refresh
     val readErrorMessage = if (refresh is LoadState.Error) READ_ERROR_MESSAGE else null
@@ -141,6 +184,34 @@ fun CollectionRoute(dependencies: FeatureDependencies, onOpenIntake: () -> Unit)
         onSelect = viewModel::selectBookmark,
         onJumpToTitleGroup = viewModel::onJumpToTitleGroup,
         onLoadMoreRetry = { items.retry() },
+        batchAvailable = viewModel.batchAvailable,
+        selection = selection,
+        movePickerVisible = movePickerVisible,
+        deleteConfirmVisible = deleteConfirmVisible,
+        onEnterSelection = viewModel::enterSelectionMode,
+        onToggleSelection = viewModel::toggleSelection,
+        onSelectAllVisible = {
+            val visible = (0 until items.itemCount).mapNotNull { items.peek(it)?.id }.toSet()
+            viewModel.selectAll(visible)
+        },
+        onExitSelection = viewModel::exitSelectionMode,
+        onBatchActionRequested = { spec ->
+            when {
+                spec.requiresFolder -> movePickerVisible = true
+                spec.requiresConfirm -> deleteConfirmVisible = true
+                else -> runBatch(spec.action, null)
+            }
+        },
+        onDismissMovePicker = { movePickerVisible = false },
+        onDismissDeleteConfirm = { deleteConfirmVisible = false },
+        onMoveToFolder = { folderId ->
+            movePickerVisible = false
+            runBatch(BatchAction.MOVE, folderId)
+        },
+        onConfirmDelete = {
+            deleteConfirmVisible = false
+            runBatch(BatchAction.DELETE, null)
+        },
     )
 
     val current = selected
@@ -164,6 +235,10 @@ fun CollectionRoute(dependencies: FeatureDependencies, onOpenIntake: () -> Unit)
 /**
  * Stateless collection content, reusable by tests for each representative state. It renders the
  * [LibraryListState] classification and, for [LibraryListState.Content], the real paged rows.
+ *
+ * The batch-selection parameters default to an idle/absent configuration so the 5.6 screen tests keep
+ * rendering the plain list; [batchAvailable] hides the multi-select entry entirely when the batch
+ * repository is not wired (L31).
  */
 @Composable
 fun CollectionScreen(
@@ -189,8 +264,24 @@ fun CollectionScreen(
     onJumpToTitleGroup: (String) -> Unit,
     onLoadMoreRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    batchAvailable: Boolean = false,
+    selection: BatchSelectionState = BatchSelectionState.Idle,
+    registeredActions: List<BatchActionSpec> = BatchActionRegistry.actions,
+    movePickerVisible: Boolean = false,
+    deleteConfirmVisible: Boolean = false,
+    onEnterSelection: (BookmarkId) -> Unit = {},
+    onToggleSelection: (BookmarkId) -> Unit = {},
+    onSelectAllVisible: () -> Unit = {},
+    onExitSelection: () -> Unit = {},
+    onBatchActionRequested: (BatchActionSpec) -> Unit = {},
+    onDismissMovePicker: () -> Unit = {},
+    onDismissDeleteConfirm: () -> Unit = {},
+    onMoveToFolder: (FolderId?) -> Unit = {},
+    onConfirmDelete: () -> Unit = {},
+
 ) {
     var sortSheetVisible by rememberSaveable { mutableStateOf(false) }
+    val selectionActive = batchAvailable && selection is BatchSelectionState.Active
 
     Column(
         modifier = modifier.fillMaxSize().padding(AppTheme.spacing.lg),
@@ -207,6 +298,17 @@ fun CollectionScreen(
                 style = AppTheme.typography.labelSmall,
                 color = AppTheme.colors.contentMuted,
                 modifier = Modifier.testTag("collection.counts"),
+            )
+        }
+
+        if (selectionActive) {
+            val active = selection as BatchSelectionState.Active
+            BatchSelectionBar(
+                count = active.count,
+                actions = registeredActions,
+                onSelectAll = onSelectAllVisible,
+                onExit = onExitSelection,
+                onAction = onBatchActionRequested,
             )
         }
 
@@ -293,6 +395,10 @@ fun CollectionScreen(
                     onLoadMoreRetry = onLoadMoreRetry,
                     onSelect = onSelect,
                     onJumpToTitleGroup = onJumpToTitleGroup,
+                    batchSelectionEnabled = batchAvailable,
+                    selection = selection,
+                    onEnterSelection = onEnterSelection,
+                    onToggleSelection = onToggleSelection,
                 )
             }
         }
@@ -334,6 +440,135 @@ fun CollectionScreen(
             }
         }
     }
+
+    if (movePickerVisible) {
+        MovePickerSheet(
+            folders = folders,
+            onDismiss = onDismissMovePicker,
+            onPick = onMoveToFolder,
+        )
+    }
+
+    if (deleteConfirmVisible) {
+        val count = (selection as? BatchSelectionState.Active)?.count ?: 0
+        DeleteBatchConfirmDialog(count = count, onCancel = onDismissDeleteConfirm, onConfirm = onConfirmDelete)
+    }
+}
+
+@Composable
+private fun BatchSelectionBar(
+    count: Int,
+    actions: List<BatchActionSpec>,
+    onSelectAll: () -> Unit,
+    onExit: () -> Unit,
+    onAction: (BatchActionSpec) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(AppTheme.colors.surfaceAlt)
+            .padding(AppTheme.spacing.sm)
+            .testTag("collection.selectionBar"),
+        verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.sm),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "已选 $count",
+                style = AppTheme.typography.bodyMedium,
+                color = AppTheme.colors.contentPrimary,
+                modifier = Modifier.testTag("collection.selectionCount"),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(AppTheme.spacing.sm)) {
+                AppTextButton(
+                    text = "全选",
+                    onClick = onSelectAll,
+                    modifier = Modifier.testTag("collection.selectAll"),
+                )
+                AppTextButton(
+                    text = "取消",
+                    onClick = onExit,
+                    modifier = Modifier.testTag("collection.exitSelection"),
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(AppTheme.spacing.sm),
+        ) {
+            actions.forEach { spec ->
+                AppTextButton(
+                    text = spec.label,
+                    onClick = { onAction(spec) },
+                    modifier = Modifier.testTag("collection.batch.${spec.action.name}"),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MovePickerSheet(
+    folders: List<FolderNode>,
+    onDismiss: () -> Unit,
+    onPick: (FolderId?) -> Unit,
+) {
+    AppBottomSheet(onDismiss = onDismiss) {
+        Text(
+            text = "移动到文件夹",
+            style = AppTheme.typography.titleMedium,
+            color = AppTheme.colors.contentPrimary,
+            modifier = Modifier.padding(horizontal = AppTheme.spacing.lg, vertical = AppTheme.spacing.sm),
+        )
+        MoveTargetRow(label = "根目录", tag = "collection.moveToRoot", onClick = { onPick(null) })
+        folders.forEach { node ->
+            MoveTargetRow(
+                label = "　".repeat(node.depth) + node.folder.name,
+                tag = "collection.moveTo.${node.folder.id.value}",
+                onClick = { onPick(node.folder.id) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun MoveTargetRow(label: String, tag: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = AppTheme.spacing.lg, vertical = AppTheme.spacing.md)
+            .testTag(tag),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text = label, style = AppTheme.typography.bodyMedium, color = AppTheme.colors.contentPrimary)
+    }
+}
+
+@Composable
+private fun DeleteBatchConfirmDialog(count: Int, onCancel: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("移入回收站") },
+        text = { Text("将把所选 $count 条书签移入回收站，可稍后恢复。") },
+        confirmButton = {
+            AppTextButton(
+                text = "删除",
+                onClick = onConfirm,
+                modifier = Modifier.testTag("collection.batchConfirm"),
+            )
+        },
+        dismissButton = {
+            AppTextButton(
+                text = "取消",
+                onClick = onCancel,
+                modifier = Modifier.testTag("collection.batchCancel"),
+            )
+        },
+    )
 }
 
 @Composable
@@ -443,7 +678,13 @@ private fun CollectionContentList(
     onLoadMoreRetry: () -> Unit,
     onSelect: (BookmarkId) -> Unit,
     onJumpToTitleGroup: (String) -> Unit,
+    batchSelectionEnabled: Boolean,
+    selection: BatchSelectionState,
+    onEnterSelection: (BookmarkId) -> Unit,
+    onToggleSelection: (BookmarkId) -> Unit,
 ) {
+    val selectionActive = batchSelectionEnabled && selection is BatchSelectionState.Active
+    val selectedIds = (selection as? BatchSelectionState.Active)?.selectedIds ?: emptySet()
     Column(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.sm),
@@ -474,7 +715,15 @@ private fun CollectionContentList(
                                 TitleGroupHeader(bookmark.titleInitial)
                             }
                         }
-                        BookmarkRow(bookmark = bookmark, onClick = { onSelect(bookmark.id) })
+                        BookmarkRow(
+                            bookmark = bookmark,
+                            selected = bookmark.id in selectedIds,
+                            selectionActive = selectionActive,
+                            onClick = {
+                                if (selectionActive) onToggleSelection(bookmark.id) else onSelect(bookmark.id)
+                            },
+                            onLongClick = { if (batchSelectionEnabled) onEnterSelection(bookmark.id) },
+                        )
                     }
                 }
                 when (val append = items.loadState.append) {
@@ -507,14 +756,23 @@ private fun TitleGroupHeader(initial: String) {
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun BookmarkRow(bookmark: BookmarkSummary, onClick: () -> Unit) {
+private fun BookmarkRow(
+    bookmark: BookmarkSummary,
+    selected: Boolean,
+    selectionActive: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .clickable(onClick = onClick)
-            .padding(vertical = AppTheme.spacing.sm),
+            .background(if (selected) AppTheme.colors.surfaceAlt else AppTheme.colors.surface)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(vertical = AppTheme.spacing.sm)
+            .testTag("collection.row.${bookmark.id.value}"),
         verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.xxs),
     ) {
         Row(
@@ -522,6 +780,14 @@ private fun BookmarkRow(bookmark: BookmarkSummary, onClick: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(AppTheme.spacing.sm),
         ) {
+            if (selectionActive) {
+                Text(
+                    text = if (selected) "✓" else "○",
+                    style = AppTheme.typography.bodyLarge,
+                    color = if (selected) AppTheme.colors.actionPrimary else AppTheme.colors.contentMuted,
+                    modifier = Modifier.testTag("collection.rowCheck.${bookmark.id.value}"),
+                )
+            }
             Text(
                 text = bookmark.title.ifBlank { bookmark.url.value },
                 style = AppTheme.typography.bodyLarge,
