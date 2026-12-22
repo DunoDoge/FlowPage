@@ -21,26 +21,29 @@ import kotlinx.coroutines.CancellationException
  * One [execute] call applies a batch of MOVE / MARK_READ / MARK_UNREAD / STAR / UNSTAR / ARCHIVE /
  * UNARCHIVE / DELETE actions with these binding postconditions:
  *
- * - **Latest-fact classification**: each selected id is re-read from the committed rows inside the
- *   transaction. A vanished id, or a trashed id for any non-DELETE action, is reported SKIPPED and is
- *   left completely untouched — a stale selection object can never be written.
- * - **Per-item SAVEPOINT**: every item is applied inside its own SAVEPOINT within ONE outer Room
- *   transaction. A single item's validation/constraint failure rolls back only that item and records
- *   FAILED; the rest continue. Every item's row, relations, version bump and outbox intent live inside
- *   that item's SAVEPOINT, so a failure can never leave a half-applied item behind.
- * - **Unified outer commit**: the whole batch is committed (or rolled back) exactly once, so Room's
- *   invalidation tracker emits a single coalesced refresh — never one refresh per item.
+ * - **Latest-fact classification**: each selected id is re-read from the committed rows inside its own
+ *   item transaction. A vanished id, or a trashed id for any non-DELETE action, is reported SKIPPED and
+ *   is left completely untouched — a stale selection object can never be written.
+ * - **Per-item independent transaction**: every item is applied in its OWN top-level transaction. A
+ *   single item's validation/constraint failure rolls back only that item (row + version + outbox live
+ *   in that item's transaction) and records FAILED; every other item commits independently. Room does
+ *   NOT let an outer catch continue a batch after a nested-transaction failure, so there is deliberately
+ *   NO outer batch transaction wrapping the items.
  * - **True conservation**: the returned [BatchOperationReport] always carries exactly one result per
- *   input id (`APPLIED` + `FAILED` + `SKIPPED` = input). If a database-level failure forces the outer
- *   transaction to roll back, every tentatively-applied (uncommitted) item is reported FAILED and none
- *   is reported success; the unprocessed tail is filled with FAILED so the count still conserves.
+ *   input id (`APPLIED` + `FAILED` + `SKIPPED` = input). An item that fails is reported FAILED (its own
+ *   transaction already rolled back), never success; a batch-wide fatal (e.g. the database is unusable)
+ *   makes the affected items fail, and none is ever reported APPLIED unless its transaction committed.
+ * - **Refresh (L15, honest)**: because each item commits in its own transaction there is NOT a single
+ *   transaction / single refresh. Room's [androidx.room.InvalidationTracker] coalesces change
+ *   notifications and the coroutine collection flow conflates emissions, so the UI list refreshes in
+ *   merged batches rather than flickering once per row — but it is a merged refresh, not a one-shot.
  *
- * The orchestration (this class) is decoupled from Room behind [BatchTransactionRunner] / [BatchTransaction]
- * so the partial-success/conservation semantics are unit-tested on the JVM without a device; the single
- * production adapter [RoomBatchTransactionRunner] owns the real transaction + SAVEPOINT + outbox wiring.
+ * The orchestration (this class) is decoupled from Room behind [BatchItemExecutor] so the partial-success
+ * / conservation semantics are unit-tested on the JVM without a device; the single production adapter
+ * [RoomBatchItemExecutor] owns the real per-item transaction + outbox wiring.
  */
 internal class BatchWriteCoordinator(
-    private val runner: BatchTransactionRunner,
+    private val executor: BatchItemExecutor,
 ) {
 
     suspend fun execute(command: BatchBookmarkCommand): AppResult<BatchOperationReport> {
@@ -48,106 +51,60 @@ internal class BatchWriteCoordinator(
         if (ordered.isEmpty()) {
             return AppResult.Success(BatchOperationReport(command.batchId, emptyList()))
         }
-        // Insertion-ordered so the report preserves the caller's selection order deterministically.
-        val results = LinkedHashMap<String, BatchItemResult>()
-        try {
-            runner.inTransaction {
-                for (id in ordered) {
-                    val outcome = applyInSavepoint(id, command)
-                    results[id.value] = BatchItemResult(id.value, id, outcome.status, outcome.error)
-                }
+        // One result per input id, in the caller's selection order; each item commits/rolls back alone.
+        val items = ArrayList<BatchItemResult>(ordered.size)
+        for (id in ordered) {
+            items += try {
+                val outcome = executor.apply(id, command)
+                BatchItemResult(id.value, id, outcome.status, outcome.error)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (failure: Exception) {
+                // The item's own transaction failed and rolled back; report it FAILED without touching the rest.
+                BatchItemResult(id.value, id, BatchItemStatus.FAILED, AppErrorCode.LOCAL_WRITE_FAILED)
             }
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (fatal: Exception) {
-            // The outer transaction rolled back → nothing was committed. Demote every tentatively-applied
-            // item to FAILED, keep SKIPPED/FAILED as-is, and fill any unprocessed tail with FAILED so the
-            // report still conserves the input count. No item is ever reported as success here.
-            return AppResult.Success(
-                BatchOperationReport(
-                    batchId = command.batchId,
-                    items = ordered.map { id -> demotedResult(results[id.value], id) },
-                ),
-            )
         }
-        return AppResult.Success(
-            BatchOperationReport(
-                batchId = command.batchId,
-                items = ordered.map { id -> results.getValue(id.value) },
-            ),
-        )
-    }
-
-    private fun demotedResult(prior: BatchItemResult?, id: BookmarkId): BatchItemResult = when {
-        prior == null -> BatchItemResult(id.value, id, BatchItemStatus.FAILED, AppErrorCode.LOCAL_WRITE_FAILED)
-        prior.status == BatchItemStatus.APPLIED ->
-            prior.copy(status = BatchItemStatus.FAILED, error = AppErrorCode.LOCAL_WRITE_FAILED)
-        else -> prior
+        return AppResult.Success(BatchOperationReport(command.batchId, items))
     }
 }
 
-/** Outcome of applying one item inside its SAVEPOINT. [error] is only set for [BatchItemStatus.FAILED]. */
+/** Outcome of applying one item. [error] is only set for [BatchItemStatus.FAILED]. */
 internal data class ItemOutcome(
     val status: BatchItemStatus,
     val error: AppErrorCode? = null,
 )
 
 /**
- * The transactional surface the orchestrator drives. One instance is only valid inside
- * [BatchTransactionRunner.inTransaction].
+ * Applies ONE batch item in its own top-level transaction. Returning normally means that item's
+ * transaction committed (or it was SKIPPED with no writes); throwing means that item failed and its
+ * transaction already rolled back — the caller reports that item FAILED and keeps going.
  */
-internal interface BatchTransaction {
-    /** Classifies+applies one item under a SAVEPOINT; never throws for an expected item failure. */
-    suspend fun applyInSavepoint(id: BookmarkId, command: BatchBookmarkCommand): ItemOutcome
-}
-
-/** Runs [BatchWriteCoordinator]'s loop inside ONE outer transaction. Abstracted so it can be faked on the JVM. */
-internal interface BatchTransactionRunner {
-    suspend fun <R> inTransaction(block: suspend BatchTransaction.() -> R): R
+internal interface BatchItemExecutor {
+    suspend fun apply(id: BookmarkId, command: BatchBookmarkCommand): ItemOutcome
 }
 
 /** An expected single-item failure carrying the stable code reported for that item (not a DB-level abort). */
 private class BatchItemFailure(val code: AppErrorCode) : RuntimeException()
 
 /**
- * Production adapter: one Room transaction for the whole batch, one SQL SAVEPOINT per item. The DAOs,
- * version bumps and outbox intents for MOVE/DELETE are delegated to [LibraryWriteCoordinator]'s
- * idempotent methods so the batch shares the exact single-write path (no parallel write semantics);
- * business-state toggles write the local-only columns directly (never a synced version bump).
+ * Production adapter: each item runs in its OWN `database.withTransaction` (a distinct top-level
+ * transaction), so a failing item rolls back alone while the others commit independently. MOVE/DELETE
+ * are delegated to [LibraryWriteCoordinator]'s idempotent methods (same single-write path, version bump +
+ * outbox intent); business-state toggles write the local-only columns directly (never a synced bump).
  */
-internal class RoomBatchTransactionRunner(
+internal class RoomBatchItemExecutor(
     private val database: FlowPageDatabase,
     private val coordinator: LibraryWriteCoordinator,
-) : BatchTransactionRunner {
+) : BatchItemExecutor {
 
-    override suspend fun <R> inTransaction(block: suspend BatchTransaction.() -> R): R =
-        database.withTransaction {
-            RoomBatchTransaction(database, coordinator).block()
-        }
-}
-
-private class RoomBatchTransaction(
-    private val database: FlowPageDatabase,
-    private val coordinator: LibraryWriteCoordinator,
-) : BatchTransaction {
-
-    override suspend fun applyInSavepoint(id: BookmarkId, command: BatchBookmarkCommand): ItemOutcome {
-        // Per-item isolation uses Room's native NESTED `withTransaction`. Running `database.withTransaction`
-        // inside the enclosing batch `withTransaction` re-enters via the existing TransactionElement and,
-        // because the DB is already in a transaction on this thread, `beginTransaction()` opens a real
-        // SQLite SAVEPOINT; the nested block commits/rolls back only that savepoint. So a failing item is
-        // rolled back alone (row + version + outbox) while the outer batch keeps going and commits once.
-        // (This replaces the previous raw `execSQL("SAVEPOINT …")`, whose release bypassed Room's session
-        // stack and corrupted the enclosing commit, losing later items — observed on device.)
-        return try {
-            database.withTransaction { applyOne(id, command) }
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (itemFailure: BatchItemFailure) {
-            ItemOutcome(BatchItemStatus.FAILED, itemFailure.code)
-        } catch (failure: Exception) {
-            ItemOutcome(BatchItemStatus.FAILED, AppErrorCode.LOCAL_WRITE_FAILED)
-        }
+    override suspend fun apply(id: BookmarkId, command: BatchBookmarkCommand): ItemOutcome = try {
+        database.withTransaction { applyOne(id, command) }
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (itemFailure: BatchItemFailure) {
+        ItemOutcome(BatchItemStatus.FAILED, itemFailure.code)
+    } catch (failure: Exception) {
+        ItemOutcome(BatchItemStatus.FAILED, AppErrorCode.LOCAL_WRITE_FAILED)
     }
 
     private suspend fun applyOne(id: BookmarkId, command: BatchBookmarkCommand): ItemOutcome {
@@ -197,5 +154,4 @@ private class RoomBatchTransaction(
         }
         database.bookmarkDao().updateBusinessState(current.id, readState, starred, archived)
     }
-
 }

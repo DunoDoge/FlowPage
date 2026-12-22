@@ -63,8 +63,8 @@ class RoomLibraryRepository internal constructor(
 
     private val pagingStore: RoomKeysetPageStore by lazy { RoomKeysetPageStore(database) }
 
-    /** Batch management orchestration (task 6.1 / L14 / L15): one outer transaction, per-item SAVEPOINT. */
-    private val batchCoordinator = BatchWriteCoordinator(RoomBatchTransactionRunner(database, coordinator))
+    /** Batch management orchestration (task 6.1 / L14 / L15): each item commits/rolls back in its own transaction. */
+    private val batchCoordinator = BatchWriteCoordinator(RoomBatchItemExecutor(database, coordinator))
 
     // region Reads
 
