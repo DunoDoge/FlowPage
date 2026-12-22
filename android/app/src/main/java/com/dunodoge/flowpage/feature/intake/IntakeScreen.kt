@@ -143,7 +143,7 @@ fun IntakeScreen(
         verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.md),
     ) {
         Text(
-            text = "收下链接",
+            text = "收笺",
             style = AppTheme.typography.titleLarge,
             color = AppTheme.colors.contentPrimary,
         )

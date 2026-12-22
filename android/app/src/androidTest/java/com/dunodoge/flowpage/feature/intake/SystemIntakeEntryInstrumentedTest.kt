@@ -110,7 +110,7 @@ class SystemIntakeEntryInstrumentedTest {
         setClipboard("只是一段普通文字，没有链接")
 
         ActivityScenario.launch(MainActivity::class.java).use {
-            val openIntake = device.wait(Until.findObject(By.text("收下链接")), 15_000)
+            val openIntake = device.wait(Until.findObject(By.text("收笺")), 15_000)
             assertNotNull("intake entry should be available from the stream", openIntake)
             openIntake!!.click()
 
