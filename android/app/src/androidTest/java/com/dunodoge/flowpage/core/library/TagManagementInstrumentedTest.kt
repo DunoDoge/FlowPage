@@ -70,13 +70,13 @@ class TagManagementInstrumentedTest {
 
     private fun nextOp(): OperationId = OperationId("op-${seq.incrementAndGet()}")
 
-    private fun seedTag(name: String): String {
+    private suspend fun seedTag(name: String): String {
         val id = "tag-${seq.incrementAndGet()}"
         database.tagDao().insert(TagEntity(id, name, NameKey.of(name), 1L, now, "w"))
         return id
     }
 
-    private fun seedBookmark(url: String, vararg tagIds: String): String {
+    private suspend fun seedBookmark(url: String, vararg tagIds: String): String {
         val id = "bm-${seq.incrementAndGet()}"
         database.bookmarkDao().insert(
             BookmarkEntity(
@@ -97,7 +97,7 @@ class TagManagementInstrumentedTest {
         return id
     }
 
-    private fun revOf(bookmarkId: String): Long = database.bookmarkDao().findById(bookmarkId)!!.rev
+    private suspend fun revOf(bookmarkId: String): Long = database.bookmarkDao().findById(bookmarkId)!!.rev
 
     @Test
     fun mergeMigratesAssociationsDedupesAndKeepsAllBookmarks() = runBlocking {
