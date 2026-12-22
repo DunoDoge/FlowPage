@@ -105,8 +105,6 @@ fun CollectionRoute(
     dependencies: FeatureDependencies,
     onOpenIntake: () -> Unit,
 
-    pendingFolderFilter: FolderId? = null,
-    onFolderFilterConsumed: () -> Unit = {},
 ) {
     val viewModel: CollectionViewModel = viewModel(
         factory = viewModelFactory {
@@ -189,13 +187,6 @@ fun CollectionRoute(
     val listScrollState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
-    // A folder chosen in the Organizer navigates back here; apply it to the real collection query.
-    LaunchedEffect(pendingFolderFilter) {
-        if (pendingFolderFilter != null) {
-            viewModel.applyFolderFilter(pendingFolderFilter)
-            onFolderFilterConsumed()
-        }
-    }
 
     var movePickerVisible by remember { mutableStateOf(false) }
     var deleteConfirmVisible by remember { mutableStateOf(false) }
@@ -294,7 +285,9 @@ fun CollectionRoute(
                     onToggleSidebar = {
                         if (isWide) railOpen = !railOpen else drawerOpen = !drawerOpen
                     },
-                    onOpenTrashManager = if (query.filter == LibraryFilter.TRASH) {
+                    onOpenTrashManager = if (
+                        query.filter == LibraryFilter.TRASH && dependencies.organizerRepository != null
+                    ) {
                         { trashManagerOpen = true }
                     } else {
                         null

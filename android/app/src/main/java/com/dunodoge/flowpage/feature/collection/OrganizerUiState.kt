@@ -4,8 +4,6 @@ import com.dunodoge.flowpage.core.contracts.RestoreConflict
 import com.dunodoge.flowpage.core.model.DeletionGroupId
 import com.dunodoge.flowpage.core.model.FolderId
 
-/** The three organizer panes (design D11 / task 6.7 / L16-L18). */
-enum class OrganizerSection { FOLDERS, TAGS, TRASH }
 
 /** A pending folder-delete confirmation (the delete only commits on confirm; D11/L18). */
 data class DeleteFolderPrompt(val folderId: FolderId, val name: String, val subtreeBookmarkCount: Int)

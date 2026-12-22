@@ -1,6 +1,12 @@
 package com.dunodoge.flowpage.feature
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -198,5 +204,37 @@ class LibrarySidebarTest {
             }
         }
         composeTestRule.onNodeWithTag("sidebar.rail").assertIsDisplayed()
+    }
+
+    @Test
+    fun railHostHidesRailWhenCollapsed() {
+        composeTestRule.setContent {
+            FlowPageTheme {
+                LibrarySidebarHost(
+                    isWide = true,
+                    dockedOpen = false,
+                    drawerOpen = false,
+                    onCloseDrawer = {},
+                    sidebar = {},
+                    content = { Box(modifier = Modifier.fillMaxSize().testTag("content.marker")) },
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("sidebar.rail").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("content.marker").assertIsDisplayed()
+    }
+
+    @Test
+    fun longFolderNameIsTruncatedInListButFullInRenameDialog() {
+        val longName = "很长很长的文件夹名称".repeat(6)
+        renderSidebar(allFolders = listOf(FolderNode(folder("f1", longName), 0, 0)))
+        // L28: the list row stays a single line (truncated) yet remains present.
+        composeTestRule.onNodeWithTag("sidebar.folderName.f1").assertIsDisplayed()
+        // L28: the rename dialog prefills the FULL name so a long name stays fully readable/editable.
+        composeTestRule.onNodeWithTag("sidebar.folderMenu.f1").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("sidebar.folderRename.f1").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("sidebar.renameFolderName").assertTextEquals(longName)
     }
 }
