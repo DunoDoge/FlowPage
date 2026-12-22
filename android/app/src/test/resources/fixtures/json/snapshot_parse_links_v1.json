@@ -1,0 +1,38 @@
+{
+  "fixtureVersion": "1",
+  "description": "Codepoint-safe link ranges (R01): ranges that cut a surrogate pair, cut a combining sequence, are out of bounds or empty are dropped; the text itself is preserved intact.",
+  "format": "FLOWPAGE-SNAPSHOT",
+  "schemaVersion": 1,
+  "snapshotId": "snap-links",
+  "bookmarkId": "bm-links",
+  "title": null,
+  "blocks": [
+    {
+      "type": "paragraph",
+      "blockKey": "l1",
+      "text": "a\uD83D\uDE00b",
+      "links": [
+        { "start": 0, "endExclusive": 2, "target": "https://example.com/split-surrogate" },
+        { "start": 0, "endExclusive": 3, "target": "https://example.com/after-emoji" },
+        { "start": 0, "endExclusive": 9, "target": "https://example.com/out-of-bounds" },
+        { "start": -1, "endExclusive": 2, "target": "https://example.com/negative" },
+        { "start": 2, "endExclusive": 2, "target": "https://example.com/empty" }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "blockKey": "l2",
+      "text": "e\u0301x",
+      "links": [
+        { "start": 0, "endExclusive": 1, "target": "https://example.com/split-combining" },
+        { "start": 0, "endExclusive": 2, "target": "https://example.com/after-combining" }
+      ]
+    }
+  ],
+  "expected": {
+    "blockOrder": ["l1", "l2"],
+    "texts": ["a\uD83D\uDE00b", "e\u0301x"],
+    "keptLinkEnds": [[3], [2]],
+    "validLinkCount": 2
+  }
+}

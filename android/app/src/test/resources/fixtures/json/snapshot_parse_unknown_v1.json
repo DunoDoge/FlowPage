@@ -1,0 +1,22 @@
+{
+  "fixtureVersion": "1",
+  "description": "Unknown block degrade (R01): a block with verifiable fallbackText becomes text; a block without fallback is skipped, and the remaining blocks keep their original order.",
+  "format": "FLOWPAGE-SNAPSHOT",
+  "schemaVersion": 1,
+  "snapshotId": "snap-unknown",
+  "bookmarkId": "bm-unknown",
+  "title": null,
+  "blocks": [
+    { "type": "paragraph", "blockKey": "u1", "text": "before" },
+    { "type": "widget", "blockKey": "u2", "fallbackText": "note text" },
+    { "type": "embed", "blockKey": "u3" },
+    { "type": "paragraph", "blockKey": "u4", "text": "after" }
+  ],
+  "expected": {
+    "blockOrder": ["u1", "u2", "u4"],
+    "textBody": "before\nnote text\nafter",
+    "textBlockCount": 3,
+    "mediaBlockCount": 0,
+    "unknownWithFallbackCount": 1
+  }
+}

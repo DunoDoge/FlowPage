@@ -1,0 +1,15 @@
+{
+  "fixtureVersion": "1",
+  "description": "Future major version (R03): schemaVersion=2 is newer than CURRENT_SCHEMA_VERSION, so the whole document is unsupported and no prefix is rendered.",
+  "format": "FLOWPAGE-SNAPSHOT",
+  "schemaVersion": 2,
+  "snapshotId": "snap-future",
+  "bookmarkId": "bm-future",
+  "title": "Future article",
+  "blocks": [
+    { "type": "paragraph", "blockKey": "f1", "text": "must never render" }
+  ],
+  "expected": {
+    "outcome": "UNSUPPORTED_SCHEMA"
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "fixtureVersion": "1",
+  "description": "Media fields excluded from text semantics (R17): URL/alt/cover/title/duration/description sentinels must never appear in the text body, character count or index.",
+  "format": "FLOWPAGE-SNAPSHOT",
+  "schemaVersion": 1,
+  "snapshotId": "snap-media",
+  "bookmarkId": "bm-media",
+  "title": "Media article",
+  "blocks": [
+    { "type": "paragraph", "blockKey": "m1", "text": "body" },
+    {
+      "type": "image",
+      "blockKey": "m2",
+      "imageId": "img-m",
+      "url": "https://example.com/IMG_URL_TOKEN.png",
+      "altText": "IMG_ALT_TOKEN",
+      "width": 10,
+      "height": 20
+    },
+    {
+      "type": "video",
+      "blockKey": "m3",
+      "videoId": "vid-m",
+      "playPageUrl": "https://example.com/VID_PLAY_TOKEN",
+      "platform": "example",
+      "coverUrl": "https://example.com/VID_COVER_TOKEN.png",
+      "title": "VID_TITLE_TOKEN",
+      "durationText": "VID_DUR_TOKEN",
+      "description": "VID_DESC_TOKEN"
+    }
+  ],
+  "expected": {
+    "blockOrder": ["m1", "m2", "m3"],
+    "textBody": "body",
+    "textBlockCount": 1,
+    "mediaBlockCount": 2,
+    "mediaTokens": ["IMG_URL_TOKEN", "IMG_ALT_TOKEN", "VID_PLAY_TOKEN", "VID_COVER_TOKEN", "VID_TITLE_TOKEN", "VID_DUR_TOKEN", "VID_DESC_TOKEN"]
+  }
+}

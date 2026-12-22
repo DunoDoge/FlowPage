@@ -1,0 +1,49 @@
+{
+  "fixtureVersion": "1",
+  "description": "Normal snapshot parse (R01/R17): ordered heading/paragraph/list/quote + image/video + unknown; media fields carry sentinel tokens that must never enter text semantics; one valid link is kept; unknown block degrades to fallback text.",
+  "format": "FLOWPAGE-SNAPSHOT",
+  "schemaVersion": 1,
+  "snapshotId": "snap-valid",
+  "bookmarkId": "bm-valid",
+  "title": "Example article",
+  "blocks": [
+    { "type": "heading", "blockKey": "b1", "level": 1, "text": "Title" },
+    {
+      "type": "paragraph",
+      "blockKey": "b2",
+      "text": "Hello world",
+      "links": [ { "start": 0, "endExclusive": 5, "target": "https://example.com/home" } ]
+    },
+    { "type": "list", "blockKey": "b3", "ordered": false, "items": ["one", "two"] },
+    { "type": "quote", "blockKey": "b4", "text": "quoted" },
+    {
+      "type": "image",
+      "blockKey": "b5",
+      "imageId": "img-1",
+      "url": "https://example.com/i.png",
+      "altText": "pic",
+      "width": 100,
+      "height": 50
+    },
+    {
+      "type": "video",
+      "blockKey": "b6",
+      "videoId": "vid-1",
+      "playPageUrl": "https://example.com/v",
+      "platform": "example",
+      "coverUrl": "https://example.com/c.png",
+      "title": "Video title",
+      "durationText": "01:00",
+      "description": "desc"
+    },
+    { "type": "unknown", "blockKey": "b7", "fallbackText": "fallback text" }
+  ],
+  "expected": {
+    "textBody": "Title\nHello world\none\ntwo\nquoted\nfallback text",
+    "textBlockCount": 5,
+    "mediaBlockCount": 2,
+    "validLinkCount": 1,
+    "blockOrder": ["b1", "b2", "b3", "b4", "b5", "b6", "b7"],
+    "mediaExcludedTokens": ["https://example.com/i.png", "https://example.com/v", "https://example.com/c.png", "Video title", "01:00", "desc", "pic"]
+  }
+}

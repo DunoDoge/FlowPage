@@ -1,0 +1,16 @@
+{
+  "fixtureVersion": "1",
+  "description": "Corrupt hash boundary (R03): the body is valid but the declared contentHash cannot match the real SHA-256 of the bytes, so the whole document is unavailable.",
+  "format": "FLOWPAGE-SNAPSHOT",
+  "schemaVersion": 1,
+  "snapshotId": "snap-corrupt-hash",
+  "bookmarkId": "bm-corrupt-hash",
+  "title": "Corrupt hash article",
+  "blocks": [
+    { "type": "paragraph", "blockKey": "c1", "text": "content that must not surface" }
+  ],
+  "expected": {
+    "outcome": "SNAPSHOT_CORRUPT",
+    "declaredContentHash": "0000000000000000000000000000000000000000000000000000000000000000"
+  }
+}

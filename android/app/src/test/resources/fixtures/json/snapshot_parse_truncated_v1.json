@@ -1,0 +1,9 @@
+{
+  "fixtureVersion": "1",
+  "description": "Truncated snapshot (R03): derived by cutting a valid body mid-structure at truncateAt; the resulting bytes are not valid JSON so the whole document is corrupt and no parsed prefix is shown.",
+  "source": "json/snapshot_parse_valid_v1.json",
+  "truncateAt": 100,
+  "expected": {
+    "outcome": "SNAPSHOT_CORRUPT"
+  }
+}
