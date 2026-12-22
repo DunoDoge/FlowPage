@@ -210,8 +210,17 @@ class RoomLibraryRepository internal constructor(
         database.bookmarkDao().observeById(id.value).map { it?.toModel() }
 
     override fun observeFolders(): Flow<List<FolderNode>> =
-        database.folderDao().observeAll().map { entities ->
-            buildFolderTree(entities.filter { it.deletedAt == null })
+        combine(
+            database.folderDao().observeAll(),
+            database.bookmarkDao().observeAll(),
+        ) { entities, bookmarks ->
+            // Direct membership counts feed the tree's whole-subtree numbers; deleted bookmarks are not
+            // counted, and listing/filtering by a folder still shows only its OWN bookmarks (L16/L17).
+            val directCounts = bookmarks.asSequence()
+                .filter { it.deletedAt == null && it.folderId != null }
+                .groupingBy { it.folderId!! }
+                .eachCount()
+            buildFolderTree(entities.filter { it.deletedAt == null }, directCounts)
         }
 
     override fun observeTagCounts(): Flow<List<TagCount>> =

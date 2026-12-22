@@ -196,6 +196,12 @@ data class BookmarkSummary(
 data class FolderNode(
     val folder: Folder,
     val depth: Int,
+    /**
+     * Live bookmark count over this folder's WHOLE subtree (self + every descendant), so a parent's
+     * number includes its children's (design L16). Defaults to 0 so existing builders/consumers that
+     * only need structure stay source-compatible.
+     */
+    val subtreeBookmarkCount: Int = 0,
 )
 
 /** A tag with its live usage count. */

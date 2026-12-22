@@ -54,16 +54,24 @@ private const val HASH_INITIAL = "#"
  * Flattens a parent/child folder forest into a depth-ordered list for the sidebar. Only non-deleted
  * rows are passed in; a node whose parent is missing becomes a depth-0 root so nothing is dropped
  * (late folder references stay visible). A visited-set guards against accidental cycles.
+ *
+ * Each node carries its whole-subtree live bookmark count ([FolderNode.subtreeBookmarkCount]) derived
+ * from [directCounts] (live bookmarks filed directly in each folder), so a parent's number includes its
+ * descendants' while direct-membership filtering still shows only the folder's own bookmarks (L16).
  */
-internal fun buildFolderTree(entities: List<FolderEntity>): List<FolderNode> {
+internal fun buildFolderTree(
+    entities: List<FolderEntity>,
+    directCounts: Map<String, Int> = emptyMap(),
+): List<FolderNode> {
     val byId = entities.associateBy { it.id }
     val children = entities.groupBy { it.parentKey }
+    val subtreeCounts = FolderTreeRules.subtreeBookmarkCounts(entities, directCounts)
     val nodes = ArrayList<FolderNode>(entities.size)
     val visited = HashSet<String>()
 
     fun visit(folder: FolderEntity, depth: Int) {
         if (!visited.add(folder.id)) return
-        nodes.add(FolderNode(folder.toModel(), depth))
+        nodes.add(FolderNode(folder.toModel(), depth, subtreeCounts[folder.id] ?: 0))
         children[folder.id].orEmpty().sortedBy { it.nameKey }.forEach { visit(it, depth + 1) }
     }
 
