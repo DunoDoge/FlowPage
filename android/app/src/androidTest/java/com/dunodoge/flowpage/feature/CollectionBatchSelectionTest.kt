@@ -1,12 +1,14 @@
 package com.dunodoge.flowpage.feature
 
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -26,6 +28,7 @@ import com.dunodoge.flowpage.feature.collection.CollectionQueryState
 import com.dunodoge.flowpage.feature.collection.CollectionScreen
 import com.dunodoge.flowpage.feature.collection.LibraryListState
 import kotlinx.coroutines.flow.flowOf
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -33,14 +36,19 @@ import org.junit.runner.RunWith
 /**
  * Compose UI tests for the collection batch-selection surface (task 6.6 / L14 / L15 / L29 / L31): long
  * press enters selection mode, multi-select updates the count, the toolbar shows only registered actions,
- * cancelling the delete confirmation keeps the selection, the result banner shows the real counts, and the
- * batch entry is hidden entirely when no batch repository is wired.
+ * cancelling the delete confirmation keeps the selection, the result banner shows the real counts, the
+ * batch entry is hidden entirely when no batch repository is wired, and the L29 back priority exits the
+ * batch state before falling through to navigation.
+ *
+ * The host mirrors the production `CollectionRoute` back wiring: a single [BackHandler] enabled only while
+ * a selection is active exits the batch state, so a second back press (no batch state) is unhandled and
+ * lets the host activity finish — the same order the route registers with `resolveCollectionBackTarget`.
  */
 @RunWith(AndroidJUnit4::class)
 class CollectionBatchSelectionTest {
 
     @get:Rule
-    val composeTestRule = createComposeRule()
+    val composeTestRule = createAndroidComposeRule<ComponentActivity>()
 
     private fun rows(): List<BookmarkSummary> = listOf(
         summary("b1", "第一条收藏"),
@@ -66,6 +74,13 @@ class CollectionBatchSelectionTest {
                 var deleteConfirm by remember { mutableStateOf(false) }
                 val data = remember { rows() }
                 val pagingItems = remember { flowOf(PagingData.from(data)) }.collectAsLazyPagingItems()
+
+                // Mirrors the route's L29 priority: while a selection is active, back exits it; otherwise
+                // this handler is disabled so back falls through to navigation (the host activity).
+                BackHandler(enabled = selection is BatchSelectionState.Active) {
+                    selection = BatchSelectionState.Idle
+                }
+
                 CollectionScreen(
                     listState = LibraryListState.Content(),
                     items = pagingItems,
@@ -156,5 +171,24 @@ class CollectionBatchSelectionTest {
         render(batchAvailable = false)
         composeTestRule.onNodeWithTag("collection.row.b1").performTouchInput { longClick() }
         composeTestRule.onNodeWithTag("collection.selectionBar").assertDoesNotExist()
+    }
+
+    @Test
+    fun firstBackExitsSelectionThenBackFallsThroughToNavigation() {
+        render()
+        composeTestRule.onNodeWithTag("collection.row.b1").performTouchInput { longClick() }
+        composeTestRule.onNodeWithTag("collection.selectionBar").assertIsDisplayed()
+
+        // First system back: exits the batch state and keeps the list (row still shown).
+        composeTestRule.runOnUiThread { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("collection.selectionBar").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("collection.row.b1").assertIsDisplayed()
+
+        // Second back with no batch state: unhandled here, so it falls through and finishes the host activity
+        // (in production this is where navigation/detail history takes over).
+        composeTestRule.runOnUiThread { composeTestRule.activity.onBackPressedDispatcher.onBackPressed() }
+        composeTestRule.waitForIdle()
+        assertTrue(composeTestRule.activity.isFinishing)
     }
 }

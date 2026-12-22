@@ -162,4 +162,25 @@ class CollectionViewModelTest {
         assertEquals(FeedbackKind.SUCCESS, viewModel.message.value!!.kind)
         assertEquals(BatchSelectionState.Idle, viewModel.selection.value)
     }
+
+    @Test
+    fun runBatchSkippedOnlyReportUsesInfoToneWithoutFailure() = runTest {
+        val viewModel = newViewModel()
+        viewModel.enterSelectionMode(BookmarkId("a"))
+        viewModel.toggleSelection(BookmarkId("b"))
+        library.batchOutcome = { command ->
+            val items = command.selectedIds.map { BatchItemResult(it.value, it, BatchItemStatus.SKIPPED) }
+            AppResult.Success(BatchOperationReport(command.batchId, items))
+        }
+
+        val report = viewModel.runBatch(BatchAction.MOVE)
+
+        // Pure-skip report (no applied, no failed): INFO tone, message carries the real skip count.
+        assertEquals(0, report?.applied)
+        assertEquals(2, report?.skipped)
+        assertEquals(0, report?.failed)
+        val message = viewModel.message.value!!
+        assertTrue(message.text.contains("跳过 2"))
+        assertEquals(FeedbackKind.INFO, message.kind)
+    }
 }
