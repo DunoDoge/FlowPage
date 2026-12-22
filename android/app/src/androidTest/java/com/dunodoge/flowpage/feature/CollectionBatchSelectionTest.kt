@@ -93,7 +93,7 @@ class CollectionBatchSelectionTest {
                     feedbackMessage = feedbackMessage,
                     feedbackKind = feedbackKind,
                     onSearchChange = {},
-                    onSmartViewChange = {},
+
                     onSortChange = {},
                     onClearSearch = {},
                     onClearFolder = {},

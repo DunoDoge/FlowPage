@@ -4,6 +4,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -76,7 +77,7 @@ class CollectionScreenStateTest {
                         feedbackMessage = null,
                         feedbackKind = FeedbackKind.INFO,
                         onSearchChange = {},
-                        onSmartViewChange = {},
+
                         onSortChange = {},
                         onClearSearch = {},
                         onClearFolder = {},
@@ -143,14 +144,23 @@ class CollectionScreenStateTest {
     @Test
     fun primaryActionRemainsVisibleAtTwoHundredPercentFont() {
         render(LibraryListState.EmptyLibrary, fontScale = 2f)
-        composeTestRule.onNodeWithText("收下链接").assertIsDisplayed()
+        composeTestRule.onNodeWithText("收笺").assertIsDisplayed()
     }
 
     @Test
-    fun smartViewChipsAreRendered() {
+    fun headerShowsBrandLibraryEntryAndComposeButton() {
         render(LibraryListState.EmptyLibrary)
-        composeTestRule.onNodeWithTag("collection.smartView.ALL").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("collection.smartView.TRASH").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("collection.title").assertIsDisplayed()
+        composeTestRule.onNodeWithText("流笺").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("collection.libraryEntry").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("collection.openIntake").assertIsDisplayed()
+    }
+
+    @Test
+    fun smartViewChipsAreRemovedFromHomeBody() {
+        render(LibraryListState.EmptyLibrary)
+        composeTestRule.onAllNodesWithTag("collection.smartView.ALL").assertCountEquals(0)
+        composeTestRule.onAllNodesWithTag("collection.smartView.TRASH").assertCountEquals(0)
     }
 
     @Test
