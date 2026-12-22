@@ -131,4 +131,23 @@ class DeletionGroupReadInstrumentedTest {
         assertTrue(repository.observeDeletionGroups().first().isEmpty())
         assertNull(repository.observeBookmark(bookmarkId).first()!!.deletedAt)
     }
+
+    @Test
+    fun singleItemRestoreRevealsOneMemberAndKeepsOthersTrashed() = runBlocking {
+        val parent = createFolder("Parent", null)
+        val child = createFolder("Child", parent)
+        val first = saveInto(child, "a")
+        val second = saveInto(child, "b")
+        val preview = repository.deleteFolderTree(parent.id, nextOp()).getOrNull()!!
+
+        val members = repository.observeDeletionGroupMembers(preview.deletionGroupId).first()
+        assertEquals(2, members.size)
+
+        repository.restoreDeletionGroup(
+            RestoreCommand(preview.deletionGroupId, bookmarkIds = setOf(first)),
+        ).getOrNull()!!
+
+        assertNull(repository.observeBookmark(first).first()!!.deletedAt)
+        assertNotNull(repository.observeBookmark(second).first()!!.deletedAt)
+    }
 }

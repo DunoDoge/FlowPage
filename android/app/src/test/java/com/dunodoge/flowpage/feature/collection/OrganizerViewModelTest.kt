@@ -7,6 +7,7 @@ import com.dunodoge.flowpage.core.contracts.DeletePreview
 import com.dunodoge.flowpage.core.contracts.fake.FakeLibraryRepository
 import com.dunodoge.flowpage.core.contracts.getOrNull
 import com.dunodoge.flowpage.core.library.TagFilterMigrationBus
+import com.dunodoge.flowpage.core.model.BookmarkId
 import com.dunodoge.flowpage.core.model.Folder
 import com.dunodoge.flowpage.core.model.OperationId
 import com.dunodoge.flowpage.core.ui.theme.FeedbackKind
@@ -22,6 +23,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -48,6 +50,14 @@ class OrganizerViewModelTest {
 
     private suspend fun folder(name: String, parent: Folder? = null): Folder =
         library.createFolder(CreateFolderCommand(name, parent?.id), op()).getOrNull()!!
+
+    private suspend fun saveBookmarkIn(folder: Folder, slug: String): BookmarkId {
+        val outcome = library.saveBookmark(
+            com.dunodoge.flowpage.core.contracts.BookmarkDraft("https://example.com/$slug", "t-$slug", folderId = folder.id),
+            op(),
+        ).getOrNull()!!
+        return (outcome as com.dunodoge.flowpage.core.contracts.SaveBookmarkOutcome.Created).bookmark.id
+    }
 
     @Test
     fun treeShowsHierarchyWithSubtreeCounts() = runTest {
@@ -145,5 +155,41 @@ class OrganizerViewModelTest {
         val viewModel = OrganizerViewModel(null)
         assertTrue(!viewModel.organizerAvailable)
         assertTrue(viewModel.folders.first().isEmpty())
+    }
+
+    @Test
+    fun singleRestoreRevealsOneBookmarkAndLeavesOthersTrashed() = runTest {
+        val parent = folder("Parent")
+        val child = folder("Child", parent)
+        val b1 = saveBookmarkIn(child, "a")
+        val b2 = saveBookmarkIn(child, "b")
+        val preview = library.deleteFolderTree(parent.id, op()).getOrNull()!!
+        val viewModel = OrganizerViewModel(library)
+
+        viewModel.expandGroup(preview.deletionGroupId)
+        advanceUntilIdle()
+        assertEquals(2, viewModel.groupMembers.value[preview.deletionGroupId].orEmpty().size)
+
+        viewModel.restoreSingle(preview.deletionGroupId, b1)
+        advanceUntilIdle()
+
+        // Selected bookmark restored & visible; the other member stays in the recycle bin (L18).
+        assertNull(library.peekBookmark(b1)?.deletedAt)
+        assertNotNull(library.peekBookmark(b2)?.deletedAt)
+    }
+
+    @Test
+    fun illegalMoveIntoDescendantChangesNothing() = runTest {
+        val parent = folder("Parent")
+        val child = folder("Child", parent)
+        val viewModel = OrganizerViewModel(library)
+
+        viewModel.moveFolder(parent.id, child.id)
+        advanceUntilIdle()
+
+        assertEquals(FeedbackKind.ERROR, viewModel.message.value?.kind)
+        val folders = library.snapshotFolders()
+        assertNull(folders.first { it.id == parent.id }.parentId)
+        assertEquals(parent.id, folders.first { it.id == child.id }.parentId)
     }
 }

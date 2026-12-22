@@ -6,11 +6,13 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.dunodoge.flowpage.core.contracts.DeletionGroupMember
 import com.dunodoge.flowpage.core.contracts.DeletionGroupSummary
 import com.dunodoge.flowpage.core.contracts.FolderNode
 import com.dunodoge.flowpage.core.contracts.RestoreConflict
 import com.dunodoge.flowpage.core.contracts.RestoreConflictKind
 import com.dunodoge.flowpage.core.contracts.TagCount
+import com.dunodoge.flowpage.core.model.BookmarkId
 import com.dunodoge.flowpage.core.model.DeletionGroupId
 import com.dunodoge.flowpage.core.model.Folder
 import com.dunodoge.flowpage.core.model.FolderId
@@ -64,8 +66,13 @@ class OrganizerScreenTest {
         tags: List<TagCount> = emptyList(),
         trashGroups: List<DeletionGroupSummary> = emptyList(),
         restoreConflict: RestoreConflictPrompt? = null,
+        expandedGroups: Set<DeletionGroupId> = emptySet(),
+        groupMembers: Map<DeletionGroupId, List<DeletionGroupMember>> = emptyMap(),
         onToggleFolder: (FolderId) -> Unit = {},
         onOpenFolder: (FolderId) -> Unit = {},
+        onMoveFolder: (FolderId, FolderId?) -> Unit = { _, _ -> },
+        onToggleGroup: (DeletionGroupId) -> Unit = {},
+        onRestoreSingle: (DeletionGroupId, BookmarkId) -> Unit = { _, _ -> },
         onCreateTag: (String) -> Unit = {},
     ) {
         composeTestRule.setContent {
@@ -84,10 +91,13 @@ class OrganizerScreenTest {
                     restoreConflict = restoreConflict,
                     purgePrompt = null,
                     emptyTrashPrompt = false,
+                    expandedGroups = expandedGroups,
+                    groupMembers = groupMembers,
                     onToggleFolder = onToggleFolder,
                     onOpenFolder = onOpenFolder,
                     onCreateFolder = { _, _ -> },
                     onRenameFolder = { _, _ -> },
+                    onMoveFolder = onMoveFolder,
                     onRequestDeleteFolder = {},
                     onConfirmDeleteFolder = {},
                     onDismissDeleteFolder = {},
@@ -96,6 +106,8 @@ class OrganizerScreenTest {
                     onMergeTag = { _, _ -> },
                     onDeleteTag = {},
                     onRestoreGroup = {},
+                    onToggleGroup = onToggleGroup,
+                    onRestoreSingle = onRestoreSingle,
                     onRequestPurgeGroup = { _, _, _ -> },
                     onConfirmPurgeGroup = {},
                     onDismissPurgeGroup = {},
@@ -173,5 +185,19 @@ class OrganizerScreenTest {
         val f = folder("f3", longName)
         render(allFolders = listOf(FolderNode(f, 0, 0)))
         composeTestRule.onNodeWithTag("organizer.folderName.f3").assertIsDisplayed()
+    }
+
+    @Test
+    fun expandedTrashGroupShowsMembersWithRestore() {
+        render(
+            section = OrganizerSection.TRASH,
+            trashGroups = listOf(DeletionGroupSummary(DeletionGroupId("g1"), "旧文件夹", 0, 1)),
+            expandedGroups = setOf(DeletionGroupId("g1")),
+            groupMembers = mapOf(
+                DeletionGroupId("g1") to listOf(DeletionGroupMember(BookmarkId("b1"), "书签一")),
+            ),
+        )
+        composeTestRule.onNodeWithTag("organizer.member.b1").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("organizer.restoreMember.b1").assertIsDisplayed()
     }
 }
