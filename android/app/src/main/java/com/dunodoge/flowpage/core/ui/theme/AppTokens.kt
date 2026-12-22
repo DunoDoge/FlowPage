@@ -12,8 +12,10 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.dunodoge.flowpage.core.model.AppErrorCode
 
 /**
@@ -64,7 +66,7 @@ data class AppSpacingTokens(
 
 @Immutable
 data class AppShapeTokens(
-    val small: Shape = RoundedCornerShape(8.dp),
+    val small: Shape = RoundedCornerShape(6.dp),
     val medium: Shape = RoundedCornerShape(12.dp),
     val large: Shape = RoundedCornerShape(16.dp),
     val pill: Shape = RoundedCornerShape(50),
@@ -91,17 +93,17 @@ data class AppFeedbackTokens(
 )
 
 val LightAppColors = AppColorTokens(
-    surface = Color(0xFFF7F3EC),
-    surfaceAlt = Color(0xFFFFFFFF),
-    contentPrimary = Color(0xFF1F1B16),
-    contentSecondary = Color(0xFF5A534B),
-    contentMuted = Color(0xFF8C8479),
-    actionPrimary = Color(0xFF2F6D5E),
-    onActionPrimary = Color(0xFFFFFFFF),
-    border = Color(0x1F1F1B16),
+    surface = Color(0xFFF7F6F2),
+    surfaceAlt = Color(0xFFEFEDE7),
+    contentPrimary = Color(0xFF121211),
+    contentSecondary = Color(0xFF5A5852),
+    contentMuted = Color(0xFF6B6963),
+    actionPrimary = Color(0xFF121211),
+    onActionPrimary = Color(0xFFF7F6F2),
+    border = Color(0xFFE4E1D8),
     statusSuccess = Color(0xFF2F7D32),
     statusWarning = Color(0xFF9A6700),
-    statusError = Color(0xFFB3261E),
+    statusError = Color(0xFFA33A2E),
     statusInfo = Color(0xFF1F5F9E),
     onStatus = Color(0xFFFFFFFF),
     overlayScrim = Color(0x66000000),
@@ -113,12 +115,12 @@ val DarkAppColors = AppColorTokens(
     contentPrimary = Color(0xFFF3EEE6),
     contentSecondary = Color(0xFFC7BFB4),
     contentMuted = Color(0xFF8F867B),
-    actionPrimary = Color(0xFF7FC0AE),
-    onActionPrimary = Color(0xFF10201B),
+    actionPrimary = Color(0xFFF3EEE6),
+    onActionPrimary = Color(0xFF16130F),
     border = Color(0x33F3EEE6),
     statusSuccess = Color(0xFF8BC98F),
     statusWarning = Color(0xFFE0B15C),
-    statusError = Color(0xFFF2B8B5),
+    statusError = Color(0xFFE08A7E),
     statusInfo = Color(0xFF9EC6F0),
     onStatus = Color(0xFF16130F),
     overlayScrim = Color(0x99000000),
@@ -149,14 +151,18 @@ val DarkAppFeedback = AppFeedbackTokens(
 val AppSpacing = AppSpacingTokens()
 val AppShapes = AppShapeTokens()
 
-/** Builds an [AppTypographyTokens] alias set from a Material3 baseline, keeping semantic names. */
+/**
+ * Builds an [AppTypographyTokens] semantic scale from a Material3 baseline. Sizes/weights are pinned to
+ * the product reference scale (titleLarge 34sp bold, body 14sp, label 13/12sp) while the remaining
+ * metrics (letter-spacing, font family) are inherited from the baseline so nothing else shifts.
+ */
 fun appTypographyTokens(base: Typography = Typography()): AppTypographyTokens = AppTypographyTokens(
-    titleLarge = base.headlineSmall,
+    titleLarge = base.headlineSmall.copy(fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold),
     titleMedium = base.titleMedium,
-    bodyLarge = base.bodyLarge,
-    bodyMedium = base.bodyMedium,
-    labelLarge = base.labelLarge,
-    labelSmall = base.labelSmall,
+    bodyLarge = base.bodyLarge.copy(fontSize = 14.sp, lineHeight = 20.sp),
+    bodyMedium = base.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp),
+    labelLarge = base.labelLarge.copy(fontSize = 13.sp, lineHeight = 18.sp),
+    labelSmall = base.labelSmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
 )
 
 val LocalAppColors = staticCompositionLocalOf { LightAppColors }

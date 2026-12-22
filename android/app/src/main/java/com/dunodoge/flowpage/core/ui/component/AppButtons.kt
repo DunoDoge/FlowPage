@@ -29,6 +29,7 @@ fun AppPrimaryButton(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier.heightIn(min = 48.dp),
+        shape = AppTheme.shapes.small,
         contentPadding = PaddingValues(
             horizontal = AppTheme.spacing.lg,
             vertical = AppTheme.spacing.md,
@@ -49,6 +50,7 @@ fun AppSecondaryButton(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier.heightIn(min = 48.dp),
+        shape = AppTheme.shapes.small,
         contentPadding = PaddingValues(
             horizontal = AppTheme.spacing.lg,
             vertical = AppTheme.spacing.md,
