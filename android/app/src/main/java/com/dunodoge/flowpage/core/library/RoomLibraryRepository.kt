@@ -155,16 +155,21 @@ class RoomLibraryRepository internal constructor(
         startCursor: SortCursor?,
         inclusive: Boolean,
     ): Flow<PagingData<BookmarkSummary>> = channelFlow {
-        val source = KeysetLibraryPagingSource(pagingStore, query, startCursor, inclusive)
+        // Paging REQUIRES the source factory to return a FRESH instance on every invocation (it calls
+        // the factory again whenever it regenerates the source); returning one cached instance throws
+        // "An instance of PagingSource was re-used when Pager expected to create a new". We therefore
+        // build a new KeysetLibraryPagingSource inside the factory and invalidate whatever instance is
+        // currently active on a table change.
+        var active: KeysetLibraryPagingSource? = null
         val invalidator = launch {
             database.invalidationTracker
                 .createFlow(*PAGING_TABLES)
-                .collect { source.invalidate() }
+                .collect { active?.invalidate() }
         }
         try {
-            Pager(PagingConfig(pageSize = PAGING_PAGE_SIZE, enablePlaceholders = false)) { source }
-                .flow
-                .collect { send(it) }
+            Pager(PagingConfig(pageSize = PAGING_PAGE_SIZE, enablePlaceholders = false)) {
+                KeysetLibraryPagingSource(pagingStore, query, startCursor, inclusive).also { active = it }
+            }.flow.collect { send(it) }
         } finally {
             invalidator.cancel()
         }
