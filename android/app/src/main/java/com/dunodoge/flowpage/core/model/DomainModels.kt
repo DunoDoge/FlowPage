@@ -69,6 +69,10 @@ data class Folder(
     val writerId: WriterId,
     val deletedAt: Long?,
     val purgeAfter: Long?,
+    // Recycle-bin group metadata (D11, local-only): which delete operation removed this folder and
+    // whether it was the delete root vs. a cascade descendant. Defaults keep constructors compatible.
+    val deletionGroupId: String? = null,
+    val deletedDirectly: Boolean = false,
 ) {
     val version: VersionStamp get() = VersionStamp(modifiedAt, rev, writerId)
 

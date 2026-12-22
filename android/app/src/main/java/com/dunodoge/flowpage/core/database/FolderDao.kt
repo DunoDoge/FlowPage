@@ -40,6 +40,14 @@ internal interface FolderDao {
     @Query("SELECT * FROM folders WHERE deletedAt IS NOT NULL AND purgeAfter IS NOT NULL AND purgeAfter <= :now")
     suspend fun expired(now: Long): List<FolderEntity>
 
+    /** Every soft-deleted folder (any retention age), for "empty recycle bin" (task 6.3 / L25). */
+    @Query("SELECT * FROM folders WHERE deletedAt IS NOT NULL")
+    suspend fun trashedAll(): List<FolderEntity>
+
+    /** All trashed folders that belong to one delete group (D11 group restore/purge). */
+    @Query("SELECT * FROM folders WHERE deletionGroupId = :groupId")
+    suspend fun byDeletionGroup(groupId: String): List<FolderEntity>
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(entity: FolderEntity)
 

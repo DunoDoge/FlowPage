@@ -56,6 +56,8 @@ internal fun FolderEntity.toModel(): Folder = Folder(
     writerId = WriterId(writerId),
     deletedAt = deletedAt,
     purgeAfter = purgeAfter,
+    deletionGroupId = deletionGroupId,
+    deletedDirectly = deletedDirectly,
 )
 
 internal fun Folder.toEntity(): FolderEntity = FolderEntity(
@@ -68,6 +70,8 @@ internal fun Folder.toEntity(): FolderEntity = FolderEntity(
     writerId = writerId.value,
     deletedAt = deletedAt,
     purgeAfter = purgeAfter,
+    deletionGroupId = deletionGroupId,
+    deletedDirectly = deletedDirectly,
 )
 
 internal fun TagEntity.toModel(): Tag = Tag(

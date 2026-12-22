@@ -49,6 +49,8 @@ import com.dunodoge.flowpage.core.model.SnapshotStatus
             name = "index_bookmarks_sort_title",
         ),
         Index(value = ["deletedAt", "archived", "domainSortKey", "id"], name = "index_bookmarks_sort_domain"),
+        // Recycle-bin group lookup (D11): the delete group restore/purge reads members by group id.
+        Index(value = ["deletionGroupId"]),
     ],
 )
 data class BookmarkEntity(
@@ -91,6 +93,8 @@ data class BookmarkEntity(
         Index(value = ["parentKey", "nameKey"], unique = true),
         Index(value = ["parentKey"]),
         Index(value = ["deletedAt", "purgeAfter"]),
+        // Recycle-bin group lookup (D11): a folder-tree delete stamps members with the same group id.
+        Index(value = ["deletionGroupId"]),
     ],
 )
 data class FolderEntity(
@@ -104,6 +108,10 @@ data class FolderEntity(
     val writerId: String,
     val deletedAt: Long?,
     val purgeAfter: Long?,
+    // Recycle-bin group metadata (D11): the delete operation that grouped this folder's soft delete, and
+    // whether this folder was the delete root (`true`) vs. a cascade descendant (`false`). LOCAL-ONLY.
+    val deletionGroupId: String? = null,
+    @ColumnInfo(defaultValue = "0") val deletedDirectly: Boolean = false,
 )
 
 @Entity(

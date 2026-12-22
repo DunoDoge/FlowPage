@@ -90,6 +90,54 @@ internal abstract class BookmarkDao {
     @Query("UPDATE bookmarks SET folderId = NULL, rev = rev + 1, modifiedAt = :now WHERE folderId = :folderId")
     abstract suspend fun detachFromFolder(folderId: String, now: Long)
 
+    /** Live (not trashed) bookmarks filed directly in any of [folderIds] — the members of a delete subtree. */
+    @Query("SELECT * FROM bookmarks WHERE deletedAt IS NULL AND folderId IN (:folderIds)")
+    abstract suspend fun liveInFolders(folderIds: List<String>): List<BookmarkEntity>
+
+    /** All trashed bookmarks that belong to one delete group (D11 group restore/purge). */
+    @Query("SELECT * FROM bookmarks WHERE deletionGroupId = :groupId")
+    abstract suspend fun byDeletionGroup(groupId: String): List<BookmarkEntity>
+
+    /** Every soft-deleted bookmark (any retention age), for "empty recycle bin" (task 6.3 / L25). */
+    @Query("SELECT * FROM bookmarks WHERE deletedAt IS NOT NULL")
+    abstract suspend fun trashedAll(): List<BookmarkEntity>
+
+    /**
+     * Soft-delete bookmarks into a recycle-bin group (D11). Writes the deletion columns that the
+     * foundation [update] deliberately leaves untouched, so a plain foundation update can never move an
+     * entity between delete groups. `deletedDirectly` marks direct user deletes vs. cascade members.
+     */
+    @Query(
+        "UPDATE bookmarks SET deletedAt = :deletedAt, purgeAfter = :purgeAfter, " +
+            "deletionGroupId = :deletionGroupId, deletedDirectly = :deletedDirectly, " +
+            "rev = :rev, modifiedAt = :modifiedAt WHERE id = :id",
+    )
+    abstract suspend fun updateDeletionState(
+        id: String,
+        deletedAt: Long,
+        purgeAfter: Long,
+        deletionGroupId: String,
+        deletedDirectly: Boolean,
+        rev: Long,
+        modifiedAt: Long,
+    )
+
+    /**
+     * Restores a bookmark out of the recycle bin: clears the deletion columns and re-files it under
+     * [folderId] (the caller has already resolved the folder; `null` = root). Tag/star/archive/read
+     * state is intentionally untouched so restore preserves them (D11).
+     */
+    @Query(
+        "UPDATE bookmarks SET folderId = :folderId, deletedAt = NULL, purgeAfter = NULL, " +
+            "deletionGroupId = NULL, deletedDirectly = 0, rev = :rev, modifiedAt = :modifiedAt WHERE id = :id",
+    )
+    abstract suspend fun restoreDeletionState(
+        id: String,
+        folderId: String?,
+        rev: Long,
+        modifiedAt: Long,
+    )
+
     /** Expired soft-deleted rows eligible for permanent purge (30-day retention boundary). */
     @Query("SELECT * FROM bookmarks WHERE deletedAt IS NOT NULL AND purgeAfter IS NOT NULL AND purgeAfter <= :now")
     abstract suspend fun expired(now: Long): List<BookmarkEntity>

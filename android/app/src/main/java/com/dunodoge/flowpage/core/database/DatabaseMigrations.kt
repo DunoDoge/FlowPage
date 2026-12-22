@@ -109,5 +109,27 @@ internal object DatabaseMigrations {
         }
     }
 
-    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+    /**
+     * v4 -> v5: deletion-group recycle-bin metadata (design D11 / task 6.3). Purely additive LOCAL-ONLY
+     * columns + indexes:
+     * - `folders.deletionGroupId` / `folders.deletedDirectly`: which delete operation removed a folder and
+     *   whether it was the delete root vs. a cascade descendant, so an entire deleted subtree restores as
+     *   a group. `bookmarks` already carries the same two columns since v2.
+     * - Indexes on both `deletionGroupId` columns so group restore/purge reads by group id are index scans.
+     * No row is rewritten (existing folders default to `NULL`/`0`, i.e. "not in a deletion group").
+     */
+    val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `folders` ADD COLUMN `deletionGroupId` TEXT")
+            db.execSQL("ALTER TABLE `folders` ADD COLUMN `deletedDirectly` INTEGER NOT NULL DEFAULT 0")
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_folders_deletionGroupId` ON `folders` (`deletionGroupId`)",
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_bookmarks_deletionGroupId` ON `bookmarks` (`deletionGroupId`)",
+            )
+        }
+    }
+
+    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
 }
