@@ -17,6 +17,7 @@ import com.dunodoge.flowpage.core.model.TagId
 import com.dunodoge.flowpage.core.model.WriterId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Entity<->model mapping, including the root-level `parentKey` sentinel (design 3.2). */
@@ -75,6 +76,35 @@ class EntityMappersTest {
             purgeAfter = null,
         )
         assertEquals(model, model.toEntity().toModel())
+    }
+
+    /**
+     * Regression (6.3 fix): the D11 recycle-bin metadata must survive entity<->model mapping. A missing
+     * `deletionGroupId`/`deletedDirectly` mapping made a bookmark read back from Room report a null group
+     * id even though deleteFolderTree persisted it.
+     */
+    @Test
+    fun bookmarkRoundTripPreservesDeletionGroupMetadata() {
+        val model = Bookmark(
+            id = BookmarkId("bm-2"),
+            url = NormalizedUrl.requireValid("https://example.com/b"),
+            title = "Grouped",
+            folderId = FolderId("folder-1"),
+            rev = 4,
+            modifiedAt = 400,
+            writerId = writer,
+            deletedAt = 410,
+            purgeAfter = 420,
+            deletionGroupId = "group-id-6",
+            deletedDirectly = true,
+        )
+        val entity = model.toEntity()
+        assertEquals("group-id-6", entity.deletionGroupId)
+        assertTrue(entity.deletedDirectly)
+        val restored = entity.toModel()
+        assertEquals("group-id-6", restored.deletionGroupId)
+        assertTrue(restored.deletedDirectly)
+        assertEquals(model, restored)
     }
 
     @Test

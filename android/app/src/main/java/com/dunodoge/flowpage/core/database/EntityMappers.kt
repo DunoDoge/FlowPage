@@ -28,6 +28,11 @@ internal fun BookmarkEntity.toModel(): Bookmark = Bookmark(
     writerId = WriterId(writerId),
     deletedAt = deletedAt,
     purgeAfter = purgeAfter,
+    // Recycle-bin group metadata (D11) must survive the entity->model boundary: without these two lines
+    // a bookmark read back from Room reports `deletionGroupId = null` even though the row carries the
+    // delete-group id (this is exactly the "member group id is null after deleteFolderTree" defect).
+    deletionGroupId = deletionGroupId,
+    deletedDirectly = deletedDirectly,
     createdAt = createdAt,
     domainSortKey = domainSortKey,
 )
@@ -42,6 +47,8 @@ internal fun Bookmark.toEntity(): BookmarkEntity = BookmarkEntity(
     writerId = writerId.value,
     deletedAt = deletedAt,
     purgeAfter = purgeAfter,
+    deletionGroupId = deletionGroupId,
+    deletedDirectly = deletedDirectly,
     createdAt = createdAt,
     domainSortKey = domainSortKey,
 )
