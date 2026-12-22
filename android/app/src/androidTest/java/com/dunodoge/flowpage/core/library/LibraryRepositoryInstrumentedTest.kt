@@ -236,4 +236,56 @@ class LibraryRepositoryInstrumentedTest {
         assertTrue(authorized.saveBookmark(draft("https://example.com/b"), nextOp(), source = WriteSource.REMOTE_SYNC) is AppResult.Success)
         assertEquals(2, database.outboxDao().all().size)
     }
+
+    @Test
+    fun folderTreeCountsIncludeDescendantsButFilterShowsOnlyDirect() = runBlocking {
+        val a = repository.createFolder(CreateFolderCommand("A", null), nextOp()).getOrNull()!!
+        val b = repository.createFolder(CreateFolderCommand("B", a.id), nextOp()).getOrNull()!!
+        val c = repository.createFolder(CreateFolderCommand("C", b.id), nextOp()).getOrNull()!!
+
+        // A direct 2, B direct 3, C direct 1 -> subtree counts A=6, B=4, C=1.
+        repeat(2) { repository.saveBookmark(draft("https://example.com/a/$it", folderId = a.id), nextOp()) }
+        repeat(3) { repository.saveBookmark(draft("https://example.com/b/$it", folderId = b.id), nextOp()) }
+        repository.saveBookmark(draft("https://example.com/c/0", folderId = c.id), nextOp())
+
+        val counts = repository.observeFolders().first().associate { it.folder.name to it.subtreeBookmarkCount }
+        assertEquals(6, counts.getValue("A"))
+        assertEquals(4, counts.getValue("B"))
+        assertEquals(1, counts.getValue("C"))
+
+        // Clicking A filters only its OWN direct members (2), never the descendant members (L16/L17).
+        val directA = repository.observeBookmarks(LibraryQuery(filter = LibraryFilter.ALL, folderId = a.id)).first()
+        assertEquals(2, directA.size)
+    }
+
+    @Test
+    fun legalFolderMoveRefreshesTreeImmediately() = runBlocking {
+        val a = repository.createFolder(CreateFolderCommand("A", null), nextOp()).getOrNull()!!
+        val b = repository.createFolder(CreateFolderCommand("B", null), nextOp()).getOrNull()!!
+        // Initially both roots; moving B under A must show B at depth 1 in the next committed read.
+        assertTrue(repository.moveFolder(MoveFolderCommand(b.id, a.id), nextOp()) is AppResult.Success)
+        val tree = repository.observeFolders().first()
+        assertEquals(listOf("A", "B"), tree.map { it.folder.name })
+        assertEquals(listOf(0, 1), tree.map { it.depth })
+    }
+
+    @Test
+    fun invalidFolderMoveKeepsTreeAndMembersUnchanged() = runBlocking {
+        val a = repository.createFolder(CreateFolderCommand("A", null), nextOp()).getOrNull()!!
+        val b = repository.createFolder(CreateFolderCommand("B", a.id), nextOp()).getOrNull()!!
+        val id = createdId(repository.saveBookmark(draft("https://example.com/k", folderId = b.id), nextOp()))
+
+        val before = repository.observeFolders().first().map { it.folder.id to it.folder.parentId }
+        // A into its own descendant B -> cycle, rejected with zero tree/member change.
+        val result = repository.moveFolder(MoveFolderCommand(a.id, b.id), nextOp())
+        assertTrue(result is AppResult.Failure)
+        assertEquals(AppErrorCode.FOLDER_CYCLE, (result as AppResult.Failure).error.code)
+
+        val after = repository.observeFolders().first().map { it.folder.id to it.folder.parentId }
+        assertEquals(before, after)
+        assertEquals(
+            b.id,
+            repository.observeBookmark(com.dunodoge.flowpage.core.model.BookmarkId(id)).first()!!.folderId,
+        )
+    }
 }

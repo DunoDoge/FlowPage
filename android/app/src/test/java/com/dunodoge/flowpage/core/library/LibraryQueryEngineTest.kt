@@ -125,6 +125,22 @@ class LibraryQueryEngineTest {
     }
 
     @Test
+    fun folderFilterShowsOnlyDirectMembersNotDescendants() {
+        // A bookmark filed directly in `parent` is shown; one filed in a CHILD folder is not, so
+        // filtering by a folder never leaks descendant members into its own list (L16 direct-only).
+        val parent = FolderId("parent")
+        val child = FolderId("child")
+        val direct = row("dir1", "Direct", "https://x.example/1", parent, ReadState.UNREAD, false, false, false)
+        val nested = row("deep1", "Nested", "https://x.example/2", child, ReadState.UNREAD, false, false, false)
+        val result = LibraryQueryEngine.select(
+            listOf(direct, nested),
+            emptyMap(),
+            LibraryQuery(filter = LibraryFilter.ALL, folderId = parent),
+        )
+        assertEquals(listOf("dir1"), result.map { it.id })
+    }
+
+    @Test
     fun tagFilterMatchesAssociation() {
         assertEquals(listOf("b1"), ids(LibraryQuery(filter = LibraryFilter.ALL, tagId = workTag)))
     }

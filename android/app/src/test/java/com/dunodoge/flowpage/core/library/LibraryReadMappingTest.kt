@@ -86,6 +86,18 @@ class LibraryReadMappingTest {
     }
 
     @Test
+    fun treeNodesCarryWholeSubtreeBookmarkCounts() {
+        val entities = listOf(
+            folder("p", ROOT_PARENT_KEY, "P"),
+            folder("c", "p", "C"),
+        )
+        // p direct 3 + c direct 5 -> p shows 8 (includes descendant), c shows 5.
+        val nodes = buildFolderTree(entities, directCounts = mapOf("p" to 3, "c" to 5))
+        assertEquals(listOf("p", "c"), nodes.map { it.folder.id.value })
+        assertEquals(listOf(8, 5), nodes.map { it.subtreeBookmarkCount })
+    }
+
+    @Test
     fun sortsByLatestEarliestTitleAndDomain() {
         val rows = listOf(
             bookmark("1", "https://b.com/x", 10, "banana"),
