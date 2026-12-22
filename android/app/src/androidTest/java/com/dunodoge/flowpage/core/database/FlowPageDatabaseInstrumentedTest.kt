@@ -73,19 +73,28 @@ class FlowPageDatabaseInstrumentedTest {
     }
 
     @Test
-    fun folderNameIsUniquePerParentIncludingSoftDeletedRows() = runBlocking {
+    fun folderNameKeyUniqueAcrossAllRowsButTrashFreesSlot() = runBlocking {
         val folderDao = database.folderDao()
         folderDao.insert(folder(id = "f1", parentKey = ROOT_PARENT_KEY, name = "Work"))
 
-        val softDeleted = folderDao.findById("f1")!!.copy(deletedAt = 5, purgeAfter = 5 + Retention.SOFT_DELETE_RETENTION_MILLIS)
-        folderDao.update(softDeleted)
-
+        // The raw (parentKey, nameKey) unique index still spans every row (two identical keys rejected).
         try {
-            folderDao.insert(folder(id = "f2", parentKey = ROOT_PARENT_KEY, name = "Work"))
-            fail("recycled-bucket name must still occupy the unique slot")
+            folderDao.insert(folder(id = "dup", parentKey = ROOT_PARENT_KEY, name = "Work"))
+            fail("(parentKey, nameKey) unique must reject a raw duplicate")
         } catch (expected: SQLiteConstraintException) {
-            // expected: (parentKey, nameKey) unique covers soft-deleted rows
+            // expected
         }
+
+        // D11: soft-deleting frees its name slot (the write layer rewrites nameKey on soft delete), so a
+        // fresh folder may reuse the name while the old one sits in the recycle bin.
+        val trashed = folderDao.findById("f1")!!.copy(
+            deletedAt = 5,
+            purgeAfter = 5 + Retention.SOFT_DELETE_RETENTION_MILLIS,
+            nameKey = "\u0000trash:f1",
+        )
+        folderDao.update(trashed)
+        folderDao.insert(folder(id = "f2", parentKey = ROOT_PARENT_KEY, name = "Work"))
+        assertEquals(2, folderDao.allFolders().count { it.name == "Work" })
     }
 
     @Test

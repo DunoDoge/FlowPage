@@ -36,7 +36,7 @@ import com.dunodoge.flowpage.core.model.Folder
 import com.dunodoge.flowpage.core.model.FolderId
 import com.dunodoge.flowpage.core.model.OperationId
 import com.dunodoge.flowpage.core.model.ReadState
-import com.dunodoge.flowpage.core.model.Retention
+
 import com.dunodoge.flowpage.core.model.Tag
 import com.dunodoge.flowpage.core.model.TagId
 import kotlinx.coroutines.flow.Flow
@@ -196,56 +196,27 @@ class FakeCollectionRepository(
         else -> null
     }
 
-    // ---- Folder delete / restore ---------------------------------------------------------------
+    // ---- Folder delete / restore / purge (D11) -------------------------------------------------
 
-    override suspend fun deleteFolderTree(id: FolderId, operationId: OperationId): AppResult<DeletePreview> {
-        val folders = inner.snapshotFolders()
-        folders.firstOrNull { it.id == id }
-            ?: return AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.SOFT_DELETE_FOLDER))
-        val subtree = collectSubtree(folders, id)
-        val subtreeIds = subtree.map { it.id }.toSet()
-        val members = inner.snapshotBookmarks().filter { it.folderId in subtreeIds && it.deletedAt == null }
-        val groupId = DeletionGroupId("group:${id.value}:${operationId.value}")
-        val now = System.currentTimeMillis()
-        members.forEach { member ->
-            inner.mutateBookmark(member.id) { it.copy(deletedAt = now, purgeAfter = now + Retention.SOFT_DELETE_RETENTION_MILLIS, deletionGroupId = groupId.value, deletedDirectly = false) }
-        }
-        subtree.forEach { folder ->
-            inner.mutateFolder(folder.id) { it.copy(deletedAt = now, purgeAfter = now + Retention.SOFT_DELETE_RETENTION_MILLIS) }
-        }
-        return AppResult.Success(
-            DeletePreview(
-                deletionGroupId = groupId,
-                rootFolderIds = setOf(id),
-                subtreeFolderIds = subtreeIds,
-                memberBookmarkIds = members.map { it.id }.toSet(),
-                affectedCount = members.size,
+    override suspend fun deleteFolderTree(id: FolderId, operationId: OperationId): AppResult<DeletePreview> =
+        inner.deleteFolderTreeInternal(id)
+            ?.let { AppResult.Success(it) }
+            ?: AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.SOFT_DELETE_FOLDER))
+
+    override suspend fun restoreDeletionGroup(command: RestoreCommand): AppResult<RestoreOutcome> =
+        AppResult.Success(
+            inner.restoreGroupInternal(
+                groupId = command.deletionGroupId.value,
+                bookmarkIds = command.bookmarkIds,
+                folderIds = command.folderIds,
             ),
         )
-    }
 
-    override suspend fun restoreDeletionGroup(command: RestoreCommand): AppResult<RestoreOutcome> {
-        val groupValue = command.deletionGroupId.value
-        val targets = inner.snapshotBookmarks().filter {
-            it.deletionGroupId == groupValue && (command.bookmarkIds.isEmpty() || it.id in command.bookmarkIds)
-        }
-        targets.forEach { bookmark ->
-            inner.mutateBookmark(bookmark.id) { it.copy(deletedAt = null, purgeAfter = null, deletionGroupId = null, deletedDirectly = false) }
-        }
-        val restoredFolders = LinkedHashSet<FolderId>()
-        command.folderIds.forEach { folderId ->
-            if (inner.mutateFolder(folderId) { it.copy(deletedAt = null, purgeAfter = null) } != null) {
-                restoredFolders += folderId
-            }
-        }
-        return AppResult.Success(
-            RestoreOutcome(
-                restoredBookmarkIds = targets.map { it.id }.toSet(),
-                restoredFolderIds = restoredFolders,
-                conflicts = emptyList(),
-            ),
-        )
-    }
+    override suspend fun purgeDeletionGroup(groupId: DeletionGroupId, operationId: OperationId): AppResult<Int> =
+        AppResult.Success(inner.purgeGroupInternal(groupId.value))
+
+    override suspend fun emptyTrash(operationId: OperationId): AppResult<Int> =
+        AppResult.Success(inner.emptyTrashInternal())
 
     // ---- Tag management ------------------------------------------------------------------------
 
@@ -297,18 +268,4 @@ class FakeCollectionRepository(
         LibraryFilter.TRASH -> row.deletedAt != null
     }
 
-    private fun collectSubtree(folders: List<Folder>, root: FolderId): List<Folder> {
-        val byParent = folders.groupBy { it.parentId }
-        val result = ArrayList<Folder>()
-        val queue = ArrayDeque<FolderId>()
-        queue.add(root)
-        val visited = HashSet<FolderId>()
-        while (queue.isNotEmpty()) {
-            val current = queue.removeFirst()
-            if (!visited.add(current)) continue
-            folders.firstOrNull { it.id == current }?.let { result += it }
-            byParent[current].orEmpty().forEach { child -> queue.add(child.id) }
-        }
-        return result
-    }
 }

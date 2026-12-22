@@ -98,7 +98,7 @@ class LibraryRepositoryContractTest {
     }
 
     @Test
-    fun softDeleteFolderMovesMembersToRootWithoutCascade() = runTest {
+    fun softDeleteFolderRecyclesWholeSubtreeAsOneGroup() = runTest {
         val repo = FakeLibraryRepository()
         val folder = repo.createFolder(CreateFolderCommand("F", null), op("f")).requireSuccess()
         val created = repo.saveBookmark(
@@ -106,11 +106,14 @@ class LibraryRepositoryContractTest {
             op("b"),
         ).requireSuccess() as SaveBookmarkOutcome.Created
 
+        // D11 (supersedes B-06): deleting a folder recycles the folder AND its members into one group;
+        // members are NOT moved to root — they go to the recycle bin with the same deletion group id.
         repo.softDeleteFolder(folder.id, op("delf")).requireSuccess()
 
         val member = repo.peekBookmark(created.bookmark.id)!!
-        assertEquals(null, member.folderId)
-        assertEquals(false, member.isDeleted)
+        assertEquals(folder.id, member.folderId)
+        assertTrue(member.isDeleted)
+        assertEquals(member.deletionGroupId, repo.snapshotFolders().first { it.id == folder.id }.deletionGroupId)
     }
 
     @Test

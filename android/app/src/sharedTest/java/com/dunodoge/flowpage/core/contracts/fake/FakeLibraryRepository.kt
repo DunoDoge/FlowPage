@@ -6,6 +6,7 @@ import com.dunodoge.flowpage.core.contracts.BookmarkDraft
 import com.dunodoge.flowpage.core.contracts.BookmarkMetadataChange
 import com.dunodoge.flowpage.core.contracts.BookmarkSummary
 import com.dunodoge.flowpage.core.contracts.CreateFolderCommand
+import com.dunodoge.flowpage.core.contracts.DeletePreview
 import com.dunodoge.flowpage.core.contracts.ExistingBookmarkLocation
 import com.dunodoge.flowpage.core.contracts.FolderNode
 import com.dunodoge.flowpage.core.contracts.LibraryCounts
@@ -15,11 +16,15 @@ import com.dunodoge.flowpage.core.contracts.LibraryRepository
 import com.dunodoge.flowpage.core.contracts.MoveFolderCommand
 import com.dunodoge.flowpage.core.contracts.OperationKind
 import com.dunodoge.flowpage.core.contracts.RenameFolderCommand
+import com.dunodoge.flowpage.core.contracts.RestoreConflict
+import com.dunodoge.flowpage.core.contracts.RestoreConflictKind
+import com.dunodoge.flowpage.core.contracts.RestoreOutcome
 import com.dunodoge.flowpage.core.contracts.SaveBookmarkOutcome
 import com.dunodoge.flowpage.core.contracts.TagCount
 import com.dunodoge.flowpage.core.model.AppErrorCode
 import com.dunodoge.flowpage.core.model.Bookmark
 import com.dunodoge.flowpage.core.model.BookmarkId
+import com.dunodoge.flowpage.core.model.DeletionGroupId
 import com.dunodoge.flowpage.core.model.Folder
 import com.dunodoge.flowpage.core.model.FolderId
 import com.dunodoge.flowpage.core.model.NameKey
@@ -393,15 +398,11 @@ class FakeLibraryRepository : LibraryRepository {
     override suspend fun softDeleteFolder(id: FolderId, operationId: OperationId): AppResult<Unit> =
         idempotent(operationId) {
             consumeFailure()?.let { return@idempotent AppResult.Failure(it) }
-            val current = folders[id]
-                ?: return@idempotent AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.SOFT_DELETE_FOLDER))
-            val now = ++seq
-            folders[id] = current.copy(deletedAt = now, purgeAfter = now + Retention.SOFT_DELETE_RETENTION_MILLIS)
-            // B-06: members are not cascade-deleted; move their bookmarks to root to keep them visible.
-            bookmarks.values.filter { it.folderId == id }.forEach { member ->
-                bookmarks[member.id] = member.copy(folderId = null, rev = member.rev + 1, modifiedAt = ++seq)
+            if (deleteFolderTreeInternal(id) == null) {
+                return@idempotent AppResult.Failure(
+                    AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.SOFT_DELETE_FOLDER),
+                )
             }
-            touch()
             AppResult.Success(Unit)
         }
 
@@ -410,12 +411,200 @@ class FakeLibraryRepository : LibraryRepository {
             consumeFailure()?.let { return@idempotent AppResult.Failure(it) }
             val current = folders[id]
                 ?: return@idempotent AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.RESTORE_FOLDER))
-            val parent = current.parentId
-            val restoredParent = if (parent != null && folders[parent]?.deletedAt != null) null else parent
-            folders[id] = current.copy(parentId = restoredParent, deletedAt = null, purgeAfter = null)
-            touch()
+            if (current.deletedAt == null) {
+                return@idempotent AppResult.Success(Unit) // already live
+            }
+            val groupId = current.deletionGroupId
+            val outcome = if (groupId != null) {
+                restoreGroupInternal(groupId, emptySet(), emptySet())
+            } else {
+                restoreSingleFolderInternal(current)
+            }
+            if (outcome.conflicts.isNotEmpty()) {
+                return@idempotent AppResult.Failure(AppError(AppErrorCode.FOLDER_NAME_CONFLICT, OperationKind.RESTORE_FOLDER))
+            }
             AppResult.Success(Unit)
         }
+
+    // ---- Deletion-group helpers (D11) — one implementation reused by the collection fake ----------
+
+    /** Live subtree (root + live descendants) rooted at [rootId], breadth-first, cycle-guarded. */
+    private fun liveSubtree(rootId: FolderId): List<Folder> {
+        val result = ArrayList<Folder>()
+        val visited = HashSet<FolderId>()
+        val queue = ArrayDeque<FolderId>()
+        queue.add(rootId)
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            if (!visited.add(current)) continue
+            val folder = folders[current] ?: continue
+            if (folder.deletedAt != null) continue
+            result += folder
+            folders.values.filter { it.parentId == current && it.deletedAt == null }.forEach { queue.add(it.id) }
+        }
+        return result
+    }
+
+    /** Soft-deletes the whole subtree + members as one delete group; returns the preview or null when the root is gone. */
+    fun deleteFolderTreeInternal(id: FolderId): DeletePreview? {
+        folders[id]?.takeIf { it.deletedAt == null } ?: return null
+        val subtree = liveSubtree(id)
+        val subtreeIds = subtree.map { it.id }.toSet()
+        val members = bookmarks.values.filter { it.folderId in subtreeIds && it.deletedAt == null }
+        val groupId = DeletionGroupId("group-${++seq}")
+        val now = ++seq
+        val purgeAfter = now + Retention.SOFT_DELETE_RETENTION_MILLIS
+        subtree.forEach { folder ->
+            folders[folder.id] = folder.copy(
+                deletedAt = now,
+                purgeAfter = purgeAfter,
+                deletionGroupId = groupId.value,
+                deletedDirectly = folder.id == id,
+                // D11: a trashed folder frees its same-parent name slot so a fresh folder may reuse the name.
+                nameKey = "\u0000trash:${folder.id.value}",
+                rev = folder.rev + 1,
+                modifiedAt = now,
+            )
+        }
+        members.forEach { member ->
+            bookmarks[member.id] = member.copy(
+                deletedAt = now,
+                purgeAfter = purgeAfter,
+                deletionGroupId = groupId.value,
+                deletedDirectly = false,
+                rev = member.rev + 1,
+                modifiedAt = now,
+            )
+        }
+        touch()
+        return DeletePreview(groupId, setOf(id), subtreeIds, members.map { it.id }.toSet(), members.size)
+    }
+
+    /** Restores a group whole or narrowed to selected members; conflicts abort with zero change. */
+    fun restoreGroupInternal(
+        groupId: String,
+        bookmarkIds: Set<BookmarkId>,
+        folderIds: Set<FolderId>,
+    ): RestoreOutcome {
+        val groupFolders = folders.values.filter { it.deletionGroupId == groupId && it.deletedAt != null }
+        val groupBookmarks = bookmarks.values.filter { it.deletionGroupId == groupId && it.deletedAt != null }
+        val bookmarksToRestore = if (bookmarkIds.isEmpty()) groupBookmarks else groupBookmarks.filter { it.id in bookmarkIds }
+        val foldersToRestore: Map<FolderId, Folder> = when {
+            folderIds.isNotEmpty() -> groupFolders.filter { it.id in folderIds }.associateBy { it.id }
+            bookmarkIds.isEmpty() -> groupFolders.associateBy { it.id }
+            else -> {
+                val needed = LinkedHashSet<FolderId>()
+                for (bookmark in bookmarksToRestore) {
+                    var current = bookmark.folderId
+                    val visited = HashSet<FolderId>()
+                    while (current != null && visited.add(current)) {
+                        val folder = folders[current] ?: break
+                        if (folder.deletedAt == null) break
+                        if (folder.deletionGroupId != groupId) break
+                        needed += folder.id
+                        current = folder.parentId
+                    }
+                }
+                groupFolders.filter { it.id in needed }.associateBy { it.id }
+            }
+        }
+        if (foldersToRestore.isEmpty() && bookmarksToRestore.isEmpty()) {
+            return RestoreOutcome(emptySet(), emptySet(), emptyList())
+        }
+        val liveIds = folders.values.filter { it.deletedAt == null }.map { it.id }.toSet()
+        val liveOrRestoring = liveIds + foldersToRestore.keys
+        val conflicts = ArrayList<RestoreConflict>()
+        val plannedParent = HashMap<FolderId, FolderId?>()
+        for (folder in foldersToRestore.values) {
+            val parent = if (folder.parentId == null || folder.parentId in liveOrRestoring) folder.parentId else null
+            plannedParent[folder.id] = parent
+            val nameKey = NameKey.of(folder.name)
+            val clash = folders.values.any {
+                it.id != folder.id && it.deletedAt == null && it.parentId == parent && it.nameKey == nameKey
+            }
+            if (clash) conflicts += RestoreConflict(RestoreConflictKind.FOLDER_NAME_CONFLICT, folder.id.value, folder.name)
+        }
+        if (conflicts.isNotEmpty()) return RestoreOutcome(emptySet(), emptySet(), conflicts)
+        val now = ++seq
+        for (folder in foldersToRestore.values) {
+            folders[folder.id] = folder.copy(
+                parentId = plannedParent.getValue(folder.id),
+                nameKey = NameKey.of(folder.name),
+                deletedAt = null,
+                purgeAfter = null,
+                deletionGroupId = null,
+                deletedDirectly = false,
+                rev = folder.rev + 1,
+                modifiedAt = now,
+            )
+        }
+        val liveAfter = liveIds + foldersToRestore.keys
+        val restored = LinkedHashSet<BookmarkId>()
+        for (bookmark in bookmarksToRestore) {
+            val effectiveFolder = if (bookmark.folderId != null && bookmark.folderId in liveAfter) bookmark.folderId else null
+            bookmarks[bookmark.id] = bookmark.copy(
+                folderId = effectiveFolder,
+                deletedAt = null,
+                purgeAfter = null,
+                deletionGroupId = null,
+                deletedDirectly = false,
+                rev = bookmark.rev + 1,
+                modifiedAt = now,
+            )
+            restored += bookmark.id
+        }
+        touch()
+        return RestoreOutcome(restored, foldersToRestore.keys, emptyList())
+    }
+
+    /** Legacy single-folder restore (no group): keep parent when usable, else root; report a live-sibling clash. */
+    private fun restoreSingleFolderInternal(current: Folder): RestoreOutcome {
+        val liveIds = folders.values.filter { it.deletedAt == null }.map { it.id }.toSet()
+        val parent = if (current.parentId == null || current.parentId in liveIds) current.parentId else null
+        val nameKey = NameKey.of(current.name)
+        val clash = folders.values.any {
+            it.id != current.id && it.deletedAt == null && it.parentId == parent && it.nameKey == nameKey
+        }
+        if (clash) {
+            return RestoreOutcome(
+                emptySet(),
+                emptySet(),
+                listOf(RestoreConflict(RestoreConflictKind.FOLDER_NAME_CONFLICT, current.id.value, current.name)),
+            )
+        }
+        folders[current.id] = current.copy(
+            parentId = parent,
+            nameKey = nameKey,
+            deletedAt = null,
+            purgeAfter = null,
+            deletionGroupId = null,
+            deletedDirectly = false,
+            rev = current.rev + 1,
+            modifiedAt = ++seq,
+        )
+        touch()
+        return RestoreOutcome(emptySet(), setOf(current.id), emptyList())
+    }
+
+    /** Permanently deletes a whole delete group from the fake store; returns rows removed. */
+    fun purgeGroupInternal(groupId: String): Int {
+        val members = bookmarks.values.filter { it.deletionGroupId == groupId }
+        val groupFolders = folders.values.filter { it.deletionGroupId == groupId }
+        members.forEach { bookmarks.remove(it.id); bookmarkTags.remove(it.id) }
+        groupFolders.forEach { folders.remove(it.id) }
+        if (members.isNotEmpty() || groupFolders.isNotEmpty()) touch()
+        return members.size + groupFolders.size
+    }
+
+    /** Permanently deletes every trashed row from the fake store; returns rows removed. */
+    fun emptyTrashInternal(): Int {
+        val members = bookmarks.values.filter { it.deletedAt != null }
+        val trashedFolders = folders.values.filter { it.deletedAt != null }
+        members.forEach { bookmarks.remove(it.id); bookmarkTags.remove(it.id) }
+        trashedFolders.forEach { folders.remove(it.id) }
+        if (members.isNotEmpty() || trashedFolders.isNotEmpty()) touch()
+        return members.size + trashedFolders.size
+    }
 
     /** Test helper: current committed bookmark count (including soft-deleted). */
     fun committedBookmarkCount(): Int = bookmarks.size

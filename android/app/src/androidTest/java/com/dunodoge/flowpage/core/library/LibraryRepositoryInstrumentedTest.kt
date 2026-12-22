@@ -151,15 +151,20 @@ class LibraryRepositoryInstrumentedTest {
     }
 
     @Test
-    fun softDeleteFolderMovesMembersToRootWithoutCascade() = runBlocking {
+    fun deleteFolderTreeRecyclesSubtreeAndMembersIntoOneGroup() = runBlocking {
         val folder = repository.createFolder(CreateFolderCommand("F", null), nextOp()).getOrNull()!!
         val id = createdId(repository.saveBookmark(draft("https://example.com/a", folderId = folder.id), nextOp()))
 
-        repository.softDeleteFolder(folder.id, nextOp())
+        // D11 (supersedes B-06): deleting a folder recycles the folder + its member into one delete group;
+        // the member stays linked to the folder (in the recycle bin), it is NOT moved to root.
+        val preview = repository.deleteFolderTree(folder.id, nextOp()).getOrNull()!!
+        assertEquals(setOf(folder.id), preview.subtreeFolderIds)
+        assertEquals(setOf(com.dunodoge.flowpage.core.model.BookmarkId(id)), preview.memberBookmarkIds)
 
         val bookmark = repository.observeBookmark(com.dunodoge.flowpage.core.model.BookmarkId(id)).first()!!
-        assertNull(bookmark.folderId)
-        assertNull(bookmark.deletedAt)
+        assertEquals(folder.id, bookmark.folderId)
+        assertTrue(bookmark.deletedAt != null)
+        assertEquals(preview.deletionGroupId.value, bookmark.deletionGroupId)
         assertTrue(repository.observeFolders().first().isEmpty())
     }
 

@@ -210,4 +210,59 @@ class DatabaseMigrationTest {
         }
         migrated.close()
     }
+
+    @Test
+    fun exportedSchemaValidatesAtVersionFive() {
+        helper.createDatabase(testDatabaseName, 1).close()
+        helper.runMigrationsAndValidate(
+            testDatabaseName,
+            5,
+            true,
+            DatabaseMigrations.MIGRATION_1_2,
+            DatabaseMigrations.MIGRATION_2_3,
+            DatabaseMigrations.MIGRATION_3_4,
+            DatabaseMigrations.MIGRATION_4_5,
+        ).close()
+    }
+
+    /**
+     * v4 -> v5 additive migration (task 6.3 / D11): folder rows keep their data and gain the deletion-group
+     * columns with defaults (NULL / 0 = "not in a group"); the group-id indexes exist on both tables.
+     */
+    @Test
+    fun migratesVersion4ToVersion5AddsDeletionGroupColumnsAndIndexes() {
+        val db = helper.createDatabase(testDatabaseName, 4)
+        db.execSQL(
+            "INSERT INTO folders (id, parentKey, name, nameKey, rev, modifiedAt, writerId, deletedAt, purgeAfter) " +
+                "VALUES ('f1', '__fp_root_parent__', 'Work', 'work', 1, 1, 'writer', NULL, NULL)",
+        )
+        db.execSQL(
+            "INSERT INTO bookmarks (id, url, title, folderId, rev, modifiedAt, writerId, deletedAt, purgeAfter) " +
+                "VALUES ('b1', 'https://example.com/a', 'A', 'f1', 1, 1, 'writer', NULL, NULL)",
+        )
+        db.close()
+
+        val migrated = helper.runMigrationsAndValidate(testDatabaseName, 5, true, DatabaseMigrations.MIGRATION_4_5)
+
+        migrated.query(
+            "SELECT name, nameKey, deletionGroupId, deletedDirectly FROM folders WHERE id = 'f1'",
+        ).use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("Work", c.getString(0))
+            assertEquals("work", c.getString(1))
+            assertTrue(c.isNull(2))
+            assertEquals(0, c.getInt(3))
+        }
+        val folderIndexes = mutableSetOf<String>()
+        migrated.query(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'folders'",
+        ).use { c -> while (c.moveToNext()) folderIndexes += c.getString(0) }
+        assertTrue(folderIndexes.contains("index_folders_deletionGroupId"))
+        val bookmarkIndexes = mutableSetOf<String>()
+        migrated.query(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'bookmarks'",
+        ).use { c -> while (c.moveToNext()) bookmarkIndexes += c.getString(0) }
+        assertTrue(bookmarkIndexes.contains("index_bookmarks_deletionGroupId"))
+        migrated.close()
+    }
 }
