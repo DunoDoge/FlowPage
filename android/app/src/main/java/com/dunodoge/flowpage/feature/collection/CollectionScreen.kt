@@ -9,6 +9,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -455,6 +457,7 @@ fun CollectionScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BatchSelectionBar(
     count: Int,
@@ -495,9 +498,13 @@ private fun BatchSelectionBar(
                 )
             }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .testTag("collection.batchActions"),
             horizontalArrangement = Arrangement.spacedBy(AppTheme.spacing.sm),
+            verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.xs),
         ) {
             actions.forEach { spec ->
                 AppTextButton(

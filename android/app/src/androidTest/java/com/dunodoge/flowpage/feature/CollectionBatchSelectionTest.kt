@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.paging.PagingData
 import androidx.paging.compose.collectAsLazyPagingItems
@@ -147,14 +148,15 @@ class CollectionBatchSelectionTest {
         render()
         composeTestRule.onNodeWithTag("collection.row.b1").performTouchInput { longClick() }
         composeTestRule.onNodeWithTag("collection.batch.MOVE").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("collection.batch.DELETE").assertIsDisplayed()
+        // On a narrow viewport the action row wraps; scroll to the last action before asserting.
+        composeTestRule.onNodeWithTag("collection.batch.DELETE").performScrollTo().assertIsDisplayed()
     }
 
     @Test
     fun cancellingDeleteConfirmationKeepsSelection() {
         render()
         composeTestRule.onNodeWithTag("collection.row.b1").performTouchInput { longClick() }
-        composeTestRule.onNodeWithTag("collection.batch.DELETE").performClick()
+        composeTestRule.onNodeWithTag("collection.batch.DELETE").performScrollTo().performClick()
         composeTestRule.onNodeWithTag("collection.batchCancel").assertIsDisplayed()
         composeTestRule.onNodeWithTag("collection.batchCancel").performClick()
         composeTestRule.onNodeWithTag("collection.selectionBar").assertIsDisplayed()
