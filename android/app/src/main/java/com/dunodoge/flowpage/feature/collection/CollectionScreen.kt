@@ -478,7 +478,7 @@ fun CollectionScreen(
             Spacer(modifier = Modifier.weight(1f))
             if (counts != null) {
                 Text(
-                    text = "${counts.bookmarkCount} 条 · 回收站 ${counts.trashedCount}",
+                    text = "${counts.bookmarkCount} 条",
                     style = AppTheme.typography.labelSmall,
                     color = AppTheme.colors.contentMuted,
                     modifier = Modifier.testTag("collection.counts"),
@@ -637,7 +637,7 @@ fun CollectionScreen(
                     Text(
                         text = sortOrderLabel(order),
                         style = AppTheme.typography.bodyMedium,
-                        color = if (selected) AppTheme.colors.actionPrimary else AppTheme.colors.contentPrimary,
+                        color = if (selected) AppTheme.colors.contentPrimary else AppTheme.colors.contentSecondary,
                     )
                 }
             }
