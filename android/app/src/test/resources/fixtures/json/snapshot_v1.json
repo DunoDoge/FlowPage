@@ -1,6 +1,7 @@
 {
   "fixtureVersion": "1",
-  "description": "Snapshot document golden (design D13 / R01/R17): ordered text/list/quote + image + video + unknown block. Media fields must never enter text semantics; unknown block degrades to fallback text; order is preserved.",
+  "description": "Snapshot document golden (design D13 / R01/R17): ordered text/list/quote + image + video + unknown block, expressed in the authoritative FLOWPAGE-SNAPSHOT wire schema (see SnapshotParser KDoc). Consumed by reader contract tests as the 3.5 block-semantics golden; the parser's own I/O cases are snapshot_parse_*_v1. Media fields must never enter text semantics; unknown block degrades to fallback text; order is preserved.",
+  "format": "FLOWPAGE-SNAPSHOT",
   "schemaVersion": 1,
   "snapshotId": "snap-1",
   "bookmarkId": "bm-1",

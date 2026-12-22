@@ -1,6 +1,18 @@
 {
   "fixtureVersion": "1",
   "note": "Versioned golden fixtures for the foundation (B-05/B-06). Placeholder content only: all URLs use example.com, no real accounts, credentials, bodies or private data.",
+  "snapshotWire": {
+    "authority": "FLOWPAGE-SNAPSHOT JSON",
+    "format": "FLOWPAGE-SNAPSHOT",
+    "schemaVersion": 1,
+    "note": "SnapshotParser (core/reader) is the single authoritative reader of the structured snapshot wire. DefaultCaptureUseCase currently writes raw article plainText (no header/blocks), which the parser rejects; teaching capture to emit this structured wire is a prerequisite for 7.2 structured snapshot writing.",
+    "limits": {
+      "maxBytes": 8388608,
+      "maxBlocks": 5000,
+      "maxBlockChars": 200000,
+      "maxLinksPerBlock": 2000
+    }
+  },
   "entries": [
     { "id": "bookmark_v1", "file": "json/bookmark_v1.json", "kind": "envelope", "version": "1", "description": "Normal Bookmark envelope", "expected": "APPLY" },
     { "id": "folder_v1", "file": "json/folder_v1.json", "kind": "envelope", "version": "1", "description": "Normal Folder envelope", "expected": "APPLY" },
@@ -18,14 +30,15 @@
     { "id": "namekeys_v1", "file": "json/namekeys_v1.json", "kind": "namekeys", "version": "1", "description": "Folder/Tag nameKey trim+collapse+casefold", "expected": "NAMEKEY" },
     { "id": "intake_urls_v1", "file": "json/intake_urls_v1.json", "kind": "intake-urls", "version": "1", "description": "Explicit-scheme extraction boundary + canonical normalization (collection 3.3)", "expected": "EXTRACT_AND_NORMALIZE" },
     { "id": "library_query_v1", "file": "json/library_query_v1.json", "kind": "library-query", "version": "1", "description": "Smart-view/folder/tag/search/sort query fixtures (collection 3.4)", "expected": "QUERY_RESULTS" },
-    { "id": "snapshot_v1", "file": "json/snapshot_v1.json", "kind": "snapshot-document", "version": "1", "description": "Ordered text/list/quote + image/video + unknown snapshot blocks; media excluded from text semantics (collection 3.5)", "expected": "TEXT_ONLY" },
+    { "id": "snapshot_v1", "file": "json/snapshot_v1.json", "kind": "snapshot-document", "version": "1", "description": "Ordered text/list/quote + image/video + unknown snapshot blocks in the authoritative FLOWPAGE-SNAPSHOT wire; used as the 3.5 block-semantics golden (media excluded from text semantics)", "expected": "TEXT_ONLY" },
     { "id": "snapshot_parse_valid_v1", "file": "json/snapshot_parse_valid_v1.json", "kind": "snapshot-parse", "version": "1", "description": "Normal snapshot parse with all block types; media fields excluded from text (reader 7.1)", "expected": "TEXT_ONLY" },
     { "id": "snapshot_parse_unknown_v1", "file": "json/snapshot_parse_unknown_v1.json", "kind": "snapshot-parse", "version": "1", "description": "Unknown block degrades to verifiable fallback text else skipped, order preserved (reader 7.1)", "expected": "UNKNOWN_DEGRADE" },
     { "id": "snapshot_parse_corrupt_hash_v1", "file": "json/snapshot_parse_corrupt_hash_v1.json", "kind": "snapshot-parse", "version": "1", "description": "Declared contentHash cannot match real bytes so the whole document is corrupt (reader 7.1)", "expected": "SNAPSHOT_CORRUPT" },
     { "id": "snapshot_parse_truncated_v1", "file": "json/snapshot_parse_truncated_v1.json", "kind": "snapshot-parse", "version": "1", "description": "Truncated body is not valid JSON so the whole document is corrupt, no prefix shown (reader 7.1)", "expected": "SNAPSHOT_CORRUPT" },
     { "id": "snapshot_parse_future_version_v1", "file": "json/snapshot_parse_future_version_v1.json", "kind": "snapshot-parse", "version": "2", "description": "Future major schemaVersion=2 is unsupported, no prefix rendered (reader 7.1)", "expected": "UNSUPPORTED_SCHEMA" },
-    { "id": "snapshot_parse_links_v1", "file": "json/snapshot_parse_links_v1.json", "kind": "snapshot-parse", "version": "1", "description": "Codepoint-safe link ranges; invalid/overlapping/out-of-range dropped, text preserved (reader 7.1)", "expected": "CODEPOINT_SAFE_LINKS" },
+    { "id": "snapshot_parse_links_v1", "file": "json/snapshot_parse_links_v1.json", "kind": "snapshot-parse", "version": "1", "description": "Codepoint-safe link ranges; out-of-bounds/empty/codepoint-splitting ranges dropped, overlaps kept without special handling, text preserved (reader 7.1)", "expected": "CODEPOINT_SAFE_LINKS" },
     { "id": "snapshot_parse_media_words_v1", "file": "json/snapshot_parse_media_words_v1.json", "kind": "snapshot-parse", "version": "1", "description": "Media field sentinels never enter text body, char count or index (reader 7.1)", "expected": "MEDIA_EXCLUDED" },
+    { "id": "snapshot_parse_grapheme_v1", "file": "json/snapshot_parse_grapheme_v1.json", "kind": "snapshot-parse", "version": "1", "description": "Grapheme-safe link boundaries: ZWJ emoji ligature, VS16 emoji presentation and regional-indicator flags are not split (reader 7.1)", "expected": "GRAPHEME_SAFE_LINKS" },
     { "id": "import_preview_v1", "file": "json/import_preview_v1.json", "kind": "import-preview", "version": "1", "description": "Import preview count conservation + ignored markers + dangling refs (collection 3.6)", "expected": "CONSERVE" },
     { "id": "export_manifest_v1", "file": "json/export_manifest_v1.json", "kind": "export-manifest", "version": "1", "description": "Export manifest root-fallback disclosure + expected versions (collection 3.6)", "expected": "CONSERVE" },
     { "id": "share_lines_v1", "file": "json/share_lines_v1.json", "kind": "share-lines", "version": "1", "description": "Single empty-title fallback + batch single-line aggregation (collection 3.6)", "expected": "AGGREGATE" },
