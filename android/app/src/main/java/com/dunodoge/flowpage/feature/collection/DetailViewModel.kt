@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dunodoge.flowpage.core.contracts.AppError
 import com.dunodoge.flowpage.core.contracts.AppResult
+import com.dunodoge.flowpage.core.contracts.BookmarkTagReader
 import com.dunodoge.flowpage.core.contracts.DetailEdit
 import com.dunodoge.flowpage.core.contracts.DetailWriteRepository
 import com.dunodoge.flowpage.core.contracts.OperationKind
@@ -39,6 +40,12 @@ import java.util.UUID
 @OptIn(ExperimentalCoroutinesApi::class)
 class DetailViewModel(
     private val repository: DetailWriteRepository,
+    /**
+     * Reads the selected bookmark's CURRENT tag names so the detail editor can prefill them (task 6.8 B1 /
+     * L19 / L21). Derived from [repository] when it also supports [BookmarkTagReader] (the Room store does);
+     * a repository without it yields an empty prefill, which only affects the new tag input, never a write.
+     */
+    private val tagReader: BookmarkTagReader? = repository as? BookmarkTagReader,
 ) : ViewModel() {
 
     private data class Selection(val id: BookmarkId?, val generation: Long)
@@ -54,7 +61,7 @@ class DetailViewModel(
                 repository.observeBookmark(id)
                     .map { bookmark -> sel to bookmark }
                     .filter { (observed, _) -> observed == selection.value }
-                    .map { (observed, bookmark) -> toState(observed.generation, bookmark) }
+                    .map { (observed, bookmark) -> toState(observed.generation, bookmark, tagNamesFor(bookmark)) }
                     .onStart { emit(DetailState.Loading(sel.generation)) }
                     .catch { emit(DetailState.Unavailable) }
             }
@@ -100,10 +107,17 @@ class DetailViewModel(
         return action(id)
     }
 
-    private fun toState(generation: Long, bookmark: Bookmark?): DetailState = when {
+    private fun toState(generation: Long, bookmark: Bookmark?, tagNames: List<String>): DetailState = when {
         bookmark == null -> DetailState.Unavailable
         bookmark.deletedAt != null -> DetailState.Unavailable
-        else -> DetailState.Available(bookmark, generation)
+        else -> DetailState.Available(bookmark, generation, tagNames)
+    }
+
+    /** Current tag names for a usable bookmark (empty for absent/deleted); used to prefill the editor. */
+    private suspend fun tagNamesFor(bookmark: Bookmark?): List<String> {
+        if (bookmark == null || bookmark.deletedAt != null) return emptyList()
+        val reader = tagReader ?: return emptyList()
+        return runCatching { reader.tagNamesOf(bookmark.id) }.getOrDefault(emptyList())
     }
 
     private fun newOperationId(): OperationId = OperationId(UUID.randomUUID().toString())

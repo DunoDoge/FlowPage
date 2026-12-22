@@ -350,6 +350,16 @@ interface DetailWriteRepository : LibraryRepository {
     /** Explicit archive/unarchive (L23). LOCAL-ONLY: does not bump rev/modifiedAt or enqueue sync. */
     suspend fun setArchived(id: BookmarkId, archived: Boolean): AppResult<Unit>
 }
+
+/**
+ * Narrow additive read surface for a bookmark's current tag names (task 6.8 B1 / L19 / L21). The detail
+ * screen prefills its tag editor from this so saving a title/note change alone never wipes the existing
+ * tag set. Declared separately from the write contracts so unrelated fakes need not implement it; the
+ * Room-backed repository implements it. Read-only; no schema change.
+ */
+interface BookmarkTagReader {
+    suspend fun tagNamesOf(bookmarkId: BookmarkId): List<String>
+}
 /**
  * Narrow batch-write surface (task 6.6 / L14 / L15). Exposes ONLY the batch command so the collection
  * ViewModel depends on the minimum it needs and can hide the batch entry when it is absent (L31).

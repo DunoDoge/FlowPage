@@ -10,6 +10,8 @@ import com.dunodoge.flowpage.core.model.Bookmark
  * - [Loading]: a selection is being resolved (generation tagged so stale loads can be ignored).
  * - [Available]: a normal bookmark with its current business state; ordinary star/read/archive changes
  *   update this object in place and never vacate it (L23/L26). [selectionGeneration] guards stale results.
+ *   [tagNames] carries the bookmark's CURRENT tag names so the editor can prefill them — saving a
+ *   title/note change alone must never resend an empty tag set and wipe existing tags (L19/L21).
  */
 sealed interface DetailState {
 
@@ -17,5 +19,9 @@ sealed interface DetailState {
 
     data class Loading(val generation: Long) : DetailState
 
-    data class Available(val bookmark: Bookmark, val selectionGeneration: Long) : DetailState
+    data class Available(
+        val bookmark: Bookmark,
+        val selectionGeneration: Long,
+        val tagNames: List<String> = emptyList(),
+    ) : DetailState
 }

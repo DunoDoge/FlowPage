@@ -8,6 +8,7 @@ import com.dunodoge.flowpage.core.contracts.BatchWriteRepository
 import com.dunodoge.flowpage.core.contracts.BookmarkDraft
 import com.dunodoge.flowpage.core.contracts.BookmarkMetadataChange
 import com.dunodoge.flowpage.core.contracts.BookmarkSummary
+import com.dunodoge.flowpage.core.contracts.BookmarkTagReader
 import com.dunodoge.flowpage.core.contracts.CreateFolderCommand
 import com.dunodoge.flowpage.core.contracts.DeletePreview
 import com.dunodoge.flowpage.core.contracts.DeletionGroupMember
@@ -73,7 +74,7 @@ import java.util.UUID
 class RoomLibraryRepository internal constructor(
     private val database: FlowPageDatabase,
     private val coordinator: LibraryWriteCoordinator,
-) : DetailWriteRepository, LibraryPagingFeed, BatchWriteRepository, OrganizerRepository {
+) : DetailWriteRepository, LibraryPagingFeed, BatchWriteRepository, OrganizerRepository, BookmarkTagReader {
 
     private val pagingStore: RoomKeysetPageStore by lazy { RoomKeysetPageStore(database) }
 
@@ -258,6 +259,10 @@ class RoomLibraryRepository internal constructor(
                 )
             }
         }
+
+    override suspend fun tagNamesOf(bookmarkId: BookmarkId): List<String> =
+        database.bookmarkTagDao().tagIdsOf(bookmarkId.value)
+            .mapNotNull { database.tagDao().findById(it)?.name }
 
     override fun observeDeletionGroups(): Flow<List<DeletionGroupSummary>> =
         combine(

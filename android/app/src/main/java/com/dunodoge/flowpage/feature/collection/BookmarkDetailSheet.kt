@@ -62,6 +62,7 @@ fun DetailScreen(
         is DetailState.Loading -> LoadingState()
         is DetailState.Available -> DetailForm(
             bookmark = state.bookmark,
+            tagNames = state.tagNames,
             folders = folders,
             busy = busy,
             message = message,
@@ -77,6 +78,7 @@ fun DetailScreen(
 @Composable
 private fun DetailForm(
     bookmark: Bookmark,
+    tagNames: List<String>,
     folders: List<FolderNode>,
     busy: Boolean,
     message: CollectionMessage?,
@@ -88,7 +90,7 @@ private fun DetailForm(
 ) {
     var title by rememberSaveable(bookmark.id.value) { mutableStateOf(bookmark.title) }
     var note by rememberSaveable(bookmark.id.value) { mutableStateOf(bookmark.note.orEmpty()) }
-    var tagsText by rememberSaveable(bookmark.id.value) { mutableStateOf("") }
+    var tagsText by rememberSaveable(bookmark.id.value) { mutableStateOf(tagNames.joinToString(", ")) }
     var folderIdValue by rememberSaveable(bookmark.id.value) { mutableStateOf(bookmark.folderId?.value) }
 
     Column(

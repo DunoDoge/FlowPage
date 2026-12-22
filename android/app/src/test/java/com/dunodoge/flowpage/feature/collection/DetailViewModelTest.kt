@@ -2,6 +2,7 @@ package com.dunodoge.flowpage.feature.collection
 
 import com.dunodoge.flowpage.core.contracts.AppError
 import com.dunodoge.flowpage.core.contracts.AppResult
+import com.dunodoge.flowpage.core.contracts.BookmarkTagReader
 import com.dunodoge.flowpage.core.contracts.DetailEdit
 import com.dunodoge.flowpage.core.contracts.DetailWriteRepository
 import com.dunodoge.flowpage.core.contracts.OperationKind
@@ -223,6 +224,26 @@ class DetailViewModelTest {
         assertTrue(state.bookmark.starred)
         assertTrue(state.bookmark.archived)
         assertEquals(ReadState.READ, state.bookmark.readState)
+    }
+
+    @Test
+    fun detailExposesCurrentTagNamesForPrefill() = runTest {
+        library.seedBookmark(bookmark("a", "A"))
+        // A repository that can report the bookmark's current tags lets the editor prefill them (B1 / L21),
+        // so a title-only save resends the same set instead of an empty one.
+        val reader = TagAwareRepository(library, listOf("甲", "乙"))
+        val viewModel = DetailViewModel(reader)
+        viewModel.selectBookmark(BookmarkId("a"))
+
+        assertEquals(listOf("甲", "乙"), available(viewModel.detail.value).tagNames)
+    }
+
+    /** Delegating wrapper that also reports a fixed current tag set, so the prefill path can be asserted. */
+    private class TagAwareRepository(
+        private val inner: FakeLibraryRepository,
+        private val tags: List<String>,
+    ) : DetailWriteRepository by inner, BookmarkTagReader {
+        override suspend fun tagNamesOf(bookmarkId: BookmarkId): List<String> = tags
     }
 
     /**

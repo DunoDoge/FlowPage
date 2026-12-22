@@ -12,13 +12,19 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import com.dunodoge.flowpage.core.contracts.BookmarkDraft
 import com.dunodoge.flowpage.core.contracts.DetailEdit
 import com.dunodoge.flowpage.core.contracts.FolderNode
+import com.dunodoge.flowpage.core.contracts.SaveBookmarkOutcome
+import com.dunodoge.flowpage.core.contracts.getOrNull
+import com.dunodoge.flowpage.core.library.RoomLibraryRepository
 import com.dunodoge.flowpage.core.model.Bookmark
 import com.dunodoge.flowpage.core.model.BookmarkId
 import com.dunodoge.flowpage.core.model.Folder
 import com.dunodoge.flowpage.core.model.FolderId
 import com.dunodoge.flowpage.core.model.NormalizedUrl
+import com.dunodoge.flowpage.core.model.OperationId
 import com.dunodoge.flowpage.core.model.ReadState
 import com.dunodoge.flowpage.core.model.WriterId
 import com.dunodoge.flowpage.core.ui.theme.FlowPageTheme
@@ -27,12 +33,14 @@ import com.dunodoge.flowpage.feature.collection.CollectionMessage
 import com.dunodoge.flowpage.feature.collection.DetailScreen
 import com.dunodoge.flowpage.feature.collection.DetailState
 import com.dunodoge.flowpage.feature.collection.TrashDetailContent
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.UUID
 
 /**
  * Compose UI tests for the detail destination (task 6.8 / L21–L29). The stateful pieces are exercised
@@ -142,6 +150,88 @@ class DetailScreenTest {
             assertEquals(FolderId("f1"), edit.folderId)
             assertEquals(listOf("甲", "乙"), edit.tagNames)
         }
+    }
+
+    @Test
+    fun saveTitleOnlyKeepsExistingTags() {
+        val captured = mutableListOf<DetailEdit>()
+        composeTestRule.setContent {
+            FlowPageTheme {
+                DetailScreen(
+                    state = DetailState.Available(bookmark(), 1L, tagNames = listOf("甲", "乙")),
+                    folders = emptyList(),
+                    busy = false,
+                    message = null,
+                    onSave = { captured += it },
+                    onSetRead = {},
+                    onSetStar = {},
+                    onSetArchive = {},
+                    onSoftDelete = {},
+                )
+            }
+        }
+
+        // The tag editor is prefilled with the current tags and left untouched (M1): editing only the title
+        // must resend the SAME tag set, never an empty one (regression for the data-loss blocker).
+        composeTestRule.onNodeWithTag("detail.title").performTextClearance()
+        composeTestRule.onNodeWithTag("detail.title").performTextInput("只改标题")
+        composeTestRule.onNodeWithTag("detail.save").performClick()
+
+        composeTestRule.runOnIdle {
+            assertEquals("只改标题", captured.single().title)
+            assertEquals(listOf("甲", "乙"), captured.single().tagNames)
+        }
+    }
+
+    @Test
+    fun explicitlyClearingTagsSavesEmptySet() {
+        val captured = mutableListOf<DetailEdit>()
+        composeTestRule.setContent {
+            FlowPageTheme {
+                DetailScreen(
+                    state = DetailState.Available(bookmark(), 1L, tagNames = listOf("甲", "乙")),
+                    folders = emptyList(),
+                    busy = false,
+                    message = null,
+                    onSave = { captured += it },
+                    onSetRead = {},
+                    onSetStar = {},
+                    onSetArchive = {},
+                    onSoftDelete = {},
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("detail.tags").performTextClearance()
+        composeTestRule.onNodeWithTag("detail.save").performClick()
+
+        composeTestRule.runOnIdle { assertTrue(captured.single().tagNames.isEmpty()) }
+    }
+
+    @Test
+    fun editingTagsSavesNewValues() {
+        val captured = mutableListOf<DetailEdit>()
+        composeTestRule.setContent {
+            FlowPageTheme {
+                DetailScreen(
+                    state = DetailState.Available(bookmark(), 1L, tagNames = listOf("甲", "乙")),
+                    folders = emptyList(),
+                    busy = false,
+                    message = null,
+                    onSave = { captured += it },
+                    onSetRead = {},
+                    onSetStar = {},
+                    onSetArchive = {},
+                    onSoftDelete = {},
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("detail.tags").performTextClearance()
+        composeTestRule.onNodeWithTag("detail.tags").performTextInput("丙,丁")
+        composeTestRule.onNodeWithTag("detail.save").performClick()
+
+        composeTestRule.runOnIdle { assertEquals(listOf("丙", "丁"), captured.single().tagNames) }
     }
 
     @Test
@@ -363,5 +453,26 @@ class DetailScreenTest {
         composeTestRule.onNodeWithTag("trash.emptyCancel").performClick()
 
         composeTestRule.runOnIdle { assertEquals(0, emptyCount) }
+    }
+
+    @Test
+    fun roomTagNamesOfReflectsCurrentTags() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val repository = RoomLibraryRepository.create(context)
+        runBlocking {
+            val url = "https://example.com/tag-reader-${UUID.randomUUID()}"
+            val saved = repository.saveBookmark(
+                BookmarkDraft(rawUrl = url, title = "标签读取用例"),
+                OperationId(UUID.randomUUID().toString()),
+            ).getOrNull()
+            assertTrue("save should succeed", saved is SaveBookmarkOutcome.Created)
+            val id = (saved as SaveBookmarkOutcome.Created).bookmark.id
+            try {
+                repository.replaceTags(id, listOf("甲", "乙"), OperationId(UUID.randomUUID().toString()))
+                assertEquals(setOf("甲", "乙"), repository.tagNamesOf(id).toSet())
+            } finally {
+                repository.purgeBookmark(id, OperationId(UUID.randomUUID().toString()))
+            }
+        }
     }
 }
