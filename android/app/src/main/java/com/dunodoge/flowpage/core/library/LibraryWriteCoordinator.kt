@@ -61,7 +61,18 @@ internal data class OutboxDraft(
     val entityId: String,
     val kind: OutboxKind,
     val targetVersion: VersionStamp,
+    /**
+     * Optional per-entity discriminator. The outbox primary key is `(operationId, connectionId)`, so a
+     * single logical operation that enqueues MANY entities (folder-tree delete, group restore) must use
+     * a distinct effective operationId per entity; the base operationId + this suffix forms it. Blank
+     * (the single-entity default) keeps the base operationId unchanged.
+     */
+    val subKey: String = "",
 )
+
+/** Final per-entity operationId stored on an outbox row (base opId, optionally suffixed for multi-entity writes). */
+internal fun outboxOperationId(base: OperationId, draft: OutboxDraft): String =
+    if (draft.subKey.isEmpty()) base.value else "${base.value}:${draft.subKey}"
 
 private data class ReceiptValue(val resultKind: String, val payload: String)
 
@@ -988,7 +999,7 @@ internal class LibraryWriteCoordinator(
                 )
                 database.outboxDao().insert(
                     OutboxEntity(
-                        operationId = operationId.value,
+                        operationId = outboxOperationId(operationId, draft),
                         connectionId = connectionId.value,
                         entityType = draft.entityType.name,
                         entityId = draft.entityId,
@@ -1113,12 +1124,24 @@ internal class LibraryWriteCoordinator(
         val drafts = ArrayList<OutboxDraft>(preview.subtreeFolderIds.size + preview.memberBookmarkIds.size)
         for (folderId in preview.subtreeFolderIds) {
             database.folderDao().findById(folderId.value)?.let { entity ->
-                drafts += OutboxDraft(SyncEntityType.FOLDER, entity.id, OutboxKind.UPSERT, entity.toModel().version)
+                drafts += OutboxDraft(
+                    SyncEntityType.FOLDER,
+                    entity.id,
+                    OutboxKind.UPSERT,
+                    entity.toModel().version,
+                    subKey = "FOLDER:${entity.id}",
+                )
             }
         }
         for (bookmarkId in preview.memberBookmarkIds) {
             database.bookmarkDao().findById(bookmarkId.value)?.let { entity ->
-                drafts += OutboxDraft(SyncEntityType.BOOKMARK, entity.id, OutboxKind.UPSERT, entity.toModel().version)
+                drafts += OutboxDraft(
+                    SyncEntityType.BOOKMARK,
+                    entity.id,
+                    OutboxKind.UPSERT,
+                    entity.toModel().version,
+                    subKey = "BOOKMARK:${entity.id}",
+                )
             }
         }
         return drafts
@@ -1129,12 +1152,24 @@ internal class LibraryWriteCoordinator(
         val drafts = ArrayList<OutboxDraft>(outcome.restoredFolderIds.size + outcome.restoredBookmarkIds.size)
         for (folderId in outcome.restoredFolderIds) {
             database.folderDao().findById(folderId.value)?.let { entity ->
-                drafts += OutboxDraft(SyncEntityType.FOLDER, entity.id, OutboxKind.UPSERT, entity.toModel().version)
+                drafts += OutboxDraft(
+                    SyncEntityType.FOLDER,
+                    entity.id,
+                    OutboxKind.UPSERT,
+                    entity.toModel().version,
+                    subKey = "FOLDER:${entity.id}",
+                )
             }
         }
         for (bookmarkId in outcome.restoredBookmarkIds) {
             database.bookmarkDao().findById(bookmarkId.value)?.let { entity ->
-                drafts += OutboxDraft(SyncEntityType.BOOKMARK, entity.id, OutboxKind.UPSERT, entity.toModel().version)
+                drafts += OutboxDraft(
+                    SyncEntityType.BOOKMARK,
+                    entity.id,
+                    OutboxKind.UPSERT,
+                    entity.toModel().version,
+                    subKey = "BOOKMARK:${entity.id}",
+                )
             }
         }
         return drafts

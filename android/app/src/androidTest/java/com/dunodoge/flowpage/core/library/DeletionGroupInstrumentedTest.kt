@@ -265,4 +265,27 @@ class DeletionGroupInstrumentedTest {
         assertNotNull(entity.deletionGroupId)
         assertTrue(entity.deletedDirectly)
     }
+
+    @Test
+    fun deleteFolderTreeEnqueuesDistinctOutboxRowsPerEntityWithoutKeyCollision() = runBlocking {
+        val a = folder("A", null)
+        val b = folder("B", a)
+        save("https://example.com/a", a)
+        save("https://example.com/b", b)
+
+        // A fresh authorized coordinator enqueues one UPSERT per recycled folder + member. The outbox PK
+        // is (operationId, connectionId), so distinct per-entity sub-keys must keep the inserts collision-free.
+        val authorized = LibraryWriteCoordinator(
+            database = database,
+            writerId = WriterId("w"),
+            clock = { now },
+            idGenerator = { "id-${seq.incrementAndGet()}" },
+            authorizedConnections = { listOf(com.dunodoge.flowpage.core.model.ConnectionId("c1")) },
+        )
+        val authorizedRepository = RoomLibraryRepository(database, authorized)
+        authorizedRepository.deleteFolderTree(a, op()).getOrNull()!!
+
+        assertEquals(4, database.outboxDao().all().size) // 2 folders + 2 members
+        assertEquals(4, database.outboxDao().all().map { it.operationId }.toSet().size)
+    }
 }
