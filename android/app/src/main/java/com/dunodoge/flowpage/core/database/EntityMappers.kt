@@ -28,6 +28,16 @@ internal fun BookmarkEntity.toModel(): Bookmark = Bookmark(
     writerId = WriterId(writerId),
     deletedAt = deletedAt,
     purgeAfter = purgeAfter,
+    // Collection business columns (LOCAL-ONLY / B-04) must survive the entity->model boundary so the
+    // detail/reader observe the real note/summary/read/star/archive state (task 6.5). The list path
+    // builds its own BookmarkSummary; this mapping additionally serves observeBookmark consumers.
+    summary = summary,
+    note = note,
+    readState = com.dunodoge.flowpage.core.model.ReadState.valueOf(readState.name),
+    starred = starred,
+    archived = archived,
+    titleInitial = titleInitial,
+    titleSortKey = titleSortKey,
     // Recycle-bin group metadata (D11) must survive the entity->model boundary: without these two lines
     // a bookmark read back from Room reports `deletionGroupId = null` even though the row carries the
     // delete-group id (this is exactly the "member group id is null after deleteFolderTree" defect).
@@ -47,6 +57,13 @@ internal fun Bookmark.toEntity(): BookmarkEntity = BookmarkEntity(
     writerId = writerId.value,
     deletedAt = deletedAt,
     purgeAfter = purgeAfter,
+    summary = summary,
+    note = note,
+    readState = ReadState.valueOf(readState.name),
+    starred = starred,
+    archived = archived,
+    titleInitial = titleInitial,
+    titleSortKey = titleSortKey,
     deletionGroupId = deletionGroupId,
     deletedDirectly = deletedDirectly,
     createdAt = createdAt,

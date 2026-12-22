@@ -1,6 +1,7 @@
 package com.dunodoge.flowpage.core.contracts
 
 import com.dunodoge.flowpage.core.model.BatchId
+import com.dunodoge.flowpage.core.model.Bookmark
 import com.dunodoge.flowpage.core.model.BookmarkId
 import com.dunodoge.flowpage.core.model.DeletionGroupId
 import com.dunodoge.flowpage.core.model.FolderId
@@ -317,4 +318,35 @@ interface CollectionRepository : LibraryRepository {
 
     /** Deletes a tag and its associations only (never deletes bookmarks). */
     suspend fun deleteTag(tagId: TagId, operationId: OperationId): AppResult<Unit>
+}
+/**
+ * Full-field detail edit (task 6.5 / L21). Title, note, folder and tag set are submitted together so the
+ * detail, list, filters and counts commit in ONE consistent step. [note] is LOCAL-ONLY (B-04); a pure
+ * note change never bumps the version or enqueues sync.
+ */
+data class DetailEdit(
+    val title: String,
+    val note: String?,
+    val folderId: FolderId?,
+    val tagNames: List<String>,
+)
+
+/**
+ * Additive detail-write surface (task 6.5 / L21 / L22 / L23 / L26). Kept separate from
+ * [LibraryRepository] so existing fakes/implementers are unaffected; the production repository and the
+ * production-semantics fake both implement it. All writes delegate to the same write coordinator.
+ */
+interface DetailWriteRepository : LibraryRepository {
+
+    /** One consistent commit of title + note + folder + tags; failure leaves the stored object unchanged. */
+    suspend fun updateDetail(id: BookmarkId, edit: DetailEdit, operationId: OperationId): AppResult<Bookmark>
+
+    /** Explicit read/unread (L22). LOCAL-ONLY: does not bump rev/modifiedAt or enqueue sync. */
+    suspend fun setReadState(id: BookmarkId, read: Boolean): AppResult<Unit>
+
+    /** Explicit star/unstar (L23). LOCAL-ONLY: does not bump rev/modifiedAt or enqueue sync. */
+    suspend fun setStarred(id: BookmarkId, starred: Boolean): AppResult<Unit>
+
+    /** Explicit archive/unarchive (L23). LOCAL-ONLY: does not bump rev/modifiedAt or enqueue sync. */
+    suspend fun setArchived(id: BookmarkId, archived: Boolean): AppResult<Unit>
 }

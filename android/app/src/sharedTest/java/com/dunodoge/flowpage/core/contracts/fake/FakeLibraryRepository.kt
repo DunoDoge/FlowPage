@@ -7,12 +7,14 @@ import com.dunodoge.flowpage.core.contracts.BookmarkMetadataChange
 import com.dunodoge.flowpage.core.contracts.BookmarkSummary
 import com.dunodoge.flowpage.core.contracts.CreateFolderCommand
 import com.dunodoge.flowpage.core.contracts.DeletePreview
+import com.dunodoge.flowpage.core.contracts.DetailEdit
+import com.dunodoge.flowpage.core.contracts.DetailWriteRepository
 import com.dunodoge.flowpage.core.contracts.ExistingBookmarkLocation
 import com.dunodoge.flowpage.core.contracts.FolderNode
 import com.dunodoge.flowpage.core.contracts.LibraryCounts
 import com.dunodoge.flowpage.core.contracts.LibraryFilter
 import com.dunodoge.flowpage.core.contracts.LibraryQuery
-import com.dunodoge.flowpage.core.contracts.LibraryRepository
+
 import com.dunodoge.flowpage.core.contracts.MoveFolderCommand
 import com.dunodoge.flowpage.core.contracts.OperationKind
 import com.dunodoge.flowpage.core.contracts.RenameFolderCommand
@@ -30,7 +32,7 @@ import com.dunodoge.flowpage.core.model.FolderId
 import com.dunodoge.flowpage.core.model.NameKey
 import com.dunodoge.flowpage.core.model.NormalizedUrl
 import com.dunodoge.flowpage.core.model.OperationId
-
+import com.dunodoge.flowpage.core.model.ReadState
 import com.dunodoge.flowpage.core.model.Retention
 import com.dunodoge.flowpage.core.model.SortOrder
 import com.dunodoge.flowpage.core.model.Tag
@@ -42,12 +44,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 
 /**
- * In-memory production-semantics fake for [LibraryRepository]. It honours the same postconditions as
+ * In-memory production-semantics fake for [DetailWriteRepository]. It honours the same postconditions as
  * the real implementation: writes commit then bump a revision that all Flow queries observe, writes
  * are idempotent by operationId, and it can be told to fail ([failNext]) so tests never get a
  * "always success" stand-in.
  */
-class FakeLibraryRepository : LibraryRepository {
+class FakeLibraryRepository : DetailWriteRepository {
 
     private val bookmarks = LinkedHashMap<BookmarkId, Bookmark>()
     private val folders = LinkedHashMap<FolderId, Folder>()
@@ -335,6 +337,47 @@ class FakeLibraryRepository : LibraryRepository {
             touch()
             AppResult.Success(Unit)
         }
+
+    override suspend fun updateDetail(
+        id: BookmarkId,
+        edit: DetailEdit,
+        operationId: OperationId,
+    ): AppResult<Bookmark> = idempotent(operationId) {
+        consumeFailure()?.let { return@idempotent AppResult.Failure(it) }
+        val current = bookmarks[id]
+            ?: return@idempotent AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.UPDATE_BOOKMARK))
+        val titleChanged = edit.title != current.title
+        val folderChanged = edit.folderId != current.folderId
+        val versionBumped = titleChanged || folderChanged
+        val updated = current.copy(
+            title = edit.title,
+            note = edit.note,
+            folderId = edit.folderId,
+            rev = if (versionBumped) current.rev + 1 else current.rev,
+            modifiedAt = if (versionBumped) ++seq else current.modifiedAt,
+        )
+        bookmarks[id] = updated
+        bookmarkTags[id] = edit.tagNames.filter { it.isNotBlank() }.map { ensureTag(it) }.toMutableSet()
+        if (versionBumped) touch() else revision.value += 1
+        AppResult.Success(updated)
+    }
+
+    override suspend fun setReadState(id: BookmarkId, read: Boolean): AppResult<Unit> =
+        mutateBusinessState(id) { it.copy(readState = if (read) ReadState.READ else ReadState.UNREAD) }
+
+    override suspend fun setStarred(id: BookmarkId, starred: Boolean): AppResult<Unit> =
+        mutateBusinessState(id) { it.copy(starred = starred) }
+
+    override suspend fun setArchived(id: BookmarkId, archived: Boolean): AppResult<Unit> =
+        mutateBusinessState(id) { it.copy(archived = archived) }
+
+    private fun mutateBusinessState(id: BookmarkId, transform: (Bookmark) -> Bookmark): AppResult<Unit> {
+        val current = bookmarks[id]
+            ?: return AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.UPDATE_BOOKMARK))
+        bookmarks[id] = transform(current)
+        revision.value += 1
+        return AppResult.Success(Unit)
+    }
 
     override suspend fun createFolder(command: CreateFolderCommand, operationId: OperationId): AppResult<Folder> =
         idempotent(operationId) {

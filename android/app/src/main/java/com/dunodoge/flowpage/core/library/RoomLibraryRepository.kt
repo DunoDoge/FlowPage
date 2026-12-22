@@ -13,8 +13,9 @@ import com.dunodoge.flowpage.core.contracts.ExistingBookmarkLocation
 import com.dunodoge.flowpage.core.contracts.FolderNode
 import com.dunodoge.flowpage.core.contracts.LibraryCounts
 
+import com.dunodoge.flowpage.core.contracts.DetailEdit
+import com.dunodoge.flowpage.core.contracts.DetailWriteRepository
 import com.dunodoge.flowpage.core.contracts.LibraryQuery
-import com.dunodoge.flowpage.core.contracts.LibraryRepository
 import com.dunodoge.flowpage.core.contracts.LibraryViewCounts
 import com.dunodoge.flowpage.core.contracts.MoveFolderCommand
 import com.dunodoge.flowpage.core.contracts.RenameFolderCommand
@@ -57,14 +58,14 @@ import java.util.Locale
 import java.util.UUID
 
 /**
- * Room-backed [LibraryRepository] (design D10 / task 7.2–7.4). Reads come straight from the DAO
+ * Room-backed [DetailWriteRepository] (design D10 / task 7.2–7.4). Reads come straight from the DAO
  * flows (offline by construction); writes delegate to [LibraryWriteCoordinator] for transaction +
  * operationId idempotency. Pages depend only on this contract, never on a DAO.
  */
 class RoomLibraryRepository internal constructor(
     private val database: FlowPageDatabase,
     private val coordinator: LibraryWriteCoordinator,
-) : LibraryRepository, LibraryPagingFeed {
+) : DetailWriteRepository, LibraryPagingFeed {
 
     private val pagingStore: RoomKeysetPageStore by lazy { RoomKeysetPageStore(database) }
 
@@ -385,6 +386,26 @@ class RoomLibraryRepository internal constructor(
     /** Deletes a tag and its associations only; affected bookmarks are never removed. */
     suspend fun deleteTag(tagId: TagId, operationId: OperationId): AppResult<Unit> =
         coordinator.deleteTag(tagId, operationId)
+
+    // endregion
+
+    // region Detail edit + single-item business state (task 6.5 / L21 / L22 / L23 / L26)
+
+    /** One consistent commit of title + note + folder + tags; delegates to [LibraryWriteCoordinator]. */
+    override suspend fun updateDetail(id: BookmarkId, edit: DetailEdit, operationId: OperationId): AppResult<Bookmark> =
+        coordinator.updateDetail(id, edit, operationId)
+
+    /** Explicit read/unread; LOCAL-ONLY, no version bump / sync intent (L22). */
+    override suspend fun setReadState(id: BookmarkId, read: Boolean): AppResult<Unit> =
+        coordinator.setReadState(id, read)
+
+    /** Explicit star/unstar; LOCAL-ONLY, no version bump / sync intent (L23). */
+    override suspend fun setStarred(id: BookmarkId, starred: Boolean): AppResult<Unit> =
+        coordinator.setStarred(id, starred)
+
+    /** Explicit archive/unarchive; LOCAL-ONLY, no version bump / sync intent (L23). */
+    override suspend fun setArchived(id: BookmarkId, archived: Boolean): AppResult<Unit> =
+        coordinator.setArchived(id, archived)
 
     // endregion
 

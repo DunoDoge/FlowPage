@@ -9,6 +9,7 @@ import com.dunodoge.flowpage.core.contracts.BookmarkMetadataChange
 import com.dunodoge.flowpage.core.contracts.CaptureRejection
 import com.dunodoge.flowpage.core.contracts.CreateFolderCommand
 import com.dunodoge.flowpage.core.contracts.DeletePreview
+import com.dunodoge.flowpage.core.contracts.DetailEdit
 import com.dunodoge.flowpage.core.contracts.MoveFolderCommand
 import com.dunodoge.flowpage.core.contracts.OperationKind
 import com.dunodoge.flowpage.core.contracts.RenameFolderCommand
@@ -31,6 +32,7 @@ import com.dunodoge.flowpage.core.database.OperationReceiptEntity
 import com.dunodoge.flowpage.core.database.OutboxEntity
 import com.dunodoge.flowpage.core.database.PurgeJournalEntity
 import com.dunodoge.flowpage.core.database.ROOT_PARENT_KEY
+import com.dunodoge.flowpage.core.database.ReadState as DbReadState
 import com.dunodoge.flowpage.core.database.TagEntity
 import com.dunodoge.flowpage.core.database.TombstoneEntity
 import com.dunodoge.flowpage.core.database.toModel
@@ -209,6 +211,113 @@ internal class LibraryWriteCoordinator(
             AppResult.Success(Unit)
         },
     )
+
+    // region Detail edit + single-item business state (task 6.5 / L21 / L22 / L23 / L26)
+
+    /**
+     * Commits a full detail edit (title + note + folder + tags) in ONE transaction (L21). Version/outbox
+     * rule (B-04): `note` is LOCAL-ONLY, so rev/modifiedAt are bumped and a BOOKMARK sync intent is
+     * enqueued ONLY when the title or folder actually changes. A pure note-only change persists the note
+     * without bumping the version or enqueuing sync. Tag association changes are local-only too. A reindex
+     * of derived sort keys happens whenever the title changes so list ordering follows the new title.
+     */
+    suspend fun updateDetail(
+        id: BookmarkId,
+        edit: DetailEdit,
+        operationId: OperationId,
+        source: WriteSource = WriteSource.LOCAL_USER,
+    ): AppResult<com.dunodoge.flowpage.core.model.Bookmark> {
+        var versionBumped = false
+        return runIdempotent(
+            source = source,
+            operationId = operationId,
+            operationKind = OperationKind.UPDATE_BOOKMARK,
+            fingerprint = "DETAIL|${id.value}|${edit.title}|${edit.folderId?.value ?: ""}|${edit.note ?: ""}|" +
+                edit.tagNames.map { NameKey.of(it) }.sorted().joinToString(","),
+            decode = { receipt -> decodeBookmark(receipt) },
+            outboxDrafts = { if (versionBumped) bookmarkUpsertDraft(id) else emptyList() },
+            toReceipt = { bookmark -> ReceiptValue(KIND_BOOKMARK, bookmark.id.value) },
+            execute = {
+                val current = database.bookmarkDao().findById(id.value)
+                    ?: return@runIdempotent AppResult.Failure(
+                        AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.UPDATE_BOOKMARK),
+                    )
+                val titleChanged = edit.title != current.title
+                val folderChanged = edit.folderId?.value != current.folderId
+                val noteChanged = edit.note != current.note
+                versionBumped = titleChanged || folderChanged
+                val now = clock()
+                val newRev = if (versionBumped) current.rev + 1 else current.rev
+                val newModifiedAt = if (versionBumped) now else current.modifiedAt
+                val updated = current.copy(
+                    title = edit.title,
+                    folderId = edit.folderId?.value,
+                    note = edit.note,
+                    rev = newRev,
+                    modifiedAt = newModifiedAt,
+                )
+                // update() persists only the foundation/authorized columns (title/folder/rev/modifiedAt); note is local-only.
+                database.bookmarkDao().update(updated)
+                if (titleChanged) {
+                    val keys = BookmarkSortKeys.of(edit.title, current.url)
+                    database.bookmarkDao().updateSortKeys(
+                        id.value,
+                        keys.titleInitial,
+                        keys.titleSortKey,
+                        keys.domainSortKey,
+                    )
+                }
+                if (noteChanged) {
+                    database.bookmarkDao().updateNote(id.value, edit.note)
+                }
+                // Replace the whole tag set in the same transaction; association changes never bump the version.
+                database.bookmarkTagDao().deleteForBookmark(id.value)
+                attachTags(id, edit.tagNames, now)
+                AppResult.Success(updated.toModel())
+            },
+        )
+    }
+
+    /** Explicit read/unread toggle (L22). LOCAL-ONLY (B-04): no rev bump, no outbox. */
+    suspend fun setReadState(id: BookmarkId, read: Boolean): AppResult<Unit> =
+        updateBusinessState(id) { current ->
+            val readState = if (read) DbReadState.READ else DbReadState.UNREAD
+            Triple(readState, current.starred, current.archived)
+        }
+
+    /** Explicit star/unstar toggle (L23). LOCAL-ONLY (B-04): no rev bump, no outbox. */
+    suspend fun setStarred(id: BookmarkId, starred: Boolean): AppResult<Unit> =
+        updateBusinessState(id) { current -> Triple(current.readState, starred, current.archived) }
+
+    /** Explicit archive/unarchive toggle (L23). LOCAL-ONLY (B-04): no rev bump, no outbox. */
+    suspend fun setArchived(id: BookmarkId, archived: Boolean): AppResult<Unit> =
+        updateBusinessState(id) { current -> Triple(current.readState, current.starred, archived) }
+
+    /**
+     * Re-reads the current row and writes the three business-state columns (only the targeted dimension
+     * changes) in one transaction. These are LOCAL-ONLY so rev/modifiedAt are untouched and no sync
+     * intent is enqueued — mirroring the batch business-state path (B-04). A missing row fails cleanly.
+     */
+    private suspend fun updateBusinessState(
+        id: BookmarkId,
+        select: (BookmarkEntity) -> Triple<DbReadState, Boolean, Boolean>,
+    ): AppResult<Unit> = try {
+        database.withTransaction {
+            val current = database.bookmarkDao().findById(id.value)
+                ?: return@withTransaction AppResult.Failure(
+                    AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.UPDATE_BOOKMARK),
+                )
+            val (readState, starred, archived) = select(current)
+            database.bookmarkDao().updateBusinessState(current.id, readState, starred, archived)
+            AppResult.Success(Unit)
+        }
+    } catch (cancel: kotlinx.coroutines.CancellationException) {
+        throw cancel
+    } catch (failure: Exception) {
+        AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.UPDATE_BOOKMARK))
+    }
+
+    // endregion
 
     suspend fun softDeleteBookmark(
         id: BookmarkId,

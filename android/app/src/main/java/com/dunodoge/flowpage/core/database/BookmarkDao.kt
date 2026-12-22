@@ -221,6 +221,14 @@ internal abstract class BookmarkDao {
     )
 
     /**
+     * Writes only the local-only `note` column (task 6.5 detail edit). The note is LOCAL-ONLY (B-04): it
+     * never enters the remote payload, so this deliberately does NOT touch `rev`, `modifiedAt` or enqueue
+     * sync — a pure note change must never look like a synced version bump.
+     */
+    @Query("UPDATE bookmarks SET note = :note WHERE id = :id")
+    abstract suspend fun updateNote(id: String, note: String?)
+
+    /**
      * Writes only the derived ordering keys (task 5.2): the idempotent backfill and a title edit use this.
      * Neither the version nor the modification time changes in the backfill case; a title edit calls this
      * right after [update] in the same transaction. Sort keys are derived data, so this never bumps `rev`
