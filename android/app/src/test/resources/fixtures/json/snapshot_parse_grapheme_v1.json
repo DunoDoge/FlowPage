@@ -1,0 +1,50 @@
+{
+  "fixtureVersion": "1",
+  "description": "Grapheme-safe link ranges (R01): cutting a ZWJ emoji ligature, detaching a VS16 emoji presentation, or splitting a regional-indicator flag pair is rejected; whole-grapheme ranges are kept and text is preserved.",
+  "format": "FLOWPAGE-SNAPSHOT",
+  "schemaVersion": 1,
+  "snapshotId": "snap-grapheme",
+  "bookmarkId": "bm-grapheme",
+  "title": null,
+  "blocks": [
+    {
+      "type": "paragraph",
+      "blockKey": "g1",
+      "text": "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67",
+      "links": [
+        { "start": 0, "endExclusive": 2, "target": "https://example.com/cut-before-zwj" },
+        { "start": 0, "endExclusive": 3, "target": "https://example.com/cut-after-zwj" },
+        { "start": 0, "endExclusive": 8, "target": "https://example.com/whole-family" }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "blockKey": "g2",
+      "text": "\u2764\uFE0F",
+      "links": [
+        { "start": 0, "endExclusive": 1, "target": "https://example.com/split-vs16" },
+        { "start": 0, "endExclusive": 2, "target": "https://example.com/whole-emoji" }
+      ]
+    },
+    {
+      "type": "paragraph",
+      "blockKey": "g3",
+      "text": "\uD83C\uDDE8\uD83C\uDDF3",
+      "links": [
+        { "start": 0, "endExclusive": 2, "target": "https://example.com/split-flag" },
+        { "start": 0, "endExclusive": 4, "target": "https://example.com/whole-flag" }
+      ]
+    }
+  ],
+  "expected": {
+    "blockOrder": ["g1", "g2", "g3"],
+    "texts": [
+      "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67",
+      "\u2764\uFE0F",
+      "\uD83C\uDDE8\uD83C\uDDF3"
+    ],
+    "textLengths": [8, 2, 4],
+    "keptLinkEnds": [[8], [2], [4]],
+    "validLinkCount": 3
+  }
+}

@@ -14,6 +14,7 @@ import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -137,6 +138,69 @@ class SnapshotParserTest {
         }
         assertNull(ArticleText.of(document.blocks.first { it.blockKey == "m2" }))
         assertNull(ArticleText.of(document.blocks.first { it.blockKey == "m3" }))
+    }
+
+    @Test
+    fun graphemeBoundariesDoNotSplitEmojiSequences() {
+        val json = Fixtures.parseJsonObject("json/snapshot_parse_grapheme_v1.json")
+        val expected = json.getValue("expected").jsonObject
+        val document = parseOrThrow(Fixtures.readBytes("json/snapshot_parse_grapheme_v1.json"), "bm-grapheme")
+        val paragraphs = document.blocks.filterIsInstance<ArticleBlock.Paragraph>()
+
+        assertEquals(strings(expected.getValue("texts").jsonArray.map { it.jsonPrimitive.content }),
+            paragraphs.map { it.content.text })
+        assertEquals(expected.getValue("textLengths").jsonArray.map { it.jsonPrimitive.int },
+            paragraphs.map { it.content.text.length })
+        val keptEnds = expected.getValue("keptLinkEnds").jsonArray.map { row ->
+            row.jsonArray.map { it.jsonPrimitive.int }
+        }
+        paragraphs.forEachIndexed { index, paragraph ->
+            assertEquals(keptEnds[index], paragraph.content.validLinks().map { it.endExclusive })
+        }
+        assertEquals(expected.getValue("validLinkCount").jsonPrimitive.int,
+            paragraphs.sumOf { it.content.validLinks().size })
+    }
+
+    @Test
+    fun nonStringPrimitivesAreNotCoercedForStringFields() {
+        val numericBlockKey = buildDocument("""{ "type":"paragraph", "blockKey": 7, "text":"t" }""", "bm-x")
+        assertFailure(parseBytes(numericBlockKey, "bm-x"), AppErrorCode.SNAPSHOT_CORRUPT)
+
+        val numericText = buildDocument("""{ "type":"paragraph", "blockKey":"k", "text": 123 }""", "bm-x")
+        assertFailure(parseBytes(numericText, "bm-x"), AppErrorCode.SNAPSHOT_CORRUPT)
+
+        val numericFormat = """{ "format": 1, "schemaVersion":1, "snapshotId":"s", "bookmarkId":"bm-x",
+            "blocks":[] }"""
+        assertFailure(parseBytes(numericFormat, "bm-x"), AppErrorCode.SNAPSHOT_CORRUPT)
+
+        val stringSchema = """{ "format":"FLOWPAGE-SNAPSHOT", "schemaVersion":"1", "snapshotId":"s",
+            "bookmarkId":"bm-x", "blocks":[] }"""
+        assertFailure(parseBytes(stringSchema, "bm-x"), AppErrorCode.SNAPSHOT_CORRUPT)
+
+        val stringLevel = buildDocument("""{ "type":"heading", "blockKey":"h", "level":"1", "text":"t" }""", "bm-x")
+        assertFailure(parseBytes(stringLevel, "bm-x"), AppErrorCode.SNAPSHOT_CORRUPT)
+
+        val stringOrdered =
+            buildDocument("""{ "type":"list", "blockKey":"L", "ordered":"false", "items":["a"] }""", "bm-x")
+        assertFailure(parseBytes(stringOrdered, "bm-x"), AppErrorCode.SNAPSHOT_CORRUPT)
+    }
+
+    @Test
+    fun manifestFreezesSnapshotWireAuthorityAndLimits() {
+        val wire = Fixtures.parseJsonObject("manifest.json").getValue("snapshotWire").jsonObject
+        assertEquals(SnapshotCodec.FORMAT_MARKER, wire.getValue("format").jsonPrimitive.content)
+
+        val limits = wire.getValue("limits").jsonObject
+        assertEquals(SnapshotLimits.DEFAULT.maxBytes, limits.getValue("maxBytes").jsonPrimitive.long)
+        assertEquals(SnapshotLimits.DEFAULT.maxBlocks.toLong(), limits.getValue("maxBlocks").jsonPrimitive.long)
+        assertEquals(SnapshotLimits.DEFAULT.maxBlockChars.toLong(),
+            limits.getValue("maxBlockChars").jsonPrimitive.long)
+        assertEquals(SnapshotLimits.DEFAULT.maxLinksPerBlock.toLong(),
+            limits.getValue("maxLinksPerBlock").jsonPrimitive.long)
+
+        // The 3.5 block-semantics golden shares the same authoritative wire header.
+        val golden = Fixtures.parseJsonObject("json/snapshot_v1.json")
+        assertEquals(SnapshotCodec.FORMAT_MARKER, golden.getValue("format").jsonPrimitive.content)
     }
 
     @Test
