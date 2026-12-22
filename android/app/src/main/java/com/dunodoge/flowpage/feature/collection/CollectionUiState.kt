@@ -1,12 +1,14 @@
 package com.dunodoge.flowpage.feature.collection
 
 import com.dunodoge.flowpage.core.contracts.AppError
+import com.dunodoge.flowpage.core.contracts.BatchOperationReport
 import com.dunodoge.flowpage.core.contracts.BookmarkSummary
 import com.dunodoge.flowpage.core.contracts.Connectivity
 import com.dunodoge.flowpage.core.contracts.LibraryFilter
 import com.dunodoge.flowpage.core.contracts.LibraryQuery
 import com.dunodoge.flowpage.core.contracts.UiState
 import com.dunodoge.flowpage.core.model.AppErrorCode
+import com.dunodoge.flowpage.core.model.BookmarkId
 import com.dunodoge.flowpage.core.model.FolderId
 import com.dunodoge.flowpage.core.model.SortOrder
 import com.dunodoge.flowpage.core.model.TagId
@@ -134,4 +136,36 @@ fun deriveCollectionUiState(
             if (connectivity == Connectivity.OFFLINE) UiState.Offline else UiState.Empty
         is LibraryListState.Content -> UiState.Empty
     }
+}
+/**
+ * Batch multi-select state (task 6.6 / L14). The selection keeps ONLY bookmark IDs — never full objects —
+ * so a refreshed object can never leave a stale selection behind. Selection converges to still-existing IDs.
+ */
+sealed interface BatchSelectionState {
+
+    data object Idle : BatchSelectionState
+
+    data class Active(val selectedIds: Set<BookmarkId>) : BatchSelectionState {
+        val count: Int get() = selectedIds.size
+        fun contains(id: BookmarkId): Boolean = id in selectedIds
+    }
+}
+
+/**
+ * Maps a real [BatchOperationReport] to a user message + feedback tone (task 6.6 / L14 / L15). A failure is
+ * NEVER reported as plain success: any failed item uses ERROR tone, skipped items use INFO only when there
+ * is no failure, and only a fully-applied batch is SUCCESS. The text always carries the real counts.
+ */
+fun BatchOperationReport.toCollectionMessage(): CollectionMessage {
+    val kind = when {
+        failed > 0 -> FeedbackKind.ERROR
+        skipped > 0 -> FeedbackKind.INFO
+        else -> FeedbackKind.SUCCESS
+    }
+    val text = buildString {
+        append("成功 $applied")
+        if (skipped > 0) append(" · 跳过 $skipped")
+        if (failed > 0) append(" · 失败 $failed")
+    }
+    return CollectionMessage(text, kind)
 }

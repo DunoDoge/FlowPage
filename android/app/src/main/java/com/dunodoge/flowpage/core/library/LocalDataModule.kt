@@ -1,6 +1,7 @@
 package com.dunodoge.flowpage.core.library
 
 import android.content.Context
+import com.dunodoge.flowpage.core.contracts.BatchWriteRepository
 import com.dunodoge.flowpage.core.contracts.LibraryRepository
 import com.dunodoge.flowpage.core.contracts.SnapshotStore
 import com.dunodoge.flowpage.core.contracts.getOrNull
@@ -24,6 +25,7 @@ class LocalDataModule private constructor(
     val database: FlowPageDatabase,
     val libraryRepository: LibraryRepository,
     val libraryFeed: LibraryPagingFeed,
+    val batchRepository: BatchWriteRepository,
     val snapshotStore: SnapshotStore,
     val roomSnapshotStore: RoomSnapshotStore,
     val readingPositions: ReadingPositionRepository,
@@ -81,6 +83,7 @@ class LocalDataModule private constructor(
                 database = database,
                 libraryRepository = repository,
                 libraryFeed = repository,
+                batchRepository = repository,
                 snapshotStore = snapshotStore,
                 roomSnapshotStore = snapshotStore,
                 readingPositions = readingPositions,

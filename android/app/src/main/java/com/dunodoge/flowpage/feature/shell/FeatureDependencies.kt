@@ -1,6 +1,7 @@
 package com.dunodoge.flowpage.feature.shell
 
 import com.dunodoge.flowpage.core.contracts.CaptureUseCase
+import com.dunodoge.flowpage.core.contracts.BatchWriteRepository
 import com.dunodoge.flowpage.core.contracts.Connectivity
 import com.dunodoge.flowpage.core.contracts.IntakeUseCases
 import com.dunodoge.flowpage.core.contracts.LibraryRepository
@@ -57,6 +58,11 @@ class FeatureDependencies(
      * UI tests, where the list falls back to a plain non-paged read instead of faking pages.
      */
     val libraryPagingFeed: LibraryPagingFeed? = null,
+    /**
+     * Batch write surface for the multi-select toolbar (task 6.6 / L14 / L15 / L31). Null in pure in-memory
+     * UI tests, where the collection screen hides the batch entry (no placeholder action bar).
+     */
+    val batchRepository: BatchWriteRepository? = null,
 ) {
     companion object {
         /** Real assembly: real repositories + the caller-supplied real sync engine. */
@@ -70,6 +76,7 @@ class FeatureDependencies(
             intakePreviewUseCase: IntakePreviewUseCase? = null,
             captureUseCase: CaptureUseCase? = null,
             libraryPagingFeed: LibraryPagingFeed? = null,
+            batchRepository: BatchWriteRepository? = null,
         ): FeatureDependencies = FeatureDependencies(
             libraryRepository = libraryRepository,
             settingsRepository = settingsRepository,
@@ -84,6 +91,7 @@ class FeatureDependencies(
             // When the injected repository is the Room-backed store it already provides paging; otherwise
             // (pure fakes) the feed stays null and the list degrades to a plain read. Never fake pages.
             libraryPagingFeed = libraryPagingFeed ?: (libraryRepository as? LibraryPagingFeed),
+            batchRepository = batchRepository,
         )
     }
 }

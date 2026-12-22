@@ -7,6 +7,10 @@ import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import com.dunodoge.flowpage.core.contracts.AppError
 import com.dunodoge.flowpage.core.contracts.AppResult
+import com.dunodoge.flowpage.core.contracts.BatchAction
+import com.dunodoge.flowpage.core.contracts.BatchBookmarkCommand
+import com.dunodoge.flowpage.core.contracts.BatchOperationReport
+import com.dunodoge.flowpage.core.contracts.BatchWriteRepository
 import com.dunodoge.flowpage.core.contracts.BookmarkDraft
 import com.dunodoge.flowpage.core.contracts.BookmarkMetadataChange
 import com.dunodoge.flowpage.core.contracts.BookmarkSummary
@@ -25,6 +29,7 @@ import com.dunodoge.flowpage.core.contracts.getOrNull
 import com.dunodoge.flowpage.core.library.LibraryPagingFeed
 import com.dunodoge.flowpage.core.model.AppErrorCode
 import com.dunodoge.flowpage.core.model.Bookmark
+import com.dunodoge.flowpage.core.model.BatchId
 import com.dunodoge.flowpage.core.model.BookmarkId
 import com.dunodoge.flowpage.core.model.FolderId
 import com.dunodoge.flowpage.core.model.OperationId
@@ -69,6 +74,7 @@ class CollectionViewModel(
     private val connectivitySource: ConnectivitySource,
     private val feed: LibraryPagingFeed? = null,
     private val settingsRepository: SettingsRepository? = null,
+    private val batchRepository: BatchWriteRepository? = null,
 ) : ViewModel() {
 
     private val search = savedStateHandle.getStateFlow(KEY_SEARCH, "")
@@ -144,6 +150,12 @@ class CollectionViewModel(
             library.observeBookmark(BookmarkId(id)).catch { emit(null) }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    // Batch multi-select (task 6.6 / L14): IDs only, never objects. Absent batchRepository leaves the
+    // batch entry hidden (L31 gate) — the screen must not render a placeholder action bar.
+    private val selectionState = MutableStateFlow<BatchSelectionState>(BatchSelectionState.Idle)
+    val selection: StateFlow<BatchSelectionState> = selectionState.asStateFlow()
+    val batchAvailable: Boolean get() = batchRepository != null
 
     init {
         // Seed the persisted sort preference on a fresh session (no in-session choice yet). This is the
@@ -275,6 +287,69 @@ class CollectionViewModel(
     fun clearSelection() {
         messageState.value = null
         savedStateHandle[KEY_SELECTED_ID] = null
+    }
+
+    // ---- Batch selection (task 6.6 / L14 / L15 / L29) --------------------------------------------
+
+    /** Enters selection mode, optionally seeding the long-pressed id. */
+    fun enterSelectionMode(seedId: BookmarkId? = null) {
+        val currentIds = (selectionState.value as? BatchSelectionState.Active)?.selectedIds ?: emptySet()
+        selectionState.value = BatchSelectionState.Active(if (seedId != null) currentIds + seedId else currentIds)
+        messageState.value = null
+    }
+
+    /** Toggles one row's membership; entering selection mode implicitly when idle. */
+    fun toggleSelection(id: BookmarkId) {
+        val ids = (selectionState.value as? BatchSelectionState.Active)?.selectedIds ?: emptySet()
+        selectionState.value = BatchSelectionState.Active(if (id in ids) ids - id else ids + id)
+    }
+
+    /** Replaces the selection with every currently-visible id (全选). */
+    fun selectAll(visibleIds: Set<BookmarkId>) {
+        selectionState.value = BatchSelectionState.Active(visibleIds)
+    }
+
+    fun exitSelectionMode() {
+        selectionState.value = BatchSelectionState.Idle
+    }
+
+    /** Intersects the selection with still-existing ids so vanished rows leave the selection (L14). */
+    fun pruneSelection(existingIds: Set<BookmarkId>) {
+        val current = selectionState.value as? BatchSelectionState.Active ?: return
+        selectionState.value = BatchSelectionState.Active(current.selectedIds intersect existingIds)
+    }
+
+    /**
+     * Runs one batch action over the current selection and maps the real [BatchOperationReport] to a
+     * user message (L14/L15). A failed item never reads as success. On a committed report the selection
+     * mode exits (its rows have been acted on). Returns the report for the caller, or null when no batch
+     * repository is wired / nothing is selected / the command itself failed.
+     */
+    suspend fun runBatch(action: BatchAction, targetFolderId: FolderId? = null): BatchOperationReport? {
+        val repository = batchRepository ?: return null
+        val active = selectionState.value as? BatchSelectionState.Active ?: return null
+        if (active.selectedIds.isEmpty() || actionState.value) return null
+        actionState.value = true
+        return try {
+            val command = BatchBookmarkCommand(
+                batchId = BatchId("batch-${UUID.randomUUID()}"),
+                selectedIds = active.selectedIds,
+                action = action,
+                targetFolderId = targetFolderId,
+            )
+            val result = repository.executeBatch(command)
+            val report = result.getOrNull()
+            if (report == null) {
+                messageState.value = CollectionMessage((result as AppResult.Failure).error.userMessage, FeedbackKind.ERROR)
+                null
+            } else {
+                messageState.value = report.toCollectionMessage()
+                selectionState.value = BatchSelectionState.Idle
+                report
+            }
+        } finally {
+            actionState.value = false
+        }
     }
 
     fun onDraftUrlChange(value: String) {

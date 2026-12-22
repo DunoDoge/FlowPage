@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import com.dunodoge.flowpage.core.contracts.AppError
 import com.dunodoge.flowpage.core.contracts.AppResult
+import com.dunodoge.flowpage.core.contracts.BatchWriteRepository
 import com.dunodoge.flowpage.core.contracts.CaptureUseCase
 import com.dunodoge.flowpage.core.contracts.DraftStore
 import com.dunodoge.flowpage.core.contracts.IntakeUseCases
@@ -67,6 +68,9 @@ class AppContainer(application: Application) {
 
     /** Real Room-backed library repository (single owner of the on-device database). */
     val libraryRepository: LibraryRepository by lazy { localData.libraryRepository }
+
+    /** Batch write surface for the collection multi-select toolbar (task 6.6 / L14 / L15). */
+    val batchRepository: BatchWriteRepository by lazy { localData.batchRepository }
 
     /**
      * Private, bounded intake draft store (task 4.1). Local-only: never synced, exported or diagnosed,
@@ -194,6 +198,7 @@ class AppContainer(application: Application) {
             intakePreviewUseCase = intakePreviewUseCase,
             captureUseCase = captureUseCase,
             libraryPagingFeed = localData.libraryFeed,
+            batchRepository = batchRepository,
         )
     }
 

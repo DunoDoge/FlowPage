@@ -5,6 +5,11 @@ import com.dunodoge.flowpage.core.contracts.AppResult
 import com.dunodoge.flowpage.core.contracts.BookmarkDraft
 import com.dunodoge.flowpage.core.contracts.BookmarkMetadataChange
 import com.dunodoge.flowpage.core.contracts.BookmarkSummary
+import com.dunodoge.flowpage.core.contracts.BatchBookmarkCommand
+import com.dunodoge.flowpage.core.contracts.BatchItemResult
+import com.dunodoge.flowpage.core.contracts.BatchItemStatus
+import com.dunodoge.flowpage.core.contracts.BatchOperationReport
+import com.dunodoge.flowpage.core.contracts.BatchWriteRepository
 import com.dunodoge.flowpage.core.contracts.CreateFolderCommand
 import com.dunodoge.flowpage.core.contracts.DeletePreview
 import com.dunodoge.flowpage.core.contracts.DetailEdit
@@ -49,7 +54,7 @@ import kotlinx.coroutines.flow.map
  * are idempotent by operationId, and it can be told to fail ([failNext]) so tests never get a
  * "always success" stand-in.
  */
-class FakeLibraryRepository : DetailWriteRepository {
+class FakeLibraryRepository : DetailWriteRepository, BatchWriteRepository {
 
     private val bookmarks = LinkedHashMap<BookmarkId, Bookmark>()
     private val folders = LinkedHashMap<FolderId, Folder>()
@@ -382,6 +387,19 @@ class FakeLibraryRepository : DetailWriteRepository {
         bookmarks[id] = transform(current)
         revision.value += 1
         return AppResult.Success(Unit)
+    }
+
+    /**
+     * Controllable batch result for tests (task 6.6): when [batchOutcome] is null every selected id is
+     * reported APPLIED; a test can install a custom report to exercise partial SKIPPED/FAILED mapping.
+     */
+    var batchOutcome: ((BatchBookmarkCommand) -> AppResult<BatchOperationReport>)? = null
+
+    override suspend fun executeBatch(command: BatchBookmarkCommand): AppResult<BatchOperationReport> {
+        val custom = batchOutcome
+        if (custom != null) return custom(command)
+        val items = command.selectedIds.map { BatchItemResult(it.value, it, BatchItemStatus.APPLIED) }
+        return AppResult.Success(BatchOperationReport(command.batchId, items))
     }
 
     override suspend fun createFolder(command: CreateFolderCommand, operationId: OperationId): AppResult<Folder> =

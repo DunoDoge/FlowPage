@@ -350,3 +350,12 @@ interface DetailWriteRepository : LibraryRepository {
     /** Explicit archive/unarchive (L23). LOCAL-ONLY: does not bump rev/modifiedAt or enqueue sync. */
     suspend fun setArchived(id: BookmarkId, archived: Boolean): AppResult<Unit>
 }
+/**
+ * Narrow batch-write surface (task 6.6 / L14 / L15). Exposes ONLY the batch command so the collection
+ * ViewModel depends on the minimum it needs and can hide the batch entry when it is absent (L31).
+ * The production repository and the production-semantics fake both implement it; the single
+ * [BatchWriteCoordinator] still owns the per-item transaction/report semantics.
+ */
+interface BatchWriteRepository {
+    suspend fun executeBatch(command: BatchBookmarkCommand): AppResult<BatchOperationReport>
+}

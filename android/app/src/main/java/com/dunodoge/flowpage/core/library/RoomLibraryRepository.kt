@@ -4,6 +4,7 @@ import android.content.Context
 import com.dunodoge.flowpage.core.contracts.AppResult
 import com.dunodoge.flowpage.core.contracts.BatchBookmarkCommand
 import com.dunodoge.flowpage.core.contracts.BatchOperationReport
+import com.dunodoge.flowpage.core.contracts.BatchWriteRepository
 import com.dunodoge.flowpage.core.contracts.BookmarkDraft
 import com.dunodoge.flowpage.core.contracts.BookmarkMetadataChange
 import com.dunodoge.flowpage.core.contracts.BookmarkSummary
@@ -65,7 +66,7 @@ import java.util.UUID
 class RoomLibraryRepository internal constructor(
     private val database: FlowPageDatabase,
     private val coordinator: LibraryWriteCoordinator,
-) : DetailWriteRepository, LibraryPagingFeed {
+) : DetailWriteRepository, LibraryPagingFeed, BatchWriteRepository {
 
     private val pagingStore: RoomKeysetPageStore by lazy { RoomKeysetPageStore(database) }
 
@@ -364,7 +365,7 @@ class RoomLibraryRepository internal constructor(
      * input count. The production `CollectionRepository` (tasks 6.2+) will delegate its `executeBatch`
      * here once the remaining management commands land.
      */
-    suspend fun executeBatch(command: BatchBookmarkCommand): AppResult<BatchOperationReport> =
+    override suspend fun executeBatch(command: BatchBookmarkCommand): AppResult<BatchOperationReport> =
         batchCoordinator.execute(command)
 
     // endregion
