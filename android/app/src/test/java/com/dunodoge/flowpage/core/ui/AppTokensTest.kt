@@ -1,6 +1,9 @@
 package com.dunodoge.flowpage.core.ui
 
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.unit.dp
 import com.dunodoge.flowpage.core.model.AppErrorCode
+import com.dunodoge.flowpage.core.ui.theme.AppMaterialShapes
 import com.dunodoge.flowpage.core.ui.theme.AppSpacing
 import com.dunodoge.flowpage.core.ui.theme.DarkAppColors
 import com.dunodoge.flowpage.core.ui.theme.FeedbackKind
@@ -49,5 +52,15 @@ class AppTokensTest {
         // Primary action stays a distinct, non-transparent colour in both themes.
         assertNotEquals(LightAppColors.actionPrimary, LightAppColors.surface)
         assertNotEquals(DarkAppColors.actionPrimary, DarkAppColors.surface)
+    }
+
+    @Test
+    fun materialShapesUnifyInputsTo6dpAndOverlaysTo12dp() {
+        // Inputs (OutlinedTextField) read extraSmall, chips read small, dialogs/cards the rest.
+        assertEquals(RoundedCornerShape(6.dp), AppMaterialShapes.extraSmall)
+        assertEquals(RoundedCornerShape(8.dp), AppMaterialShapes.small)
+        assertEquals(RoundedCornerShape(12.dp), AppMaterialShapes.medium)
+        assertEquals(RoundedCornerShape(12.dp), AppMaterialShapes.large)
+        assertEquals(RoundedCornerShape(12.dp), AppMaterialShapes.extraLarge)
     }
 }

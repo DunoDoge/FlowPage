@@ -34,6 +34,7 @@ fun FlowPageTheme(
         MaterialTheme(
             colorScheme = appColorScheme(colors, darkTheme),
             typography = Typography(),
+            shapes = AppMaterialShapes,
             content = content,
         )
     }

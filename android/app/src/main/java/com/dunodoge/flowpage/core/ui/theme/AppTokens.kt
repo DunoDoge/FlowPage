@@ -1,8 +1,10 @@
 package com.dunodoge.flowpage.core.ui.theme
 
+import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Typography
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -10,7 +12,6 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -66,10 +67,10 @@ data class AppSpacingTokens(
 
 @Immutable
 data class AppShapeTokens(
-    val small: Shape = RoundedCornerShape(6.dp),
-    val medium: Shape = RoundedCornerShape(12.dp),
-    val large: Shape = RoundedCornerShape(16.dp),
-    val pill: Shape = RoundedCornerShape(50),
+    val small: CornerBasedShape = RoundedCornerShape(6.dp),
+    val medium: CornerBasedShape = RoundedCornerShape(12.dp),
+    val large: CornerBasedShape = RoundedCornerShape(16.dp),
+    val pill: CornerBasedShape = RoundedCornerShape(50),
 )
 
 /** Feedback tones shared by banners, status containers and buttons (success/warning/error/info). */
@@ -150,6 +151,22 @@ val DarkAppFeedback = AppFeedbackTokens(
 
 val AppSpacing = AppSpacingTokens()
 val AppShapes = AppShapeTokens()
+
+/**
+ * Material3 [Shapes] scale consumed by [FlowPageTheme]. Material widgets resolve their corner radii
+ * from this scale (text fields read `extraSmall`, chips read `small`, dialogs/cards read
+ * `medium`/`large`/`extraLarge`), so mapping them here gives inputs a uniform 6dp and overlays 12dp
+ * without touching each call site. It reuses the app shape tokens where the value matches, keeping a
+ * single source of truth; `ModalBottomSheet` is the exception (Material does not read this scale for
+ * it, so [AppBottomSheet] pins its own top-only 12dp shape).
+ */
+val AppMaterialShapes = Shapes().copy(
+    extraSmall = AppShapes.small,
+    small = RoundedCornerShape(8.dp),
+    medium = AppShapes.medium,
+    large = RoundedCornerShape(12.dp),
+    extraLarge = RoundedCornerShape(12.dp),
+)
 
 /**
  * Builds an [AppTypographyTokens] semantic scale from a Material3 baseline. Sizes/weights are pinned to
