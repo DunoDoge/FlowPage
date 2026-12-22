@@ -3,6 +3,7 @@ package com.dunodoge.flowpage.feature.shell
 import com.dunodoge.flowpage.core.contracts.CaptureUseCase
 import com.dunodoge.flowpage.core.contracts.BatchWriteRepository
 import com.dunodoge.flowpage.core.contracts.Connectivity
+import com.dunodoge.flowpage.core.contracts.DetailWriteRepository
 import com.dunodoge.flowpage.core.contracts.IntakeUseCases
 import com.dunodoge.flowpage.core.contracts.LibraryRepository
 import com.dunodoge.flowpage.core.contracts.OrganizerRepository
@@ -69,6 +70,12 @@ class FeatureDependencies(
      * UI tests, where the organizer screens hide their entry.
      */
     val organizerRepository: OrganizerRepository? = null,
+    /**
+     * Detail read/write surface for the bookmark detail screen (task 6.8 / L21 / L22 / L23 / L26). In
+     * production this is the same Room-backed store as [libraryRepository]; null in pure in-memory UI
+     * tests where the detail screen is not assembled.
+     */
+    val detailRepository: DetailWriteRepository? = null,
 ) {
     companion object {
         /** Real assembly: real repositories + the caller-supplied real sync engine. */
@@ -84,6 +91,7 @@ class FeatureDependencies(
             libraryPagingFeed: LibraryPagingFeed? = null,
             batchRepository: BatchWriteRepository? = null,
             organizerRepository: OrganizerRepository? = null,
+            detailRepository: DetailWriteRepository? = null,
         ): FeatureDependencies = FeatureDependencies(
             libraryRepository = libraryRepository,
             settingsRepository = settingsRepository,
@@ -100,6 +108,9 @@ class FeatureDependencies(
             libraryPagingFeed = libraryPagingFeed ?: (libraryRepository as? LibraryPagingFeed),
             batchRepository = batchRepository,
             organizerRepository = organizerRepository,
+            // The Room-backed library store also implements the detail write surface; deriving it keeps
+            // existing production() callers (real repository) working without an extra argument.
+            detailRepository = detailRepository ?: (libraryRepository as? DetailWriteRepository),
         )
     }
 }

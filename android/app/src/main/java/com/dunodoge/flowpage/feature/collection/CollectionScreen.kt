@@ -53,6 +53,7 @@ import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.paging.compose.itemKey
 import com.dunodoge.flowpage.core.contracts.BatchAction
+import com.dunodoge.flowpage.core.contracts.AppResult
 import com.dunodoge.flowpage.core.contracts.BookmarkSummary
 import com.dunodoge.flowpage.core.contracts.Connectivity
 import com.dunodoge.flowpage.core.contracts.FolderNode
@@ -75,6 +76,7 @@ import com.dunodoge.flowpage.core.ui.component.OfflineBanner
 import com.dunodoge.flowpage.core.ui.theme.AppTheme
 import com.dunodoge.flowpage.core.ui.theme.FeedbackKind
 import com.dunodoge.flowpage.feature.shell.FeatureDependencies
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -112,11 +114,41 @@ fun CollectionRoute(
     val counts by viewModel.counts.collectAsStateWithLifecycle()
     val viewCounts by viewModel.viewCounts.collectAsStateWithLifecycle()
     val connectivity by viewModel.connectivity.collectAsStateWithLifecycle()
+    val selectedId by viewModel.selectedId.collectAsStateWithLifecycle()
     val selected by viewModel.selected.collectAsStateWithLifecycle()
     val folders by viewModel.folders.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     val actionBusy by viewModel.actionBusy.collectAsStateWithLifecycle()
     val selection by viewModel.selection.collectAsStateWithLifecycle()
+
+    // Detail destination (task 6.8 / D12): the SAME selection source as the list (CollectionViewModel's
+    // persisted selectedId) drives a DetailViewModel that owns the object lifecycle + stale-response guard.
+    // There is no second selection write path: row clicks write selectedId, and a bridge mirrors it onto
+    // the DetailViewModel's generation so a late result for an old object can never overwrite a newer one.
+    val detailRepository = dependencies.detailRepository
+    val detailViewModel: DetailViewModel? = if (detailRepository != null) {
+        viewModel(factory = viewModelFactory { initializer { DetailViewModel(detailRepository) } })
+    } else {
+        null
+    }
+    val emptyDetailState = remember { MutableStateFlow<DetailState>(DetailState.Unavailable) }
+    val detailState by (detailViewModel?.detail ?: emptyDetailState).collectAsStateWithLifecycle()
+    var detailBusy by remember { mutableStateOf(false) }
+    var detailMessage by remember { mutableStateOf<CollectionMessage?>(null) }
+
+    LaunchedEffect(selectedId) {
+        detailMessage = null
+        val id = selectedId
+        if (id == null) detailViewModel?.clearSelection() else detailViewModel?.selectBookmark(BookmarkId(id))
+    }
+    // L26: if the open object is removed while we are NOT browsing the recycle bin (soft-delete from the
+    // detail, batch delete, or a synced tombstone), vacate the selection so the ordinary sheet closes with
+    // no residual title/body/action entry. (Purging already nulls the id through the list cancel guard.)
+    val selectedDeleted = selected?.isDeleted == true
+    val inTrashView = query.filter == LibraryFilter.TRASH
+    LaunchedEffect(selectedId, inTrashView, selectedDeleted) {
+        if (selectedDeleted && !inTrashView) viewModel.clearSelection()
+    }
 
     val items = viewModel.items.collectAsLazyPagingItems()
     val listScrollState = rememberLazyListState()
@@ -231,21 +263,46 @@ fun CollectionRoute(
         },
     )
 
-    val current = selected
-    if (current != null) {
-        BookmarkDetailSheet(
-            bookmark = current,
-            folders = folders,
-            busy = actionBusy,
-            message = message,
-            onDismiss = viewModel::clearSelection,
-            onUpdateTitle = { scope.launch { viewModel.updateSelectedTitle(it) } },
-            onMoveTo = { folderId -> scope.launch { viewModel.moveSelectedTo(folderId) } },
-            onReplaceTags = { tags -> scope.launch { viewModel.replaceSelectedTags(tags) } },
-            onDelete = { scope.launch { viewModel.softDeleteSelected() } },
-            onRestore = { scope.launch { viewModel.restoreBookmark(current.id) } },
-            onPurge = { scope.launch { viewModel.purgeBookmark(current.id) } },
-        )
+    val trashTarget = selected?.takeIf { it.isDeleted && inTrashView }
+    val vm = detailViewModel
+    if (trashTarget != null) {
+        AppBottomSheet(onDismiss = viewModel::clearSelection) {
+            TrashDetailContent(
+                bookmark = trashTarget,
+                trashedCount = counts?.trashedCount ?: 1,
+                busy = actionBusy,
+                message = message,
+                onRestore = { scope.launch { viewModel.restoreBookmark(trashTarget.id) } },
+                onPurge = { scope.launch { viewModel.purgeBookmark(trashTarget.id) } },
+                onEmptyTrash = { scope.launch { viewModel.emptyTrash() } },
+            )
+        }
+    } else if (vm != null && (detailState is DetailState.Available || detailState is DetailState.Loading)) {
+        AppBottomSheet(onDismiss = viewModel::clearSelection) {
+            DetailScreen(
+                state = detailState,
+                folders = folders,
+                busy = detailBusy,
+                message = detailMessage,
+                onSave = { edit ->
+                    scope.launch {
+                        detailBusy = true
+                        detailMessage = vm.updateDetail(edit).toDetailMessage("已保存")
+                        detailBusy = false
+                    }
+                },
+                onSetRead = { read ->
+                    scope.launch { detailMessage = vm.setRead(read).toDetailMessage("已更新") }
+                },
+                onSetStar = { starred ->
+                    scope.launch { detailMessage = vm.setStar(starred).toDetailMessage("已更新") }
+                },
+                onSetArchive = { archived ->
+                    scope.launch { detailMessage = vm.setArchive(archived).toDetailMessage("已更新") }
+                },
+                onSoftDelete = { scope.launch { viewModel.softDeleteSelected() } },
+            )
+        }
     }
 }
 
@@ -908,6 +965,12 @@ private fun sortOrderLabel(order: SortOrder): String = when (order) {
     SortOrder.EARLIEST -> "最早"
     SortOrder.TITLE -> "标题 A–Z"
     SortOrder.DOMAIN -> "域名"
+}
+
+/** Maps a detail write result to a user-facing feedback message (never reports a failure as success). */
+private fun AppResult<*>.toDetailMessage(successText: String): CollectionMessage = when (this) {
+    is AppResult.Success -> CollectionMessage(successText, FeedbackKind.SUCCESS)
+    is AppResult.Failure -> CollectionMessage(error.userMessage, FeedbackKind.ERROR)
 }
 
 private const val READ_ERROR_MESSAGE = "列表读取失败，请重试。"

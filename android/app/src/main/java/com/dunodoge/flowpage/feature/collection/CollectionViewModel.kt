@@ -23,6 +23,7 @@ import com.dunodoge.flowpage.core.contracts.LibraryQueryReducer
 import com.dunodoge.flowpage.core.contracts.LibraryRepository
 import com.dunodoge.flowpage.core.contracts.LibraryViewCounts
 import com.dunodoge.flowpage.core.contracts.OperationKind
+import com.dunodoge.flowpage.core.contracts.OrganizerRepository
 import com.dunodoge.flowpage.core.contracts.SaveBookmarkOutcome
 import com.dunodoge.flowpage.core.contracts.SettingsRepository
 import com.dunodoge.flowpage.core.contracts.SortCursor
@@ -464,6 +465,30 @@ class CollectionViewModel(
 
     suspend fun purgeBookmark(id: BookmarkId) {
         perform({ library.purgeBookmark(id, newOperationId()) }, "已彻底删除")
+    }
+
+    /**
+     * Empties the recycle bin (L25). Available only when the backing store also exposes the organizer
+     * trash surface; returns the number of purged rows, or null when unavailable/blocked by another write.
+     */
+    suspend fun emptyTrash(): Int? {
+        val repository = library as? OrganizerRepository ?: return null
+        if (actionState.value) return null
+        actionState.value = true
+        return try {
+            when (val result = repository.emptyTrash(newOperationId())) {
+                is AppResult.Success -> {
+                    messageState.value = CollectionMessage("已清空回收站", FeedbackKind.SUCCESS)
+                    result.value
+                }
+                is AppResult.Failure -> {
+                    messageState.value = CollectionMessage(result.error.userMessage, FeedbackKind.ERROR)
+                    null
+                }
+            }
+        } finally {
+            actionState.value = false
+        }
     }
 
     private suspend fun <T> perform(action: suspend () -> AppResult<T>, successText: String) {

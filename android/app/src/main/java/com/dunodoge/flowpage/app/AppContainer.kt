@@ -6,6 +6,7 @@ import com.dunodoge.flowpage.core.contracts.AppError
 import com.dunodoge.flowpage.core.contracts.AppResult
 import com.dunodoge.flowpage.core.contracts.BatchWriteRepository
 import com.dunodoge.flowpage.core.contracts.CaptureUseCase
+import com.dunodoge.flowpage.core.contracts.DetailWriteRepository
 import com.dunodoge.flowpage.core.contracts.DraftStore
 import com.dunodoge.flowpage.core.contracts.IntakeUseCases
 import com.dunodoge.flowpage.core.contracts.LibraryRepository
@@ -75,6 +76,11 @@ class AppContainer(application: Application) {
 
     /** Organizer data surface for the folder-tree/tag screens (task 6.7 / L16-L19). */
     val organizerRepository: OrganizerRepository by lazy { localData.organizerRepository }
+
+    /** Detail read/write surface for the bookmark detail screen (task 6.8 / L21-L26). */
+    val detailRepository: DetailWriteRepository by lazy {
+        localData.libraryRepository as DetailWriteRepository
+    }
 
     /**
      * Private, bounded intake draft store (task 4.1). Local-only: never synced, exported or diagnosed,
@@ -204,6 +210,7 @@ class AppContainer(application: Application) {
             libraryPagingFeed = localData.libraryFeed,
             batchRepository = batchRepository,
             organizerRepository = organizerRepository,
+            detailRepository = detailRepository,
         )
     }
 
