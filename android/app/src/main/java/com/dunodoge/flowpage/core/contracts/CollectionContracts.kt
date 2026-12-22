@@ -277,7 +277,11 @@ interface CollectionRepository : LibraryRepository {
     /** Emits aggregate counts scoped to [query] (the bookmark/trash counts reflect the query result). */
     fun observeCounts(query: LibraryQuery): Flow<LibraryCounts>
 
-    /** Applies a batch management action with per-item SAVEPOINT semantics; see [BatchOperationReport]. */
+    /**
+     * Applies a batch management action with partial-success semantics: each item commits/rolls back in
+     * its own transaction and the returned report conserves the input (APPLIED + FAILED + SKIPPED).
+     * See [BatchOperationReport].
+     */
     suspend fun executeBatch(command: BatchBookmarkCommand): AppResult<BatchOperationReport>
 
     /** Previews the recycle scope of a folder-tree deletion (D11). */
