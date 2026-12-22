@@ -216,10 +216,11 @@ internal class LibraryWriteCoordinator(
 
     /**
      * Commits a full detail edit (title + note + folder + tags) in ONE transaction (L21). Version/outbox
-     * rule (B-04): `note` is LOCAL-ONLY, so rev/modifiedAt are bumped and a BOOKMARK sync intent is
-     * enqueued ONLY when the title or folder actually changes. A pure note-only change persists the note
-     * without bumping the version or enqueuing sync. Tag association changes are local-only too. A reindex
-     * of derived sort keys happens whenever the title changes so list ordering follows the new title.
+     * rule (B-04): `note` is LOCAL-ONLY; rev/modifiedAt are bumped and a BOOKMARK sync intent is enqueued
+     * when the title, folder OR tag set actually changes, because tag relations are embedded in the
+     * bookmark payload (matching [replaceTags] and the 6.4 tag merge/delete). A pure note-only change
+     * persists the note without bumping the version or enqueuing sync. A title change also reindexes the
+     * derived sort keys so list ordering follows the new title.
      */
     suspend fun updateDetail(
         id: BookmarkId,
@@ -245,7 +246,14 @@ internal class LibraryWriteCoordinator(
                 val titleChanged = edit.title != current.title
                 val folderChanged = edit.folderId?.value != current.folderId
                 val noteChanged = edit.note != current.note
-                versionBumped = titleChanged || folderChanged
+                // Tag relations are embedded in the bookmark payload (B-04), so a tag-set change is a
+                // synced change and must bump the version / enqueue an outbox, exactly like replaceTags.
+                val currentKeys = database.bookmarkTagDao().tagIdsOf(id.value)
+                    .mapNotNull { database.tagDao().findById(it)?.nameKey }
+                    .toSet()
+                val desiredKeys = edit.tagNames.map { NameKey.of(it) }.filter { it.isNotEmpty() }.toSet()
+                val tagsChanged = currentKeys != desiredKeys
+                versionBumped = titleChanged || folderChanged || tagsChanged
                 val now = clock()
                 val newRev = if (versionBumped) current.rev + 1 else current.rev
                 val newModifiedAt = if (versionBumped) now else current.modifiedAt
@@ -270,10 +278,14 @@ internal class LibraryWriteCoordinator(
                 if (noteChanged) {
                     database.bookmarkDao().updateNote(id.value, edit.note)
                 }
-                // Replace the whole tag set in the same transaction; association changes never bump the version.
-                database.bookmarkTagDao().deleteForBookmark(id.value)
-                attachTags(id, edit.tagNames, now)
-                AppResult.Success(updated.toModel())
+                // Only rebuild the relations when the tag set actually changed (avoid needless churn).
+                if (tagsChanged) {
+                    database.bookmarkTagDao().deleteForBookmark(id.value)
+                    attachTags(id, edit.tagNames, now)
+                }
+                // Read back so the returned Bookmark reflects the freshly written sort keys / note / version.
+                val after = database.bookmarkDao().findById(id.value)!!.toModel()
+                AppResult.Success(after)
             },
         )
     }

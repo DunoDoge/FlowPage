@@ -17,7 +17,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -30,9 +29,9 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * JVM tests for [DetailViewModel] (task 6.5 / L26 / L27): object lifecycle (soft delete / purge =>
- * Unavailable, ordinary status change => Available), the id+generation stale-result guard, and edit
- * failure keeping the stored object.
+ * JVM tests for [DetailViewModel] (task 6.5 / L23 / L26 / L27): object lifecycle (soft delete / purge =>
+ * Unavailable, ordinary status change => Available), the id+generation stale-result guard (both a
+ * different object and a same-id new generation), and edit failure keeping the stored object.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class DetailViewModelTest {
@@ -82,7 +81,6 @@ class DetailViewModelTest {
         library.seedBookmark(bookmark("a", "A"))
         val viewModel = DetailViewModel(library)
 
-
         viewModel.selectBookmark(BookmarkId("a"))
 
         assertEquals(BookmarkId("a"), available(viewModel.detail.value).bookmark.id)
@@ -93,15 +91,31 @@ class DetailViewModelTest {
         val repository = ControlledDetailRepository(library)
         val viewModel = DetailViewModel(repository)
 
-
         viewModel.selectBookmark(BookmarkId("a"))
         viewModel.selectBookmark(BookmarkId("b"))
-        repository.deliver("b", bookmark("b", "B"))
+        repository.opened[1].value = bookmark("b", "B")
         assertEquals("B", available(viewModel.detail.value).bookmark.title)
 
         // A delayed response for the previous object arrives late; it must not overwrite the new one.
-        repository.deliver("a", bookmark("a", "A"))
+        repository.opened[0].value = bookmark("a", "A")
         assertEquals("B", available(viewModel.detail.value).bookmark.title)
+    }
+
+    @Test
+    fun sameIdNewGenerationDropsStaleResponse() = runTest {
+        val repository = ControlledDetailRepository(library)
+        val viewModel = DetailViewModel(repository)
+
+        viewModel.selectBookmark(BookmarkId("a")) // first observation (generation 1)
+        viewModel.refresh() // re-issues the same id under generation 2
+
+        // A late response for the OLD generation (opened[0]) must not be applied.
+        repository.opened[0].value = bookmark("a", "OLD")
+        assertFalse(viewModel.detail.value is DetailState.Available)
+
+        // The current generation's response applies.
+        repository.opened[1].value = bookmark("a", "NEW")
+        assertEquals("NEW", available(viewModel.detail.value).bookmark.title)
     }
 
     @Test
@@ -146,6 +160,21 @@ class DetailViewModelTest {
     }
 
     @Test
+    fun archivedSelectionStaysAvailable() = runTest {
+        library.seedBookmark(bookmark("a", "A"))
+        val viewModel = DetailViewModel(library)
+
+        viewModel.selectBookmark(BookmarkId("a"))
+
+        assertTrue(viewModel.setArchive(true) is AppResult.Success)
+
+        // Archiving a bookmark updates the detail in place; it never vacates the detail (L23/L26).
+        val state = available(viewModel.detail.value)
+        assertTrue(state.bookmark.archived)
+        assertEquals(BookmarkId("a"), state.bookmark.id)
+    }
+
+    @Test
     fun editFailureKeepsStoredObjectAndReturnsError() = runTest {
         library.seedBookmark(bookmark("a", "A"))
         val viewModel = DetailViewModel(library)
@@ -160,22 +189,20 @@ class DetailViewModelTest {
     }
 
     /**
-     * Delegating wrapper whose per-id observation is a controllable [MutableStateFlow]. A bookmark is only
-     * "delivered" when the test calls [deliver], modelling an async response that may arrive after the user
-     * already switched to another object. Everything else delegates to the single inner fake store.
+     * Delegating wrapper whose each [observeBookmark] subscription returns a fresh controllable
+     * [MutableStateFlow]. A bookmark is only "delivered" when the test sets a flow, modelling an async
+     * response that may arrive after the selection (or its generation) already changed. Every subscription
+     * is recorded in [opened] so a test can target a specific generation's late response.
      */
     private class ControlledDetailRepository(
         private val inner: FakeLibraryRepository,
     ) : DetailWriteRepository by inner {
-        private val streams = HashMap<String, MutableStateFlow<Bookmark?>>()
+        val opened = mutableListOf<MutableStateFlow<Bookmark?>>()
 
-        private fun stream(id: String): MutableStateFlow<Bookmark?> =
-            streams.getOrPut(id) { MutableStateFlow(null) }
-
-        override fun observeBookmark(id: BookmarkId): Flow<Bookmark?> = stream(id.value)
-
-        fun deliver(id: String, bookmark: Bookmark) {
-            stream(id).value = bookmark
+        override fun observeBookmark(id: BookmarkId): Flow<Bookmark?> {
+            val flow = MutableStateFlow<Bookmark?>(null)
+            opened += flow
+            return flow
         }
     }
 }

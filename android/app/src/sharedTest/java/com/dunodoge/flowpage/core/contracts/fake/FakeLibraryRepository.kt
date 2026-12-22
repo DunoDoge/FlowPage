@@ -348,7 +348,10 @@ class FakeLibraryRepository : DetailWriteRepository {
             ?: return@idempotent AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.UPDATE_BOOKMARK))
         val titleChanged = edit.title != current.title
         val folderChanged = edit.folderId != current.folderId
-        val versionBumped = titleChanged || folderChanged
+        val currentKeys = (bookmarkTags[id] ?: emptySet()).mapNotNull { tags[it]?.nameKey }.toSet()
+        val desiredKeys = edit.tagNames.map { NameKey.of(it) }.filter { it.isNotEmpty() }.toSet()
+        val tagsChanged = currentKeys != desiredKeys
+        val versionBumped = titleChanged || folderChanged || tagsChanged
         val updated = current.copy(
             title = edit.title,
             note = edit.note,
@@ -357,7 +360,9 @@ class FakeLibraryRepository : DetailWriteRepository {
             modifiedAt = if (versionBumped) ++seq else current.modifiedAt,
         )
         bookmarks[id] = updated
-        bookmarkTags[id] = edit.tagNames.filter { it.isNotBlank() }.map { ensureTag(it) }.toMutableSet()
+        if (tagsChanged) {
+            bookmarkTags[id] = edit.tagNames.filter { it.isNotBlank() }.map { ensureTag(it) }.toMutableSet()
+        }
         if (versionBumped) touch() else revision.value += 1
         AppResult.Success(updated)
     }

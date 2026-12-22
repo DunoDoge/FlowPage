@@ -118,7 +118,7 @@ class DetailWriteInstrumentedTest {
         val id = seedBookmark("https://example.com/a", "Old")
 
         val edit = DetailEdit(title = "New", note = "note body", folderId = folder.id, tagNames = listOf("Alpha", "Beta"))
-        repository.updateDetail(BookmarkId(id), edit, nextOp()).getOrNull()!!
+        val updated = repository.updateDetail(BookmarkId(id), edit, nextOp()).getOrNull()!!
 
         val bookmark = repository.observeBookmark(BookmarkId(id)).first()!!
         assertEquals("New", bookmark.title)
@@ -128,6 +128,31 @@ class DetailWriteInstrumentedTest {
         assertEquals(2, database.bookmarkTagDao().tagIdsOf(id).size)
         // Title change reindexes the derived sort key so list ordering follows the new title.
         assertEquals("N", database.bookmarkDao().findById(id)!!.titleInitial)
+        // M2: the returned object carries the NEW sort keys (read back after the write), not stale values.
+        assertEquals("N", updated.titleInitial)
+        assertTrue(updated.titleSortKey.isNotEmpty())
+        assertEquals(database.bookmarkDao().findById(id)!!.titleSortKey, updated.titleSortKey)
+    }
+
+    @Test
+    fun tagOnlyChangeBumpsRevAndEnqueuesOneOutbox() = runBlocking {
+        repository = RoomLibraryRepository(database, coordinator(authorized = true))
+        val id = seedBookmark("https://example.com/tag", "Same", tags = listOf("Old"))
+        assertEquals(0, outboxSize())
+
+        // Title/folder/note unchanged; only the tag set changes.
+        repository.updateDetail(
+            BookmarkId(id),
+            DetailEdit("Same", null, null, listOf("Alpha", "Beta")),
+            nextOp(),
+        ).getOrNull()
+
+        // Tag relations are embedded in the bookmark payload (B-04): a tag-set change bumps the version
+        // and enqueues exactly one BOOKMARK upsert, matching replaceTags / the 6.4 tag commands.
+        assertEquals(2L, revOf(id))
+        assertEquals(1, outboxSize())
+        assertTrue(database.outboxDao().all().all { it.entityType == SyncEntityType.BOOKMARK.name })
+        assertEquals(2, database.bookmarkTagDao().tagIdsOf(id).size)
     }
 
     @Test
