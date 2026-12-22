@@ -11,6 +11,7 @@
 - `8b8ffc6` feat(library): 删除组 schema v5——folders 增 deletionGroupId/deletedDirectly 与组索引
 - `f3ac4da` feat(library): deletionGroup 删除子树/整组单条恢复/墓碑清理与 PurgeJournal（D11）
 - `e31d4fd` test(library): 删除组纯规则/契约/真实Room设备用例与 v5 迁移/模式断言
+- `97e88eb` fix(library): 删除组/恢复多实体 outbox 用每实体子键，防 (operationId,connectionId) 主键冲突
 
 ## 实现要点
 - **schema v5（显式 Migration + 导出 schema 5.json + MigrationTestHelper）**：`folders` 新增 `deletionGroupId TEXT`、`deletedDirectly INTEGER NOT NULL DEFAULT 0`；两表各加 `deletionGroupId` 索引。`MIGRATION_4_5` 纯增量、无 destructive fallback；`FLOWPAGE_DATABASE_VERSION = 5`；`Folder`/`FolderEntity`/映射同步扩展（默认值保持构造兼容）。
