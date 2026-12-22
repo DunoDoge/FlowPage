@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dunodoge.flowpage.core.contracts.AppResult
 import com.dunodoge.flowpage.core.contracts.CreateFolderCommand
+import com.dunodoge.flowpage.core.contracts.DeletionGroupMember
 import com.dunodoge.flowpage.core.contracts.DeletionGroupSummary
 import com.dunodoge.flowpage.core.contracts.FolderNode
 import com.dunodoge.flowpage.core.contracts.MoveFolderCommand
@@ -12,6 +13,7 @@ import com.dunodoge.flowpage.core.contracts.RenameFolderCommand
 import com.dunodoge.flowpage.core.contracts.RestoreCommand
 import com.dunodoge.flowpage.core.contracts.TagCount
 import com.dunodoge.flowpage.core.library.TagFilterMigrationBus
+import com.dunodoge.flowpage.core.model.BookmarkId
 import com.dunodoge.flowpage.core.model.DeletionGroupId
 import com.dunodoge.flowpage.core.model.FolderId
 import com.dunodoge.flowpage.core.model.OperationId
@@ -23,7 +25,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -77,6 +81,21 @@ class OrganizerViewModel(
 
     private val _emptyTrashPrompt = MutableStateFlow(false)
     val emptyTrashPrompt: StateFlow<Boolean> = _emptyTrashPrompt.asStateFlow()
+
+    // Expanded trash groups (for single-item restore) and their loaded bookmarks (task 6.7 / L18).
+    private val expandedGroupsState = MutableStateFlow<Set<DeletionGroupId>>(emptySet())
+    val expandedGroups: StateFlow<Set<DeletionGroupId>> = expandedGroupsState.asStateFlow()
+
+    val groupMembers: StateFlow<Map<DeletionGroupId, List<DeletionGroupMember>>> =
+        expandedGroupsState.flatMapLatest { ids ->
+            val repo = repository
+            if (ids.isEmpty() || repo == null) {
+                flowOf(emptyMap())
+            } else {
+                val flows = ids.map { gid -> repo.observeDeletionGroupMembers(gid).map { members -> gid to members } }
+                combine(flows) { pairs -> pairs.toMap() }
+            }
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     /** Folders filtered by the current expansion state: a node shows only when all its ancestors are open. */
     val visibleFolders: StateFlow<List<FolderNode>> =
@@ -208,8 +227,38 @@ class OrganizerViewModel(
         }
     }
 
-    private suspend fun applyRestore(repo: OrganizerRepository, groupId: DeletionGroupId) {
-        when (val result = repo.restoreDeletionGroup(RestoreCommand(groupId))) {
+    fun expandGroup(groupId: DeletionGroupId) {
+        expandedGroupsState.value = expandedGroupsState.value + groupId
+    }
+
+    fun toggleGroup(groupId: DeletionGroupId) {
+        expandedGroupsState.value = if (groupId in expandedGroupsState.value) {
+            expandedGroupsState.value - groupId
+        } else {
+            expandedGroupsState.value + groupId
+        }
+    }
+
+    /** Single-item restore: brings back this bookmark plus its still-trashed same-group ancestors (L18). */
+    fun restoreSingle(groupId: DeletionGroupId, bookmarkId: BookmarkId) {
+        val repo = repository ?: return
+        if (_busy.value) return
+        viewModelScope.launch {
+            _busy.value = true
+            try {
+                applyRestore(repo, groupId, setOf(bookmarkId))
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
+
+    private suspend fun applyRestore(
+        repo: OrganizerRepository,
+        groupId: DeletionGroupId,
+        bookmarkIds: Set<BookmarkId> = emptySet(),
+    ) {
+        when (val result = repo.restoreDeletionGroup(RestoreCommand(groupId, bookmarkIds = bookmarkIds))) {
             is AppResult.Success -> {
                 if (result.value.conflicts.isNotEmpty()) {
                     _restoreConflict.value = RestoreConflictPrompt(groupId, result.value.conflicts)

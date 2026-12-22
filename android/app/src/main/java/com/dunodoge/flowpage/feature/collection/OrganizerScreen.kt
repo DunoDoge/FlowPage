@@ -36,10 +36,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.dunodoge.flowpage.core.contracts.DeletionGroupMember
 import com.dunodoge.flowpage.core.contracts.DeletionGroupSummary
 import com.dunodoge.flowpage.core.contracts.FolderNode
 import com.dunodoge.flowpage.core.contracts.RestoreConflict
 import com.dunodoge.flowpage.core.contracts.TagCount
+import com.dunodoge.flowpage.core.model.BookmarkId
 import com.dunodoge.flowpage.core.model.DeletionGroupId
 import com.dunodoge.flowpage.core.model.FolderId
 import com.dunodoge.flowpage.core.model.TagId
@@ -74,6 +76,8 @@ fun OrganizerRoute(
     val restoreConflict by viewModel.restoreConflict.collectAsStateWithLifecycle()
     val purgePrompt by viewModel.purgePrompt.collectAsStateWithLifecycle()
     val emptyTrashPrompt by viewModel.emptyTrashPrompt.collectAsStateWithLifecycle()
+    val expandedGroups by viewModel.expandedGroups.collectAsStateWithLifecycle()
+    val groupMembers by viewModel.groupMembers.collectAsStateWithLifecycle()
 
     var section by rememberSaveable { mutableStateOf(OrganizerSection.FOLDERS) }
 
@@ -91,10 +95,13 @@ fun OrganizerRoute(
         restoreConflict = restoreConflict,
         purgePrompt = purgePrompt,
         emptyTrashPrompt = emptyTrashPrompt,
+        expandedGroups = expandedGroups,
+        groupMembers = groupMembers,
         onToggleFolder = viewModel::toggleFolder,
         onOpenFolder = onOpenFolder,
         onCreateFolder = viewModel::createFolder,
         onRenameFolder = viewModel::renameFolder,
+        onMoveFolder = viewModel::moveFolder,
         onRequestDeleteFolder = viewModel::requestDeleteFolder,
         onConfirmDeleteFolder = viewModel::confirmDeleteFolder,
         onDismissDeleteFolder = viewModel::dismissDeleteFolder,
@@ -103,6 +110,8 @@ fun OrganizerRoute(
         onMergeTag = viewModel::mergeTag,
         onDeleteTag = viewModel::deleteTag,
         onRestoreGroup = viewModel::restoreGroup,
+        onToggleGroup = viewModel::toggleGroup,
+        onRestoreSingle = viewModel::restoreSingle,
         onRequestPurgeGroup = viewModel::requestPurgeGroup,
         onConfirmPurgeGroup = viewModel::confirmPurgeGroup,
         onDismissPurgeGroup = viewModel::dismissPurgeGroup,
@@ -130,10 +139,13 @@ fun OrganizerScreen(
     restoreConflict: RestoreConflictPrompt?,
     purgePrompt: PurgeGroupPrompt?,
     emptyTrashPrompt: Boolean,
+    expandedGroups: Set<DeletionGroupId>,
+    groupMembers: Map<DeletionGroupId, List<DeletionGroupMember>>,
     onToggleFolder: (FolderId) -> Unit,
     onOpenFolder: (FolderId) -> Unit,
     onCreateFolder: (String, FolderId?) -> Unit,
     onRenameFolder: (FolderId, String) -> Unit,
+    onMoveFolder: (FolderId, FolderId?) -> Unit,
     onRequestDeleteFolder: (FolderId) -> Unit,
     onConfirmDeleteFolder: () -> Unit,
     onDismissDeleteFolder: () -> Unit,
@@ -142,6 +154,8 @@ fun OrganizerScreen(
     onMergeTag: (TagId, TagId) -> Unit,
     onDeleteTag: (TagId) -> Unit,
     onRestoreGroup: (DeletionGroupId) -> Unit,
+    onToggleGroup: (DeletionGroupId) -> Unit,
+    onRestoreSingle: (DeletionGroupId, BookmarkId) -> Unit,
     onRequestPurgeGroup: (DeletionGroupId, String, Int) -> Unit,
     onConfirmPurgeGroup: () -> Unit,
     onDismissPurgeGroup: () -> Unit,
@@ -198,6 +212,8 @@ fun OrganizerScreen(
                 onToggleFolder = onToggleFolder,
                 onOpenFolder = onOpenFolder,
                 onCreateFolder = onCreateFolder,
+                onRenameFolder = onRenameFolder,
+                onMoveFolder = onMoveFolder,
                 onRequestDeleteFolder = onRequestDeleteFolder,
             )
             OrganizerSection.TAGS -> TagSection(
@@ -209,6 +225,10 @@ fun OrganizerScreen(
             )
             OrganizerSection.TRASH -> TrashSection(
                 trashGroups = trashGroups,
+                expandedGroups = expandedGroups,
+                groupMembers = groupMembers,
+                onToggleGroup = onToggleGroup,
+                onRestoreSingle = onRestoreSingle,
                 onRestoreGroup = onRestoreGroup,
                 onRequestPurgeGroup = onRequestPurgeGroup,
                 onRequestEmptyTrash = onRequestEmptyTrash,
@@ -289,9 +309,13 @@ private fun FolderSection(
     onToggleFolder: (FolderId) -> Unit,
     onOpenFolder: (FolderId) -> Unit,
     onCreateFolder: (String, FolderId?) -> Unit,
+    onRenameFolder: (FolderId, String) -> Unit,
+    onMoveFolder: (FolderId, FolderId?) -> Unit,
     onRequestDeleteFolder: (FolderId) -> Unit,
 ) {
     var newName by rememberSaveable { mutableStateOf("") }
+    var renameTarget by remember { mutableStateOf<FolderNode?>(null) }
+    var moveTarget by remember { mutableStateOf<FolderNode?>(null) }
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.sm)) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
@@ -348,6 +372,16 @@ private fun FolderSection(
                         color = AppTheme.colors.contentMuted,
                     )
                     AppTextButton(
+                        text = "改名",
+                        onClick = { renameTarget = node },
+                        modifier = Modifier.testTag("organizer.folderRename.${id.value}"),
+                    )
+                    AppTextButton(
+                        text = "移动",
+                        onClick = { moveTarget = node },
+                        modifier = Modifier.testTag("organizer.folderMove.${id.value}"),
+                    )
+                    AppTextButton(
                         text = "删除",
                         onClick = { onRequestDeleteFolder(id) },
                         modifier = Modifier.testTag("organizer.folderDelete.${id.value}"),
@@ -355,6 +389,69 @@ private fun FolderSection(
                 }
             }
         }
+    }
+
+    val rename = renameTarget
+    if (rename != null) {
+        // Prefilled with the FULL current name so a long name is fully readable/editable (L28).
+        var text by remember(rename) { mutableStateOf(rename.folder.name) }
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            title = { Text("重命名文件夹") },
+            text = {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    singleLine = true,
+                    modifier = Modifier.testTag("organizer.renameFolderName"),
+                )
+            },
+            confirmButton = {
+                AppTextButton(
+                    text = "确定",
+                    onClick = { onRenameFolder(rename.folder.id, text); renameTarget = null },
+                    modifier = Modifier.testTag("organizer.renameFolderConfirm"),
+                )
+            },
+            dismissButton = { AppTextButton(text = "取消", onClick = { renameTarget = null }) },
+        )
+    }
+
+    val move = moveTarget
+    if (move != null) {
+        AlertDialog(
+            onDismissRequest = { moveTarget = null },
+            title = { Text("移动到…") },
+            text = {
+                Column {
+                    Text(
+                        text = "根目录",
+                        style = AppTheme.typography.bodyMedium,
+                        color = AppTheme.colors.contentPrimary,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onMoveFolder(move.folder.id, null); moveTarget = null }
+                            .padding(vertical = AppTheme.spacing.sm)
+                            .testTag("organizer.moveTargetRoot"),
+                    )
+                    allFolders.filter { it.folder.id != move.folder.id }.forEach { target ->
+                        Text(
+                            text = target.folder.name,
+                            style = AppTheme.typography.bodyMedium,
+                            color = AppTheme.colors.contentPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onMoveFolder(move.folder.id, target.folder.id); moveTarget = null }
+                                .padding(vertical = AppTheme.spacing.sm)
+                                .testTag("organizer.moveTarget.${target.folder.id.value}"),
+                        )
+                    }
+                }
+            },
+            confirmButton = { AppTextButton(text = "取消", onClick = { moveTarget = null }) },
+        )
     }
 }
 
@@ -459,6 +556,10 @@ private fun TagSection(
 @Composable
 private fun TrashSection(
     trashGroups: List<DeletionGroupSummary>,
+    expandedGroups: Set<DeletionGroupId>,
+    groupMembers: Map<DeletionGroupId, List<DeletionGroupMember>>,
+    onToggleGroup: (DeletionGroupId) -> Unit,
+    onRestoreSingle: (DeletionGroupId, BookmarkId) -> Unit,
     onRestoreGroup: (DeletionGroupId) -> Unit,
     onRequestPurgeGroup: (DeletionGroupId, String, Int) -> Unit,
     onRequestEmptyTrash: () -> Unit,
@@ -474,13 +575,21 @@ private fun TrashSection(
                     modifier = Modifier.fillMaxWidth().testTag("organizer.trashGroup.${group.groupId.value}"),
                     verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.xxs),
                 ) {
-                    Text(
-                        text = label,
-                        style = AppTheme.typography.bodyMedium,
-                        color = AppTheme.colors.contentPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = label,
+                            style = AppTheme.typography.bodyMedium,
+                            color = AppTheme.colors.contentPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        AppTextButton(
+                            text = "成员",
+                            onClick = { onToggleGroup(group.groupId) },
+                            modifier = Modifier.testTag("organizer.groupToggle.${group.groupId.value}"),
+                        )
+                    }
                     Text(
                         text = "文件夹 ${group.folderCount} · 书签 ${group.bookmarkCount}",
                         style = AppTheme.typography.labelSmall,
@@ -497,6 +606,28 @@ private fun TrashSection(
                             onClick = { onRequestPurgeGroup(group.groupId, label, group.folderCount + group.bookmarkCount) },
                             modifier = Modifier.testTag("organizer.purgeGroup.${group.groupId.value}"),
                         )
+                    }
+                    if (group.groupId in expandedGroups) {
+                        groupMembers[group.groupId].orEmpty().forEach { member ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = member.title.ifBlank { "(无标题)" },
+                                    style = AppTheme.typography.labelSmall,
+                                    color = AppTheme.colors.contentSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f).testTag("organizer.member.${member.bookmarkId.value}"),
+                                )
+                                AppTextButton(
+                                    text = "恢复",
+                                    onClick = { onRestoreSingle(group.groupId, member.bookmarkId) },
+                                    modifier = Modifier.testTag("organizer.restoreMember.${member.bookmarkId.value}"),
+                                )
+                            }
+                        }
                     }
                     HorizontalDivider(color = AppTheme.colors.border)
                 }
