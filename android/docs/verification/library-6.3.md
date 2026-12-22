@@ -46,3 +46,10 @@
 - 模型：`Folder`/`FolderEntity` 增 2 字段（默认值，源兼容）；`Bookmark`/`BookmarkEntity` 早已有同名 2 列（v2），本次仅补组索引。
 - 契约：`CollectionRepository` +2 方法（additive）；`OperationKind`/`AppErrorCode` 未变。
 - fixtures：`DeletionGroupRulesTest`/`DeletionGroupContractTest` 内联确定性数据；迁移用 `helper.createDatabase(…,4)` 真实旧库升级断言。
+## 修复记录（真机 34/35 → 35/35）
+- 现象：真机 `LibraryRepositoryInstrumentedTest.deleteFolderTreeRecyclesSubtreeAndMembersIntoOneGroup` 失败——成员 `bookmark.deletedAt`/`folderId` 正确但 `deletionGroupId` 读回 `null`（preview 为 `id-6`）。
+- 根因：**不是写路径未落库**。`BookmarkDao.updateDeletionState` 的同一 UPDATE 已写 `deletionGroupId`（`deletedAt` 同位列正确即证明写生效）；缺陷在实体↔模型映射 `BookmarkEntity.toModel()` / `Bookmark.toEntity()` 漏映射 `deletionGroupId` / `deletedDirectly`（`FolderEntity` 有映射、`BookmarkEntity` 缺），故经 `observeBookmark(...).toModel()` 读出恒为 `null`。
+- 修复：补 `BookmarkEntity.toModel()`/`Bookmark.toEntity()` 两字段映射；新增 JVM 回归 `EntityMappersTest.bookmarkRoundTripPreservesDeletionGroupMetadata`。
+- 提交：`564a3cc` fix(library): 补 Bookmark 的 deletionGroupId/deletedDirectly 映射。
+- 门禁：`testDebugUnitTest` **488 tests / 0 failures**、`lintDebug` 0 error/18 warning、`assembleDebug`/`assembleAndroidTest` BUILD SUCCESSFUL；迁移历史（1/2/3/4）未改，仅追加 `MIGRATION_4_5`，`5.json` 已导出，`DatabaseMigrationTest` 覆盖 v1→v5 与 4→5。
+- 设备：本机无连接设备，35 用例真机执行待 Lead 复验。
