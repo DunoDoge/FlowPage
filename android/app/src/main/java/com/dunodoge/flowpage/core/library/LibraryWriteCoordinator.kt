@@ -8,9 +8,14 @@ import com.dunodoge.flowpage.core.contracts.BookmarkMetadataChange
 
 import com.dunodoge.flowpage.core.contracts.CaptureRejection
 import com.dunodoge.flowpage.core.contracts.CreateFolderCommand
+import com.dunodoge.flowpage.core.contracts.DeletePreview
 import com.dunodoge.flowpage.core.contracts.MoveFolderCommand
 import com.dunodoge.flowpage.core.contracts.OperationKind
 import com.dunodoge.flowpage.core.contracts.RenameFolderCommand
+import com.dunodoge.flowpage.core.contracts.RestoreCommand
+import com.dunodoge.flowpage.core.contracts.RestoreConflict
+import com.dunodoge.flowpage.core.contracts.RestoreConflictKind
+import com.dunodoge.flowpage.core.contracts.RestoreOutcome
 import com.dunodoge.flowpage.core.contracts.SaveBookmarkOutcome
 import com.dunodoge.flowpage.core.contracts.SnapshotStore
 import com.dunodoge.flowpage.core.contracts.SnapshotWrite
@@ -30,6 +35,7 @@ import com.dunodoge.flowpage.core.database.toModel
 import com.dunodoge.flowpage.core.model.AppErrorCode
 import com.dunodoge.flowpage.core.model.BookmarkId
 import com.dunodoge.flowpage.core.model.ConnectionId
+import com.dunodoge.flowpage.core.model.DeletionGroupId
 import com.dunodoge.flowpage.core.model.Folder
 import com.dunodoge.flowpage.core.model.FolderId
 import com.dunodoge.flowpage.core.model.NameKey
@@ -207,13 +213,16 @@ internal class LibraryWriteCoordinator(
                     AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.SOFT_DELETE_BOOKMARK),
                 )
             val now = clock()
-            database.bookmarkDao().update(
-                current.copy(
-                    deletedAt = now,
-                    purgeAfter = now + Retention.SOFT_DELETE_RETENTION_MILLIS,
-                    rev = current.rev + 1,
-                    modifiedAt = now,
-                ),
+            // D11: a directly deleted bookmark forms its own single-entity delete group so a later
+            // single restore can distinguish "deleted directly" from a folder-tree cascade member.
+            database.bookmarkDao().updateDeletionState(
+                id = current.id,
+                deletedAt = now,
+                purgeAfter = now + Retention.SOFT_DELETE_RETENTION_MILLIS,
+                deletionGroupId = idGenerator(),
+                deletedDirectly = true,
+                rev = current.rev + 1,
+                modifiedAt = now,
             )
             AppResult.Success(Unit)
         },
@@ -238,14 +247,12 @@ internal class LibraryWriteCoordinator(
                 )
             val parent = current.folderId
             val restoredFolder = if (parent != null && !folderIsUsable(parent)) null else parent
-            database.bookmarkDao().update(
-                current.copy(
-                    folderId = restoredFolder,
-                    deletedAt = null,
-                    purgeAfter = null,
-                    rev = current.rev + 1,
-                    modifiedAt = clock(),
-                ),
+            // D11: clearing the deletion columns restores the bookmark (tags/star/archive/read untouched).
+            database.bookmarkDao().restoreDeletionState(
+                id = current.id,
+                folderId = restoredFolder,
+                rev = current.rev + 1,
+                modifiedAt = clock(),
             )
             AppResult.Success(Unit)
         },
@@ -384,72 +391,331 @@ internal class LibraryWriteCoordinator(
         },
     )
 
+    /**
+     * D11 replacement for foundation B-06: deleting a folder recycles its whole subtree + members into a
+     * single delete group (not "members move to root"). Delegates to [deleteFolderTree] and discards the
+     * preview; the group is fully described by the [DeletePreview].
+     */
     suspend fun softDeleteFolder(
         id: FolderId,
         operationId: OperationId,
         source: WriteSource = WriteSource.LOCAL_USER,
-    ): AppResult<Unit> = runIdempotent(
+    ): AppResult<Unit> = when (val result = deleteFolderTree(id, operationId, source)) {
+        is AppResult.Success -> AppResult.Success(Unit)
+        is AppResult.Failure -> result
+    }
+
+    /**
+     * Deletes a folder's whole subtree into the recycle bin as ONE delete group (design D11 / L18).
+     * In one transaction it soft-deletes every live descendant folder and every live member bookmark,
+     * stamping them with the same `deletionGroupId` and a 30-day `purgeAfter`; members keep their
+     * folder/tag/star/archive/read state so a group or single restore brings them back intact. Each
+     * trashed folder releases its same-parent name slot (a freed `nameKey`) so a fresh folder may reuse
+     * the name while it is in the recycle bin (a later restore then re-checks conflicts explicitly).
+     */
+    suspend fun deleteFolderTree(
+        id: FolderId,
+        operationId: OperationId,
+        source: WriteSource = WriteSource.LOCAL_USER,
+    ): AppResult<DeletePreview> = runIdempotent(
         source = source,
         operationId = operationId,
         operationKind = OperationKind.SOFT_DELETE_FOLDER,
-        fingerprint = "SOFT_DEL_FOLDER|${id.value}",
-        decode = { AppResult.Success(Unit) },
-        outboxDrafts = { folderUpsertDraft(id) },
-        toReceipt = { ReceiptValue(KIND_UNIT, "") },
-        execute = {
-            val current = database.folderDao().findById(id.value)
-                ?: return@runIdempotent AppResult.Failure(
-                    AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.SOFT_DELETE_FOLDER),
-                )
-            val now = clock()
+        fingerprint = "DEL_FOLDER_TREE|${id.value}",
+        decode = { receipt -> decodeDeletePreview(receipt) },
+        outboxDrafts = { preview -> folderTreeDeleteDrafts(preview) },
+        toReceipt = { preview -> deletePreviewReceipt(preview) },
+        execute = { executeDeleteFolderTree(id) },
+    )
+
+    private suspend fun executeDeleteFolderTree(id: FolderId): AppResult<DeletePreview> {
+        val all = database.folderDao().allFolders()
+        val root = all.firstOrNull { it.id == id.value && it.deletedAt == null }
+            ?: return AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.SOFT_DELETE_FOLDER))
+        val subtree = DeletionGroupRules.liveSubtree(all, id)
+        if (subtree.isEmpty()) {
+            return AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.SOFT_DELETE_FOLDER))
+        }
+        val subtreeIds = subtree.map { it.id }
+        val members = database.bookmarkDao().liveInFolders(subtreeIds)
+        val groupId = idGenerator()
+        val now = clock()
+        val purgeAfter = now + Retention.SOFT_DELETE_RETENTION_MILLIS
+        for (folder in subtree) {
             database.folderDao().update(
-                current.copy(
+                folder.copy(
                     deletedAt = now,
-                    purgeAfter = now + Retention.SOFT_DELETE_RETENTION_MILLIS,
-                    rev = current.rev + 1,
+                    purgeAfter = purgeAfter,
+                    deletionGroupId = groupId,
+                    deletedDirectly = folder.id == root.id,
+                    nameKey = DeletionGroupRules.freedNameKey(folder.nameKey, folder.id),
+                    rev = folder.rev + 1,
                     modifiedAt = now,
                 ),
             )
-            // B-06: members move to root, they are not cascade-deleted.
-            database.bookmarkDao().detachFromFolder(id.value, now)
-            AppResult.Success(Unit)
-        },
-    )
+        }
+        for (member in members) {
+            database.bookmarkDao().updateDeletionState(
+                id = member.id,
+                deletedAt = now,
+                purgeAfter = purgeAfter,
+                deletionGroupId = groupId,
+                deletedDirectly = false,
+                rev = member.rev + 1,
+                modifiedAt = now,
+            )
+        }
+        return AppResult.Success(
+            DeletePreview(
+                deletionGroupId = DeletionGroupId(groupId),
+                rootFolderIds = setOf(id),
+                subtreeFolderIds = subtreeIds.map(::FolderId).toSet(),
+                memberBookmarkIds = members.map { BookmarkId(it.id) }.toSet(),
+                affectedCount = members.size,
+            ),
+        )
+    }
 
+    /**
+     * Restores the delete group a folder belongs to (D11). If the folder is already live this is an
+     * idempotent no-op; otherwise the whole group (subtree + members) comes back. A name conflict aborts
+     * the restore with [AppErrorCode.FOLDER_NAME_CONFLICT] and applies nothing (explicit rename/cancel).
+     */
     suspend fun restoreFolder(
         id: FolderId,
         operationId: OperationId,
         source: WriteSource = WriteSource.LOCAL_USER,
-    ): AppResult<Unit> = runIdempotent(
-        source = source,
-        operationId = operationId,
-        operationKind = OperationKind.RESTORE_FOLDER,
-        fingerprint = "RESTORE_FOLDER|${id.value}",
-        decode = { AppResult.Success(Unit) },
-        outboxDrafts = { folderUpsertDraft(id) },
-        toReceipt = { ReceiptValue(KIND_UNIT, "") },
-        execute = {
-            val current = database.folderDao().findById(id.value)
-                ?: return@runIdempotent AppResult.Failure(
-                    AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.RESTORE_FOLDER),
+    ): AppResult<Unit> {
+        var restored: RestoreOutcome? = null
+        return runIdempotent(
+            source = source,
+            operationId = operationId,
+            operationKind = OperationKind.RESTORE_FOLDER,
+            fingerprint = "RESTORE_FOLDER|${id.value}",
+            decode = { AppResult.Success(Unit) },
+            outboxDrafts = { restored?.let { restoreDrafts(it) } ?: emptyList() },
+            toReceipt = { ReceiptValue(KIND_UNIT, "") },
+            execute = {
+                val current = database.folderDao().findById(id.value)
+                    ?: return@runIdempotent AppResult.Failure(
+                        AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.RESTORE_FOLDER),
+                    )
+                when {
+                    current.deletedAt == null -> AppResult.Success(Unit) // already live
+                    else -> {
+                        val groupId = current.deletionGroupId
+                        val outcome = if (groupId != null) {
+                            applyRestoreGroup(groupId, emptySet(), emptySet())
+                        } else {
+                            applyRestoreSingleFolder(current)
+                        }
+                        if (outcome.conflicts.isNotEmpty()) {
+                            AppResult.Failure(AppError(AppErrorCode.FOLDER_NAME_CONFLICT, OperationKind.RESTORE_FOLDER))
+                        } else {
+                            restored = outcome
+                            AppResult.Success(Unit)
+                        }
+                    }
+                }
+            },
+        )
+    }
+
+    /**
+     * Restores a deletion group (whole tree, or narrowed to [RestoreCommand.bookmarkIds]/[folderIds]);
+     * single-item restore only brings back the selected bookmark(s) plus the still-trashed same-group
+     * ancestors they need, leaving other members in the recycle bin. Conflicts abort with zero changes.
+     */
+    suspend fun restoreDeletionGroup(command: RestoreCommand): AppResult<RestoreOutcome> = try {
+        val outcome = database.withTransaction {
+            val result = applyRestoreGroup(
+                groupId = command.deletionGroupId.value,
+                bookmarkIds = command.bookmarkIds,
+                folderIds = command.folderIds,
+            )
+            if (result.restoredBookmarkIds.isNotEmpty() || result.restoredFolderIds.isNotEmpty()) {
+                enqueueOutboxIfAuthorized(
+                    source = WriteSource.LOCAL_USER,
+                    operationId = OperationId("restore-group:${command.deletionGroupId.value}"),
+                    drafts = restoreDrafts(result),
                 )
-            val parentKey = if (current.parentKey != ROOT_PARENT_KEY && !folderIsUsable(current.parentKey)) {
-                ROOT_PARENT_KEY
-            } else {
-                current.parentKey
             }
+            result
+        }
+        AppResult.Success(outcome)
+    } catch (cancel: kotlinx.coroutines.CancellationException) {
+        throw cancel
+    } catch (failure: Exception) {
+        AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.RESTORE_FOLDER))
+    }
+
+    /** Applies a group restore inside an existing transaction; returns what was restored or conflicts (no partial apply). */
+    private suspend fun applyRestoreGroup(
+        groupId: String,
+        bookmarkIds: Set<BookmarkId>,
+        folderIds: Set<FolderId>,
+    ): RestoreOutcome {
+        val all = database.folderDao().allFolders()
+        val groupFolders = all.filter { it.deletionGroupId == groupId && it.deletedAt != null }
+        val groupBookmarks = database.bookmarkDao().byDeletionGroup(groupId).filter { it.deletedAt != null }
+        val bookmarksToRestore = if (bookmarkIds.isEmpty()) {
+            groupBookmarks
+        } else {
+            groupBookmarks.filter { BookmarkId(it.id) in bookmarkIds }
+        }
+        val foldersToRestore: Map<String, FolderEntity> = when {
+            folderIds.isNotEmpty() ->
+                groupFolders.filter { FolderId(it.id) in folderIds }.associateBy { it.id }
+            bookmarkIds.isEmpty() ->
+                groupFolders.associateBy { it.id }
+            else -> {
+                val needed = LinkedHashSet<String>()
+                for (bookmark in bookmarksToRestore) {
+                    needed += DeletionGroupRules.necessaryAncestorIds(all, bookmark.folderId, groupId)
+                }
+                groupFolders.filter { it.id in needed }.associateBy { it.id }
+            }
+        }
+        if (foldersToRestore.isEmpty() && bookmarksToRestore.isEmpty()) {
+            return RestoreOutcome(emptySet(), emptySet(), emptyList())
+        }
+        val liveIds = all.filter { it.deletedAt == null }.map { it.id }.toSet()
+        val liveOrRestoring = liveIds + foldersToRestore.keys
+        val conflicts = ArrayList<RestoreConflict>()
+        val plannedParent = HashMap<String, String>()
+        for (folder in foldersToRestore.values) {
+            val parentKey = DeletionGroupRules.restoreParentKey(folder, liveOrRestoring)
+            plannedParent[folder.id] = parentKey
+            val clash = DeletionGroupRules.liveSiblingConflict(all, folder.id, parentKey, folder.name)
+            if (clash != null) {
+                conflicts += RestoreConflict(RestoreConflictKind.FOLDER_NAME_CONFLICT, folder.id, folder.name)
+            }
+        }
+        if (conflicts.isNotEmpty()) {
+            return RestoreOutcome(emptySet(), emptySet(), conflicts)
+        }
+        val now = clock()
+        for (folder in foldersToRestore.values) {
             database.folderDao().update(
-                current.copy(
-                    parentKey = parentKey,
+                folder.copy(
+                    parentKey = plannedParent.getValue(folder.id),
+                    nameKey = NameKey.of(folder.name),
                     deletedAt = null,
                     purgeAfter = null,
-                    rev = current.rev + 1,
-                    modifiedAt = clock(),
+                    deletionGroupId = null,
+                    deletedDirectly = false,
+                    rev = folder.rev + 1,
+                    modifiedAt = now,
                 ),
             )
-            AppResult.Success(Unit)
-        },
-    )
+        }
+        val liveAfterRestore = liveIds + foldersToRestore.keys
+        val restoredBookmarkIds = LinkedHashSet<BookmarkId>()
+        for (bookmark in bookmarksToRestore) {
+            val folderId = bookmark.folderId
+            val effectiveFolder = if (folderId != null && folderId in liveAfterRestore) folderId else null
+            database.bookmarkDao().restoreDeletionState(
+                id = bookmark.id,
+                folderId = effectiveFolder,
+                rev = bookmark.rev + 1,
+                modifiedAt = now,
+            )
+            restoredBookmarkIds += BookmarkId(bookmark.id)
+        }
+        return RestoreOutcome(
+            restoredBookmarkIds = restoredBookmarkIds,
+            restoredFolderIds = foldersToRestore.keys.map(::FolderId).toSet(),
+            conflicts = emptyList(),
+        )
+    }
+
+    /** Restores a single trashed folder that has no group: keeps its parent when usable, else falls back to root. */
+    private suspend fun applyRestoreSingleFolder(current: FolderEntity): RestoreOutcome {
+        val all = database.folderDao().allFolders()
+        val liveIds = all.filter { it.deletedAt == null }.map { it.id }.toSet()
+        val parentKey = DeletionGroupRules.restoreParentKey(current, liveIds)
+        val clash = DeletionGroupRules.liveSiblingConflict(all, current.id, parentKey, current.name)
+        if (clash != null) {
+            return RestoreOutcome(
+                emptySet(),
+                emptySet(),
+                listOf(RestoreConflict(RestoreConflictKind.FOLDER_NAME_CONFLICT, current.id, current.name)),
+            )
+        }
+        database.folderDao().update(
+            current.copy(
+                parentKey = parentKey,
+                nameKey = NameKey.of(current.name),
+                deletedAt = null,
+                purgeAfter = null,
+                deletionGroupId = null,
+                deletedDirectly = false,
+                rev = current.rev + 1,
+                modifiedAt = clock(),
+            ),
+        )
+        return RestoreOutcome(emptySet(), setOf(FolderId(current.id)), emptyList())
+    }
+
+    /** Permanently deletes every entity of one delete group (tombstones + PurgeJournal, D11/L25). Returns rows purged. */
+    suspend fun purgeDeletionGroup(groupId: DeletionGroupId, operationId: OperationId): AppResult<Int> {
+        var bookmarkJournals = listOf<Pair<String, String>>()
+        var folderJournals = listOf<String>()
+        return runIdempotent(
+            source = WriteSource.LOCAL_USER,
+            operationId = operationId,
+            operationKind = OperationKind.PURGE_BOOKMARK,
+            fingerprint = "PURGE_GROUP|${groupId.value}",
+            decode = { AppResult.Success(0) },
+            outboxDrafts = { emptyList() },
+            toReceipt = { ReceiptValue(KIND_UNIT, "") },
+            execute = {
+                val now = clock()
+                val bj = ArrayList<Pair<String, String>>()
+                val fj = ArrayList<String>()
+                for (bookmark in database.bookmarkDao().byDeletionGroup(groupId.value)) {
+                    bj += purgeBookmarkRow(bookmark, now) to bookmark.id
+                }
+                for (folder in database.folderDao().byDeletionGroup(groupId.value)) {
+                    fj += purgeFolderRow(folder, now)
+                }
+                bookmarkJournals = bj
+                folderJournals = fj
+                AppResult.Success(bj.size + fj.size)
+            },
+            afterCommit = { completePurgeJournals(bookmarkJournals, folderJournals) },
+        )
+    }
+
+    /** Empties the whole recycle bin (tombstones + PurgeJournal for every trashed row; D11/L25). Returns rows purged. */
+    suspend fun emptyTrash(operationId: OperationId): AppResult<Int> {
+        var bookmarkJournals = listOf<Pair<String, String>>()
+        var folderJournals = listOf<String>()
+        return runIdempotent(
+            source = WriteSource.LOCAL_USER,
+            operationId = operationId,
+            operationKind = OperationKind.PURGE_BOOKMARK,
+            fingerprint = "EMPTY_TRASH",
+            decode = { AppResult.Success(0) },
+            outboxDrafts = { emptyList() },
+            toReceipt = { ReceiptValue(KIND_UNIT, "") },
+            execute = {
+                val now = clock()
+                val bj = ArrayList<Pair<String, String>>()
+                val fj = ArrayList<String>()
+                for (bookmark in database.bookmarkDao().trashedAll()) {
+                    bj += purgeBookmarkRow(bookmark, now) to bookmark.id
+                }
+                for (folder in database.folderDao().trashedAll()) {
+                    fj += purgeFolderRow(folder, now)
+                }
+                bookmarkJournals = bj
+                folderJournals = fj
+                AppResult.Success(bj.size + fj.size)
+            },
+            afterCommit = { completePurgeJournals(bookmarkJournals, folderJournals) },
+        )
+    }
 
     // endregion
 
@@ -842,6 +1108,81 @@ internal class LibraryWriteCoordinator(
         return listOf(OutboxDraft(SyncEntityType.FOLDER, id.value, OutboxKind.UPSERT, entity.toModel().version))
     }
 
+    /** Sync intents for a folder-tree delete: one UPSERT per recycled folder + member bookmark (carries deletedAt). */
+    private suspend fun folderTreeDeleteDrafts(preview: DeletePreview): List<OutboxDraft> {
+        val drafts = ArrayList<OutboxDraft>(preview.subtreeFolderIds.size + preview.memberBookmarkIds.size)
+        for (folderId in preview.subtreeFolderIds) {
+            database.folderDao().findById(folderId.value)?.let { entity ->
+                drafts += OutboxDraft(SyncEntityType.FOLDER, entity.id, OutboxKind.UPSERT, entity.toModel().version)
+            }
+        }
+        for (bookmarkId in preview.memberBookmarkIds) {
+            database.bookmarkDao().findById(bookmarkId.value)?.let { entity ->
+                drafts += OutboxDraft(SyncEntityType.BOOKMARK, entity.id, OutboxKind.UPSERT, entity.toModel().version)
+            }
+        }
+        return drafts
+    }
+
+    /** Sync intents for a restored deletion group (folders first, then members), read from the committed rows. */
+    private suspend fun restoreDrafts(outcome: RestoreOutcome): List<OutboxDraft> {
+        val drafts = ArrayList<OutboxDraft>(outcome.restoredFolderIds.size + outcome.restoredBookmarkIds.size)
+        for (folderId in outcome.restoredFolderIds) {
+            database.folderDao().findById(folderId.value)?.let { entity ->
+                drafts += OutboxDraft(SyncEntityType.FOLDER, entity.id, OutboxKind.UPSERT, entity.toModel().version)
+            }
+        }
+        for (bookmarkId in outcome.restoredBookmarkIds) {
+            database.bookmarkDao().findById(bookmarkId.value)?.let { entity ->
+                drafts += OutboxDraft(SyncEntityType.BOOKMARK, entity.id, OutboxKind.UPSERT, entity.toModel().version)
+            }
+        }
+        return drafts
+    }
+
+    /** Post-commit compensation for a batch purge: drop snapshot files (bookmarks) and mark each journal row DONE. */
+    private suspend fun completePurgeJournals(
+        bookmarkJournals: List<Pair<String, String>>,
+        folderJournals: List<String>,
+    ) {
+        for ((journalRowId, bookmarkId) in bookmarkJournals) {
+            val cleared = snapshotStore?.let { it.remove(BookmarkId(bookmarkId)) is AppResult.Success } ?: true
+            if (cleared) markJournalDone(journalRowId)
+        }
+        folderJournals.forEach { markJournalDone(it) }
+    }
+
+    private fun deletePreviewReceipt(preview: DeletePreview): ReceiptValue {
+        val payload = listOf(
+            preview.deletionGroupId.value,
+            preview.affectedCount.toString(),
+            preview.rootFolderIds.joinToString(",") { it.value },
+            preview.subtreeFolderIds.joinToString(",") { it.value },
+            preview.memberBookmarkIds.joinToString(",") { it.value },
+        ).joinToString(UNIT_SEPARATOR)
+        return ReceiptValue(KIND_DELETE_PREVIEW, payload)
+    }
+
+    private fun decodeDeletePreview(receipt: OperationReceiptEntity): AppResult<DeletePreview> {
+        if (receipt.resultKind != KIND_DELETE_PREVIEW) {
+            return AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.SOFT_DELETE_FOLDER))
+        }
+        val parts = receipt.resultPayload.split(UNIT_SEPARATOR)
+        if (parts.size < 5) {
+            return AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.SOFT_DELETE_FOLDER))
+        }
+        fun ids(raw: String): List<String> = raw.split(",").filter { it.isNotEmpty() }
+        return AppResult.Success(
+            DeletePreview(
+                deletionGroupId = DeletionGroupId(parts[0]),
+                rootFolderIds = ids(parts[2]).map(::FolderId).toSet(),
+                subtreeFolderIds = ids(parts[3]).map(::FolderId).toSet(),
+                memberBookmarkIds = ids(parts[4]).map(::BookmarkId).toSet(),
+                affectedCount = parts[1].toIntOrNull() ?: 0,
+            ),
+        )
+    }
+
     private suspend fun saveOutcomeDrafts(outcome: SaveBookmarkOutcome): List<OutboxDraft> = when (outcome) {
         is SaveBookmarkOutcome.Created -> listOf(
             OutboxDraft(SyncEntityType.BOOKMARK, outcome.bookmark.id.value, OutboxKind.UPSERT, outcome.bookmark.version),
@@ -941,6 +1282,8 @@ internal class LibraryWriteCoordinator(
         const val KIND_BOOKMARK = "BOOKMARK"
         const val KIND_FOLDER = "FOLDER"
         const val KIND_UNIT = "UNIT"
+        const val KIND_DELETE_PREVIEW = "DELETE_PREVIEW"
+        const val UNIT_SEPARATOR = "\u001F"
         const val STATUS_PENDING = "PENDING"
         const val STATUS_DONE = "DONE"
     }

@@ -8,6 +8,7 @@ import com.dunodoge.flowpage.core.contracts.BookmarkDraft
 import com.dunodoge.flowpage.core.contracts.BookmarkMetadataChange
 import com.dunodoge.flowpage.core.contracts.BookmarkSummary
 import com.dunodoge.flowpage.core.contracts.CreateFolderCommand
+import com.dunodoge.flowpage.core.contracts.DeletePreview
 import com.dunodoge.flowpage.core.contracts.ExistingBookmarkLocation
 import com.dunodoge.flowpage.core.contracts.FolderNode
 import com.dunodoge.flowpage.core.contracts.LibraryCounts
@@ -17,6 +18,8 @@ import com.dunodoge.flowpage.core.contracts.LibraryRepository
 import com.dunodoge.flowpage.core.contracts.LibraryViewCounts
 import com.dunodoge.flowpage.core.contracts.MoveFolderCommand
 import com.dunodoge.flowpage.core.contracts.RenameFolderCommand
+import com.dunodoge.flowpage.core.contracts.RestoreCommand
+import com.dunodoge.flowpage.core.contracts.RestoreOutcome
 import com.dunodoge.flowpage.core.contracts.SaveBookmarkOutcome
 import com.dunodoge.flowpage.core.contracts.TagCount
 import com.dunodoge.flowpage.core.database.BookmarkEntity
@@ -25,6 +28,7 @@ import com.dunodoge.flowpage.core.database.toModel
 import com.dunodoge.flowpage.core.model.Bookmark
 import com.dunodoge.flowpage.core.model.BookmarkId
 import com.dunodoge.flowpage.core.model.ConnectionId
+import com.dunodoge.flowpage.core.model.DeletionGroupId
 import com.dunodoge.flowpage.core.model.Folder
 import com.dunodoge.flowpage.core.model.FolderId
 import com.dunodoge.flowpage.core.model.NormalizedUrl
@@ -326,6 +330,26 @@ class RoomLibraryRepository internal constructor(
 
     override suspend fun restoreFolder(id: FolderId, operationId: OperationId): AppResult<Unit> =
         coordinator.restoreFolder(id, operationId)
+
+    // region Deletion group (task 6.3 / D11 / L18 / L24 / L25)
+
+    /** Deletes a folder's whole subtree into one recycle-bin group (D11); see [LibraryWriteCoordinator]. */
+    suspend fun deleteFolderTree(id: FolderId, operationId: OperationId): AppResult<DeletePreview> =
+        coordinator.deleteFolderTree(id, operationId)
+
+    /** Restores a delete group whole, or narrowed to selected members (single-item restore). */
+    suspend fun restoreDeletionGroup(command: RestoreCommand): AppResult<RestoreOutcome> =
+        coordinator.restoreDeletionGroup(command)
+
+    /** Permanently deletes an entire delete group (tombstones + PurgeJournal). Returns rows purged. */
+    suspend fun purgeDeletionGroup(groupId: DeletionGroupId, operationId: OperationId): AppResult<Int> =
+        coordinator.purgeDeletionGroup(groupId, operationId)
+
+    /** Permanently deletes every trashed row (empty recycle bin; tombstones + PurgeJournal). Returns rows purged. */
+    suspend fun emptyTrash(operationId: OperationId): AppResult<Int> =
+        coordinator.emptyTrash(operationId)
+
+    // endregion
 
     /**
      * Batch management entry point (task 6.1 / L14 / L15). Applies a batch of MOVE / read / star /

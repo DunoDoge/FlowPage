@@ -290,6 +290,19 @@ interface CollectionRepository : LibraryRepository {
     /** Restores a deletion group (whole tree or selected members); reports conflicts without applying. */
     suspend fun restoreDeletionGroup(command: RestoreCommand): AppResult<RestoreOutcome>
 
+    /**
+     * Permanently deletes an entire deletion group (design D11 / L25): writes a tombstone per entity,
+     * deletes local rows and records a PurgeJournal row for crash-safe file/index compensation. Returns
+     * the number of rows purged. Idempotent by [operationId]; a replayed call returns no new deletion.
+     */
+    suspend fun purgeDeletionGroup(groupId: DeletionGroupId, operationId: OperationId): AppResult<Int>
+
+    /**
+     * Empties the recycle bin: permanently deletes every trashed bookmark/folder with tombstone +
+     * PurgeJournal semantics (design D11 / L25). Returns the number of rows purged.
+     */
+    suspend fun emptyTrash(operationId: OperationId): AppResult<Int>
+
     /** Renames a tag; delegates to the write coordinator; returns the updated tag. */
     suspend fun renameTag(tagId: TagId, newName: String, operationId: OperationId): AppResult<Tag>
 
