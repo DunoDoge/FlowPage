@@ -1,5 +1,8 @@
 package com.dunodoge.flowpage.feature
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -162,12 +165,57 @@ class OrganizerScreenTest {
 
     @Test
     fun trashGroupCardAndConflictDialogRender() {
-        render(
-            section = OrganizerSection.TRASH,
-            trashGroups = listOf(
-                DeletionGroupSummary(DeletionGroupId("g1"), "旧文件夹", folderCount = 2, bookmarkCount = 3),
-            ),
-        )
+        // Single setContent for the whole test: a second setContent in one @Test throws
+        // "ComponentActivity ... has already set content". We switch the restore-conflict state in the
+        // SAME composition to reveal the conflict dialog after asserting the recycle-bin card.
+        var restoreConflict by mutableStateOf<RestoreConflictPrompt?>(null)
+        composeTestRule.setContent {
+            FlowPageTheme {
+                OrganizerScreen(
+                    organizerAvailable = true,
+                    section = OrganizerSection.TRASH,
+                    onSectionChange = {},
+                    allFolders = emptyList(),
+                    visibleFolders = emptyList(),
+                    expandedFolders = emptySet(),
+                    tags = emptyList(),
+                    trashGroups = listOf(
+                        DeletionGroupSummary(DeletionGroupId("g1"), "旧文件夹", folderCount = 2, bookmarkCount = 3),
+                    ),
+                    message = null,
+                    deletePrompt = null,
+                    restoreConflict = restoreConflict,
+                    purgePrompt = null,
+                    emptyTrashPrompt = false,
+                    expandedGroups = emptySet(),
+                    groupMembers = emptyMap(),
+                    onToggleFolder = {},
+                    onOpenFolder = {},
+                    onCreateFolder = { _, _ -> },
+                    onRenameFolder = { _, _ -> },
+                    onMoveFolder = { _, _ -> },
+                    onRequestDeleteFolder = {},
+                    onConfirmDeleteFolder = {},
+                    onDismissDeleteFolder = {},
+                    onCreateTag = {},
+                    onRenameTag = { _, _ -> },
+                    onMergeTag = { _, _ -> },
+                    onDeleteTag = {},
+                    onRestoreGroup = {},
+                    onToggleGroup = {},
+                    onRestoreSingle = { _, _ -> },
+                    onRequestPurgeGroup = { _, _, _ -> },
+                    onConfirmPurgeGroup = {},
+                    onDismissPurgeGroup = {},
+                    onRequestEmptyTrash = {},
+                    onConfirmEmptyTrash = {},
+                    onDismissEmptyTrash = {},
+                    onCancelRestoreConflict = {},
+                    onRenameConflictAndRetry = { _, _, _ -> },
+                    onBack = {},
+                )
+            }
+        }
         composeTestRule.onNodeWithTag("organizer.trashGroup.g1").assertIsDisplayed()
         composeTestRule.onNodeWithTag("organizer.restoreGroup.g1").assertIsDisplayed()
 
@@ -175,7 +223,8 @@ class OrganizerScreenTest {
             DeletionGroupId("g1"),
             listOf(RestoreConflict(RestoreConflictKind.FOLDER_NAME_CONFLICT, "f1", "旧文件夹")),
         )
-        render(section = OrganizerSection.TRASH, restoreConflict = prompt)
+        composeTestRule.runOnUiThread { restoreConflict = prompt }
+        composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("organizer.conflictDialog").assertIsDisplayed()
     }
 
