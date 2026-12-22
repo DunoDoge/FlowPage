@@ -95,5 +95,6 @@ fun SyncScreen(
         if (running) {
             LoadingState(message = "正在同步…")
         }
+        extraContent?.invoke()
     }
 }
