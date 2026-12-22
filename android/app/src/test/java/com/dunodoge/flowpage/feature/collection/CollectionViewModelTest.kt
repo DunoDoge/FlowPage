@@ -3,11 +3,17 @@ package com.dunodoge.flowpage.feature.collection
 import androidx.lifecycle.SavedStateHandle
 import com.dunodoge.flowpage.core.contracts.AppError
 import com.dunodoge.flowpage.core.contracts.AppResult
+import com.dunodoge.flowpage.core.contracts.BatchAction
+import com.dunodoge.flowpage.core.contracts.BatchItemResult
+import com.dunodoge.flowpage.core.contracts.BatchItemStatus
+import com.dunodoge.flowpage.core.contracts.BatchOperationReport
 import com.dunodoge.flowpage.core.contracts.OperationKind
 import com.dunodoge.flowpage.core.contracts.SaveBookmarkOutcome
 import com.dunodoge.flowpage.core.contracts.fake.FakeLibraryRepository
 import com.dunodoge.flowpage.core.contracts.getOrNull
 import com.dunodoge.flowpage.core.model.AppErrorCode
+import com.dunodoge.flowpage.core.model.BookmarkId
+import com.dunodoge.flowpage.core.ui.theme.FeedbackKind
 import com.dunodoge.flowpage.feature.common.MutableConnectivitySource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -42,6 +48,7 @@ class CollectionViewModelTest {
         savedStateHandle = SavedStateHandle(),
         library = library,
         connectivitySource = MutableConnectivitySource(),
+        batchRepository = library,
     )
 
     @Test
@@ -84,5 +91,75 @@ class CollectionViewModelTest {
 
         assertTrue(second.getOrNull() is SaveBookmarkOutcome.Existing)
         assertEquals(1, library.committedBookmarkCount())
+    }
+
+    @Test
+    fun selectionModeTogglesSelectAllAndPrunes() = runTest {
+        val viewModel = newViewModel()
+        assertEquals(BatchSelectionState.Idle, viewModel.selection.value)
+
+        viewModel.enterSelectionMode(BookmarkId("a"))
+        assertEquals(setOf(BookmarkId("a")), (viewModel.selection.value as BatchSelectionState.Active).selectedIds)
+
+        viewModel.toggleSelection(BookmarkId("b"))
+        assertEquals(
+            setOf(BookmarkId("a"), BookmarkId("b")),
+            (viewModel.selection.value as BatchSelectionState.Active).selectedIds,
+        )
+        viewModel.toggleSelection(BookmarkId("a"))
+        assertEquals(setOf(BookmarkId("b")), (viewModel.selection.value as BatchSelectionState.Active).selectedIds)
+
+        viewModel.selectAll(setOf(BookmarkId("b"), BookmarkId("c")))
+        assertEquals(
+            setOf(BookmarkId("b"), BookmarkId("c")),
+            (viewModel.selection.value as BatchSelectionState.Active).selectedIds,
+        )
+        // A vanished id drops out of the selection.
+        viewModel.pruneSelection(setOf(BookmarkId("c")))
+        assertEquals(setOf(BookmarkId("c")), (viewModel.selection.value as BatchSelectionState.Active).selectedIds)
+
+        viewModel.exitSelectionMode()
+        assertEquals(BatchSelectionState.Idle, viewModel.selection.value)
+    }
+
+    @Test
+    fun runBatchMapsPartialReportWithoutFakingSuccess() = runTest {
+        val viewModel = newViewModel()
+        viewModel.enterSelectionMode(BookmarkId("a"))
+        viewModel.toggleSelection(BookmarkId("b"))
+        library.batchOutcome = { command ->
+            val ids = command.selectedIds.toList()
+            AppResult.Success(
+                BatchOperationReport(
+                    command.batchId,
+                    listOf(
+                        BatchItemResult(ids[0].value, ids[0], BatchItemStatus.APPLIED),
+                        BatchItemResult(ids[1].value, ids[1], BatchItemStatus.FAILED),
+                    ),
+                ),
+            )
+        }
+
+        val report = viewModel.runBatch(BatchAction.STAR)
+
+        assertEquals(1, report?.applied)
+        assertEquals(1, report?.failed)
+        val message = viewModel.message.value!!
+        assertTrue(message.text.contains("成功 1"))
+        assertTrue(message.text.contains("失败 1"))
+        assertEquals(FeedbackKind.ERROR, message.kind)
+        assertEquals(BatchSelectionState.Idle, viewModel.selection.value)
+    }
+
+    @Test
+    fun runBatchAllSuccessUsesSuccessToneAndExitsSelection() = runTest {
+        val viewModel = newViewModel()
+        viewModel.enterSelectionMode(BookmarkId("a"))
+
+        val report = viewModel.runBatch(BatchAction.MARK_READ)
+
+        assertEquals(1, report?.applied)
+        assertEquals(FeedbackKind.SUCCESS, viewModel.message.value!!.kind)
+        assertEquals(BatchSelectionState.Idle, viewModel.selection.value)
     }
 }
