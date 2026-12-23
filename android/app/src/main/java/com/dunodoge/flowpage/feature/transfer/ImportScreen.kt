@@ -98,7 +98,7 @@ fun ImportRoute(
 @Composable
 private fun ImportUnavailable(onClose: () -> Unit) {
     Column(
-        modifier = Modifier.fillMaxSize().padding(AppTheme.spacing.xl),
+        modifier = Modifier.fillMaxSize().padding(AppTheme.spacing.xl).testTag("import.unavailable"),
         verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.md),
     ) {
         Text("导入暂不可用", style = AppTheme.typography.titleLarge, color = AppTheme.colors.contentPrimary)
@@ -208,6 +208,26 @@ private fun PreviewContent(
                     message = "已忽略 ${preview.ignoredSemanticMarkerCount} 个工具栏/未归组语义标记（不影响导入）。",
                     modifier = Modifier.testTag("import.ignoredMarkers"),
                 )
+            }
+            if (preview.folderReferenceIssues.isNotEmpty()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().testTag("import.danglingRefs"),
+                    verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.xxs),
+                ) {
+                    Text(
+                        "悬空文件夹引用（文件内缺失，将跳过/归属无效）",
+                        style = AppTheme.typography.labelLarge,
+                        color = AppTheme.colors.contentSecondary,
+                    )
+                    preview.folderReferenceIssues.forEach { issue ->
+                        Text(
+                            "条目 ${issue.itemKey} · 文件夹 ${issue.externalFolderId} · 将跳过（归属无效）",
+                            style = AppTheme.typography.labelSmall,
+                            color = AppTheme.colors.statusError,
+                            modifier = Modifier.testTag("import.danglingRef.${issue.itemKey}"),
+                        )
+                    }
+                }
             }
             Text("合并选项（默认不改动已有书签）", style = AppTheme.typography.labelLarge, color = AppTheme.colors.contentSecondary)
             if (supported.mergeFolderAssignment) {
@@ -360,9 +380,10 @@ private fun ErrorContent(state: ImportUiState.Error, onPickFile: () -> Unit, onC
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.md),
     ) {
+        Text(state.failure.title, style = AppTheme.typography.titleMedium, color = AppTheme.colors.contentPrimary)
         FeedbackBanner(
             kind = FeedbackKind.ERROR,
-            message = "${state.failure.title}：${state.message}",
+            message = state.message,
             modifier = Modifier.testTag("import.error"),
         )
         AppSecondaryButton(text = "重新选择文件", onClick = onPickFile, modifier = Modifier.testTag("import.repick"))
@@ -389,7 +410,10 @@ private fun errorLabel(error: AppErrorCode?): String = when (error) {
     else -> error.name
 }
 
-/** Production metadata reader backed by [ContentResolver] (OpenableColumns). Runs off the UI thread via the VM. */
+/**
+ * Production metadata reader backed by [ContentResolver] (OpenableColumns). Its blocking query is always
+ * invoked from [ImportViewModel] on the IO dispatcher, never on the main thread.
+ */
 class AndroidImportFileMetadataResolver(
     private val resolver: ContentResolver,
 ) : ImportFileMetadataResolver {
