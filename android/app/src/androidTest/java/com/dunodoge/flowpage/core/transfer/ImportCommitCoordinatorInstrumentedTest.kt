@@ -12,11 +12,13 @@ import com.dunodoge.flowpage.core.database.BookmarkEntity
 import com.dunodoge.flowpage.core.database.FlowPageDatabase
 import com.dunodoge.flowpage.core.database.FolderEntity
 import com.dunodoge.flowpage.core.database.ROOT_PARENT_KEY
+import com.dunodoge.flowpage.core.model.AppErrorCode
 import com.dunodoge.flowpage.core.model.ConnectionId
 import com.dunodoge.flowpage.core.model.NameKey
 import com.dunodoge.flowpage.core.model.PreviewId
 import com.dunodoge.flowpage.core.model.WriterId
 import com.dunodoge.flowpage.core.text.BookmarkSortKeys
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -88,8 +90,20 @@ class ImportCommitCoordinatorInstrumentedTest {
         folders: List<ParsedFolder> = emptyList(),
     ) = ParsedImport(TransferFileFormat.JSON, 1, folders, emptyList(), bookmarks, 0)
 
-    private fun bm(key: String, url: String, folder: String? = null) =
-        ParsedBookmark(itemKey = key, rawUrl = url, title = "T-$url", folderExternalId = folder, tagNames = emptyList(), createdAt = 0L)
+    private fun bm(
+        key: String,
+        url: String,
+        folder: String? = null,
+        tags: List<String> = emptyList(),
+        createdAt: Long = 0L,
+    ) = ParsedBookmark(
+        itemKey = key,
+        rawUrl = url,
+        title = "T-$url",
+        folderExternalId = folder,
+        tagNames = tags,
+        createdAt = createdAt,
+    )
 
     private suspend fun activeCount(): Int = database.bookmarkDao().activePage(1000, 0).size
 
@@ -118,7 +132,6 @@ class ImportCommitCoordinatorInstrumentedTest {
         )
     }
 
-    private fun titleOf(bookmark: ParsedBookmark, suffix: String) = "T-$suffix"
 
     @Test
     fun samePreviewConfirmIsIdempotent() = runBlocking {
@@ -261,5 +274,116 @@ class ImportCommitCoordinatorInstrumentedTest {
         assertEquals(false, result[0].done)
         assertEquals(2, result[1].processed)
         assertTrue(result[1].done)
+    }
+
+    @Test
+    fun folderCreationFailurePropagatesAsFailedNotSkipped() = runBlocking {
+        // Occupy the id the first generated folder will use so its insert violates the primary key.
+        database.folderDao().insert(
+            FolderEntity(
+                id = "gid-1", parentKey = ROOT_PARENT_KEY, name = "Occupier",
+                nameKey = NameKey.of("Occupier"), rev = 1, modifiedAt = now, writerId = "w",
+                deletedAt = null, purgeAfter = null,
+            ),
+        )
+        val coordinator = coordinator()
+        val data = parsed(
+            listOf(bm("bookmark-0", "https://example.com/infolder", "F")),
+            folders = listOf(ParsedFolder("F", null, "NewFolder")),
+        )
+
+        val result = coordinator.confirm(preview("p1", 1), data, ImportMergePolicy()).toList()
+        // A failed file folder propagates as a FAILED bookmark (storage), never as SKIPPED.
+        assertEquals(ImportItemStatus.FAILED, result.single().item.status)
+        assertEquals(AppErrorCode.LOCAL_WRITE_FAILED, result.single().item.error)
+        assertNull(findByUrl("https://example.com/infolder"))
+    }
+
+    @Test
+    fun arrivingFolderIsReusedWithoutCreatingDuplicate() = runBlocking {
+        database.folderDao().insert(
+            FolderEntity(
+                id = "pre-dest", parentKey = ROOT_PARENT_KEY, name = "Dest",
+                nameKey = NameKey.of("Dest"), rev = 1, modifiedAt = now, writerId = "w",
+                deletedAt = null, purgeAfter = null,
+            ),
+        )
+        val coordinator = coordinator()
+        val data = parsed(
+            listOf(bm("bookmark-0", "https://example.com/arr", "F")),
+            folders = listOf(ParsedFolder("F", null, "Dest")),
+        )
+
+        val result = coordinator.confirm(preview("p1", 1), data, ImportMergePolicy()).toList()
+        assertEquals(ImportItemStatus.NEW, result.single().item.status)
+        assertEquals(1, database.folderDao().allFolders().size) // reused, no new folder
+        assertEquals("pre-dest", findByUrl("https://example.com/arr")!!.folderId)
+    }
+
+    @Test
+    fun sameTagNameReusedWithinImport() = runBlocking {
+        val coordinator = coordinator()
+        val data = parsed(
+            listOf(
+                bm("bookmark-0", "https://example.com/t1", tags = listOf("TagX")),
+                bm("bookmark-1", "https://example.com/t2", tags = listOf("tagx")),
+            ),
+        )
+
+        coordinator.confirm(preview("p1", 2), data, ImportMergePolicy()).toList()
+
+        assertEquals(1, database.tagDao().observeAll().first().size) // one tag, nameKey-deduped
+        val tagId = database.tagDao().findByNameKey(NameKey.of("TagX"))!!.id
+        val b1 = findByUrl("https://example.com/t1")!!.id
+        val b2 = findByUrl("https://example.com/t2")!!.id
+        assertEquals(listOf(tagId), database.bookmarkTagDao().tagIdsOf(b1))
+        assertEquals(listOf(tagId), database.bookmarkTagDao().tagIdsOf(b2))
+    }
+
+    @Test
+    fun preserveFileCreatedAtHonoredWhenPolicyAllows() = runBlocking {
+        val created = 1_600_000_000_000L
+        val coordinator = coordinator()
+        val data = parsed(listOf(bm("bookmark-0", "https://example.com/c", createdAt = created)))
+        coordinator.confirm(preview("p1", 1), data, ImportMergePolicy()).toList()
+        assertEquals(created, findByUrl("https://example.com/c")!!.createdAt)
+
+        val noPreserve = parsed(listOf(bm("bookmark-0", "https://example.com/c2", createdAt = created)))
+        coordinator.confirm(preview("p2", 1), noPreserve, ImportMergePolicy(preserveFileCreatedAt = false)).toList()
+        assertEquals(now, findByUrl("https://example.com/c2")!!.createdAt)
+    }
+
+    @Test
+    fun softDeletedHitStaysExistingAndIsNotResurrected() = runBlocking {
+        val keys = BookmarkSortKeys.of("D", "https://example.com/d")
+        database.bookmarkDao().insert(
+            BookmarkEntity(
+                id = "del-1", url = "https://example.com/d", title = "D", folderId = null,
+                rev = 2, modifiedAt = now, writerId = "w",
+                deletedAt = now, purgeAfter = now + 1000,
+                titleInitial = keys.titleInitial, titleSortKey = keys.titleSortKey,
+                domainSortKey = keys.domainSortKey, createdAt = now,
+            ),
+        )
+        val coordinator = coordinator()
+        val data = parsed(listOf(bm("bookmark-0", "https://example.com/d")))
+
+        val result = coordinator.confirm(preview("p1", 1), data, ImportMergePolicy()).toList()
+        assertEquals(ImportItemStatus.EXISTING, result.single().item.status)
+        val row = findByUrl("https://example.com/d")!!
+        assertNotNull(row.deletedAt) // still soft-deleted, not resurrected
+        assertEquals(2L, row.rev) // no write occurred
+    }
+
+    @Test
+    fun samePreviewWithChangedPolicyFailsWithConflictNotStaleReplay() = runBlocking {
+        val coordinator = coordinator()
+        val data = parsed(listOf(bm("bookmark-0", "https://example.com/p")))
+        coordinator.confirm(preview("p1", 1), data, ImportMergePolicy()).toList()
+
+        // Same previewId + itemKey but a different policy => fingerprint mismatch => FAILED conflict.
+        val changed = coordinator.confirm(preview("p1", 1), data, ImportMergePolicy(mergeFolderAssignment = true)).toList()
+        assertEquals(ImportItemStatus.FAILED, changed.single().item.status)
+        assertEquals(AppErrorCode.OPERATION_ID_CONFLICT, changed.single().item.error)
     }
 }
