@@ -7,6 +7,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.Density
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.dunodoge.flowpage.core.contracts.ImportFolderReferenceIssue
 import com.dunodoge.flowpage.core.contracts.ImportMergePolicy
 import com.dunodoge.flowpage.core.contracts.ImportMetadataField
 import com.dunodoge.flowpage.core.contracts.ImportPreview
@@ -122,5 +123,17 @@ class ImportScreenTest {
     fun confirmActionRemainsVisibleAtTwoHundredPercentFont() {
         render(ImportUiState.Preview(preview(), ImportMergeOptions(), "bookmarks.html"), fontScale = 2f)
         composeTestRule.onNodeWithTag("import.confirm").assertIsDisplayed()
+    }
+
+    @Test
+    fun previewShowsDanglingFolderReferenceDetails() {
+        val preview = preview().copy(
+            folderReferenceIssues = listOf(
+                ImportFolderReferenceIssue(itemKey = "k2", externalFolderId = "missing-folder"),
+            ),
+        )
+        render(ImportUiState.Preview(preview, ImportMergeOptions(), "bookmarks.html"))
+        composeTestRule.onNodeWithTag("import.danglingRefs").assertExists()
+        composeTestRule.onNodeWithTag("import.danglingRef.k2").assertExists()
     }
 }
