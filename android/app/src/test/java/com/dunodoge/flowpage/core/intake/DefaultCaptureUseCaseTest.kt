@@ -6,15 +6,20 @@ import com.dunodoge.flowpage.core.contracts.CaptureKind
 import com.dunodoge.flowpage.core.contracts.CaptureOutcome
 import com.dunodoge.flowpage.core.contracts.CaptureRejection
 import com.dunodoge.flowpage.core.contracts.ExtractedArticle
+import com.dunodoge.flowpage.core.contracts.SnapshotHandle
 import com.dunodoge.flowpage.core.contracts.fake.FakeExtractionProvider
+import com.dunodoge.flowpage.core.files.sha256Hex
 import com.dunodoge.flowpage.core.intake.fake.FakePageMetadataFetcher
 import com.dunodoge.flowpage.core.library.CaptureBookmarkSnapshot
 import com.dunodoge.flowpage.core.library.fake.FakeCaptureBookmarkStore
 import com.dunodoge.flowpage.core.model.AppErrorCode
+import com.dunodoge.flowpage.core.model.ArticleBlock
 import com.dunodoge.flowpage.core.model.BookmarkId
 import com.dunodoge.flowpage.core.model.NormalizedUrl
+import com.dunodoge.flowpage.core.model.SnapshotDocument
 import com.dunodoge.flowpage.core.model.VersionStamp
 import com.dunodoge.flowpage.core.model.WriterId
+import com.dunodoge.flowpage.core.reader.SnapshotCodec
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -293,5 +298,41 @@ class DefaultCaptureUseCaseTest {
 
         assertTrue(outcome is CaptureOutcome.Failed)
         assertEquals(0, store.snapshotWrites)
+    }
+
+    @Test
+    fun articleWritesStructuredSnapshotWireThatParses() = runTest {
+        val store = FakeCaptureBookmarkStore()
+        val bookmark = snapshot("b7", "https://example.com/structured", "example.com")
+        store.seed(bookmark)
+        val provider = FakeExtractionProvider(
+            capability = com.dunodoge.flowpage.core.contracts.ExtractionCapability(
+                providerId = "example",
+                supportedHosts = setOf("example.com"),
+                verified = true,
+            ),
+        )
+        provider.result = AppResult.Success(
+            ExtractedArticle(bookmark.url, "Structured Title", "Para one.\n\nPara two."),
+        )
+
+        metadataCase(store, FakePageMetadataFetcher(), ExtractionProviderRegistry(listOf(provider)))
+            .capture(bookmark.id, bookmark.version, CaptureKind.ARTICLE).value()
+
+        val payload = store.snapshotPayloads.single()
+        val bytes = payload.content
+        val handle = SnapshotHandle(
+            bookmarkId = bookmark.id,
+            relativePath = "snapshots/${bookmark.id.value}.txt",
+            formatVersion = SnapshotDocument.CURRENT_SCHEMA_VERSION,
+            contentHash = sha256Hex(bytes),
+            byteCount = bytes.size.toLong(),
+        )
+        val parsed = SnapshotCodec.parse(handle, bytes)
+        assertTrue("written content must be a valid FLOWPAGE-SNAPSHOT wire: $parsed", parsed is AppResult.Success)
+        val document = (parsed as AppResult.Success<SnapshotDocument>).value
+        val paragraphs = document.blocks.filterIsInstance<ArticleBlock.Paragraph>()
+        assertEquals(listOf("Para one.", "Para two."), paragraphs.map { it.content.text })
+        assertEquals("body index still receives plain text", "Para one.\n\nPara two.", store.bodyTexts.single().second)
     }
 }

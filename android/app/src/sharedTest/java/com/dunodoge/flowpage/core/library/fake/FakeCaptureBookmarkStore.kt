@@ -26,6 +26,9 @@ class FakeCaptureBookmarkStore : CaptureBookmarkStore {
     var snapshotWrites: Int = 0
         private set
 
+    /** Raw snapshot payloads captured from every applied article write (for structured-wire assertions). */
+    val snapshotPayloads = ArrayList<SnapshotWrite>()
+
     val bodyTexts = ArrayList<Pair<BookmarkId, String>>()
     val appliedTitles = ArrayList<Pair<BookmarkId, String?>>()
     var lastAppliedSummary: String? = null
@@ -108,6 +111,7 @@ class FakeCaptureBookmarkStore : CaptureBookmarkStore {
             return AppResult.Success(CaptureApplyOutcome.Rejected(CaptureRejection.VERSION_MISMATCH))
         }
         snapshotWrites += 1
+        snapshotPayloads.add(snapshot)
         bodyTexts.add(bookmarkId to bodyText)
         val titleChanged = title != null && title != current.title
         val updated = current.copy(
