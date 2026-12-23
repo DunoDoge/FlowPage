@@ -82,4 +82,5 @@ private fun stableMessageFor(code: com.dunodoge.flowpage.core.model.AppErrorCode
         com.dunodoge.flowpage.core.model.AppErrorCode.CREDENTIAL_UNAVAILABLE -> "凭据不可用，请重新连接。"
         com.dunodoge.flowpage.core.model.AppErrorCode.CANCELLED -> "操作已取消。"
         com.dunodoge.flowpage.core.model.AppErrorCode.OPERATION_ID_CONFLICT -> "重复的操作标识与请求不一致。"
+        com.dunodoge.flowpage.core.model.AppErrorCode.EXTERNAL_APP_MISSING -> "未找到可打开该链接的应用。"
     }

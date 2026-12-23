@@ -5,6 +5,14 @@
          sync: the app only reaches the user-configured HTTPS endpoint on a foreground/manual trigger. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Package visibility for the reader's Custom Tabs probe (task 8.2): without this the
+         queryIntentServices call cannot see an installed Custom Tabs browser on Android 11+. -->
+    <queries>
+        <intent>
+            <action android:name="android.support.customtabs.action.CustomTabsService" />
+        </intent>
+    </queries>
+
     <application
         android:name=".app.FlowPageApplication"
         android:allowBackup="false"

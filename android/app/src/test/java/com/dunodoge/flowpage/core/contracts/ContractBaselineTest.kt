@@ -63,6 +63,8 @@ class ContractBaselineTest {
             AppErrorCode.CREDENTIAL_UNAVAILABLE,
             AppErrorCode.CANCELLED,
             AppErrorCode.OPERATION_ID_CONFLICT,
+            // Added for the typed external-open strategy (task 8.2): an http target with no handler.
+            AppErrorCode.EXTERNAL_APP_MISSING,
         )
         assertEquals(expected, AppErrorCode.values().toSet())
     }

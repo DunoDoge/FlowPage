@@ -231,6 +231,7 @@ fun feedbackKindFor(code: AppErrorCode): FeedbackKind = when (code) {
     AppErrorCode.TAG_NAME_CONFLICT,
     AppErrorCode.LOCAL_WRITE_FAILED,
     AppErrorCode.OPERATION_ID_CONFLICT,
+    AppErrorCode.EXTERNAL_APP_MISSING,
     -> FeedbackKind.ERROR
 }
 
