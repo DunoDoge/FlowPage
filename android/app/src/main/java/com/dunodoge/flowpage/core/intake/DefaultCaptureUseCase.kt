@@ -15,6 +15,7 @@ import com.dunodoge.flowpage.core.model.AppErrorCode
 import com.dunodoge.flowpage.core.model.BookmarkId
 import com.dunodoge.flowpage.core.model.SnapshotDocument
 import com.dunodoge.flowpage.core.model.VersionStamp
+import com.dunodoge.flowpage.core.reader.SnapshotWireWriter
 
 /**
  * Production post-commit capture (design D06 / task 4.5, matrix I12/I13).
@@ -101,10 +102,17 @@ class DefaultCaptureUseCase(
         }
         val title = article.title?.takeIf { it.isNotBlank() }
             ?.takeIf { FallbackTitles.isFallback(target.title, target.url.value) }
+        // Write the structured FLOWPAGE-SNAPSHOT wire (not the raw plain text) so the parser can read it
+        // back as ordered paragraph blocks; the body index still receives the plain text for search.
+        val content = SnapshotWireWriter.write(
+            bookmarkId = bookmarkId,
+            title = article.title?.takeIf { it.isNotBlank() },
+            plainText = article.plainText,
+        )
         val snapshot = SnapshotWrite(
             bookmarkId = bookmarkId,
             formatVersion = SnapshotDocument.CURRENT_SCHEMA_VERSION,
-            content = article.plainText.toByteArray(Charsets.UTF_8),
+            content = content,
         )
         return applyWrite(
             store.applyArticle(bookmarkId, expectedVersion, snapshot, article.plainText, title),

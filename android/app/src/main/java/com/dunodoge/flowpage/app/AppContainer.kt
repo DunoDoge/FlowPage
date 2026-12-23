@@ -12,6 +12,7 @@ import com.dunodoge.flowpage.core.contracts.IntakeUseCases
 import com.dunodoge.flowpage.core.contracts.LibraryRepository
 import com.dunodoge.flowpage.core.contracts.OperationKind
 import com.dunodoge.flowpage.core.contracts.OrganizerRepository
+import com.dunodoge.flowpage.core.contracts.ReaderRepository
 import com.dunodoge.flowpage.core.contracts.SettingsRepository
 import com.dunodoge.flowpage.core.contracts.SyncEngine
 import com.dunodoge.flowpage.core.datastore.PreferencesSettingsRepository
@@ -81,6 +82,9 @@ class AppContainer(application: Application) {
     val detailRepository: DetailWriteRepository by lazy {
         localData.libraryRepository as DetailWriteRepository
     }
+
+    /** Reader observation + local reading-position surface (task 7.2 / R05/R08/R09/R10/R11). */
+    val readerRepository: ReaderRepository by lazy { localData.readerRepository }
 
     /**
      * Private, bounded intake draft store (task 4.1). Local-only: never synced, exported or diagnosed,

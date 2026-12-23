@@ -4,23 +4,37 @@ import android.content.Context
 import com.dunodoge.flowpage.core.contracts.BatchWriteRepository
 import com.dunodoge.flowpage.core.contracts.LibraryRepository
 import com.dunodoge.flowpage.core.contracts.OrganizerRepository
+import com.dunodoge.flowpage.core.contracts.ReaderRepository
 import com.dunodoge.flowpage.core.contracts.SnapshotStore
 import com.dunodoge.flowpage.core.contracts.getOrNull
+import com.dunodoge.flowpage.core.database.ArticleSnapshotMetaDao
+import com.dunodoge.flowpage.core.database.BookmarkDao
 import com.dunodoge.flowpage.core.database.BookmarkSortKeyBackfill
 import com.dunodoge.flowpage.core.database.BodyIndexBackfill
 import com.dunodoge.flowpage.core.database.BodyIndexBackfillReport
 import com.dunodoge.flowpage.core.database.BodyTextProvider
 import com.dunodoge.flowpage.core.database.FlowPageDatabase
 import com.dunodoge.flowpage.core.files.RoomSnapshotStore
+import com.dunodoge.flowpage.core.model.BookmarkId
 import com.dunodoge.flowpage.core.model.ConnectionId
+import com.dunodoge.flowpage.core.model.SnapshotStatus
 import com.dunodoge.flowpage.core.model.WriterId
+import com.dunodoge.flowpage.core.reader.BookmarkReadStatus
+import com.dunodoge.flowpage.core.reader.BookmarkReaderSource
+import com.dunodoge.flowpage.core.reader.DefaultReaderRepository
+import com.dunodoge.flowpage.core.reader.FileSnapshotParser
+import com.dunodoge.flowpage.core.reader.PositionReader
+import com.dunodoge.flowpage.core.reader.PositionWriter
+import com.dunodoge.flowpage.core.reader.SnapshotMetaStatus
+import com.dunodoge.flowpage.core.reader.SnapshotReaderSource
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.map
 import java.util.UUID
 
 /**
  * Composition-time assembly of the local data stack sharing ONE Room database and files directory:
- * library repository (with snapshot-aware purge), snapshot store, reading positions and maintenance.
- * Constructed once in the composition root; UI/tests receive these through dependency injection.
+ * library repository (with snapshot-aware purge), snapshot store, reading positions, reader repository
+ * and maintenance. Constructed once in the composition root; UI/tests receive these through DI.
  */
 class LocalDataModule private constructor(
     val database: FlowPageDatabase,
@@ -31,6 +45,7 @@ class LocalDataModule private constructor(
     val snapshotStore: SnapshotStore,
     val roomSnapshotStore: RoomSnapshotStore,
     val readingPositions: ReadingPositionRepository,
+    val readerRepository: ReaderRepository,
     val maintenance: LocalDataMaintenance,
 ) {
 
@@ -69,7 +84,8 @@ class LocalDataModule private constructor(
         ): LocalDataModule {
             val applicationContext = context.applicationContext
             val database = FlowPageDatabase.create(applicationContext)
-            val snapshotStore = RoomSnapshotStore(database.articleSnapshotMetaDao(), applicationContext.filesDir, clock)
+            val filesDir = applicationContext.filesDir
+            val snapshotStore = RoomSnapshotStore(database.articleSnapshotMetaDao(), filesDir, clock)
             val coordinator = LibraryWriteCoordinator(
                 database = database,
                 writerId = writerId,
@@ -80,6 +96,16 @@ class LocalDataModule private constructor(
             )
             val repository = RoomLibraryRepository(database, coordinator)
             val readingPositions = ReadingPositionRepository(database.readingPositionDao(), clock)
+            // FileSnapshotParser rootDir MUST equal filesDir: RoomSnapshotStore writes relative
+            // "snapshots/<id>.txt" paths under it, and the parser reads the same paths back.
+            val snapshotParser = FileSnapshotParser(filesDir)
+            val readerRepository = DefaultReaderRepository(
+                bookmarkSource = RoomBookmarkReaderSource(database.bookmarkDao()),
+                snapshotSource = RoomSnapshotReaderSource(database.articleSnapshotMetaDao(), snapshotStore),
+                parser = snapshotParser,
+                positionReader = PositionReader { id -> readingPositions.get(id) },
+                positionWriter = PositionWriter { position -> readingPositions.savePosition(position) },
+            )
             val maintenance = LocalDataMaintenance(database, snapshotStore)
             return LocalDataModule(
                 database = database,
@@ -90,8 +116,39 @@ class LocalDataModule private constructor(
                 snapshotStore = snapshotStore,
                 roomSnapshotStore = snapshotStore,
                 readingPositions = readingPositions,
+                readerRepository = readerRepository,
                 maintenance = maintenance,
             )
         }
     }
+}
+
+/** Room adapter: bookmark existence/deletion from the single bookmarks table. */
+private class RoomBookmarkReaderSource(
+    private val dao: BookmarkDao,
+) : BookmarkReaderSource {
+
+    override fun observeStatus(bookmarkId: BookmarkId) =
+        dao.observeById(bookmarkId.value).map { entity ->
+            entity?.let { BookmarkReadStatus(deleted = it.deletedAt != null) }
+        }
+}
+
+/** Room adapter: snapshot metadata state + a fresh, re-verifying open through the snapshot store. */
+private class RoomSnapshotReaderSource(
+    private val dao: ArticleSnapshotMetaDao,
+    private val store: SnapshotStore,
+) : SnapshotReaderSource {
+
+    override fun observeMeta(bookmarkId: BookmarkId) =
+        dao.observeByBookmark(bookmarkId.value).map { entity ->
+            when (entity?.status) {
+                null -> SnapshotMetaStatus.ABSENT
+                SnapshotStatus.MISSING -> SnapshotMetaStatus.MISSING
+                SnapshotStatus.CORRUPT -> SnapshotMetaStatus.CORRUPT
+                SnapshotStatus.AVAILABLE -> SnapshotMetaStatus.AVAILABLE
+            }
+        }
+
+    override suspend fun open(bookmarkId: BookmarkId) = store.open(bookmarkId)
 }
