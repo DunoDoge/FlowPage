@@ -40,7 +40,7 @@ import com.dunodoge.flowpage.feature.shell.FeatureDependencies
 import kotlinx.coroutines.launch
 
 @Composable
-fun SettingsRoute(dependencies: FeatureDependencies) {
+fun SettingsRoute(dependencies: FeatureDependencies, onOpenImport: () -> Unit = {}) {
     val viewModel: SettingsViewModel = viewModel(
         factory = viewModelFactory {
             initializer {
@@ -62,6 +62,7 @@ fun SettingsRoute(dependencies: FeatureDependencies) {
         onLoadImagesChange = { enabled -> scope.launch { viewModel.setLoadImages(enabled) } },
         onRecheckSnapshot = { id -> scope.launch { viewModel.recheckSnapshot(id) } },
         onClearCache = { scope.launch { viewModel.clearCache() } },
+        onOpenImport = onOpenImport,
     )
 }
 
@@ -76,6 +77,7 @@ fun SettingsScreen(
     onRecheckSnapshot: (BookmarkId) -> Unit,
     onClearCache: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenImport: (() -> Unit)? = null,
 ) {
     var showClearCacheConfirm by remember { mutableStateOf(false) }
 
@@ -102,6 +104,17 @@ fun SettingsScreen(
             checked = settings?.display?.darkTheme == true,
             onCheckedChange = onDarkThemeChange,
         )
+
+        if (onOpenImport != null) {
+            Button(onClick = onOpenImport) {
+                Text("导入书签文件（HTML/JSON）")
+            }
+            Text(
+                text = "从浏览器导出的书签 HTML 或流笺 JSON 文件导入；确认前不会写入任何内容。",
+                style = AppTheme.typography.labelSmall,
+                color = AppTheme.colors.contentMuted,
+            )
+        }
 
         Text(
             text = "排序",

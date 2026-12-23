@@ -2,6 +2,8 @@ package com.dunodoge.flowpage.app
 
 import android.app.Application
 import android.content.Context
+import androidx.core.net.toUri
+
 import com.dunodoge.flowpage.core.contracts.AppError
 import com.dunodoge.flowpage.core.contracts.AppResult
 import com.dunodoge.flowpage.core.contracts.BatchWriteRepository
@@ -17,6 +19,10 @@ import com.dunodoge.flowpage.core.contracts.OrganizerRepository
 import com.dunodoge.flowpage.core.contracts.ReaderRepository
 import com.dunodoge.flowpage.core.contracts.SettingsRepository
 import com.dunodoge.flowpage.core.contracts.SyncEngine
+import com.dunodoge.flowpage.core.contracts.TransferUseCases
+import com.dunodoge.flowpage.core.transfer.AndroidSafImportGateway
+import com.dunodoge.flowpage.core.transfer.DefaultTransferUseCases
+import com.dunodoge.flowpage.core.transfer.ImportSourceHolder
 import com.dunodoge.flowpage.core.datastore.PreferencesSettingsRepository
 import com.dunodoge.flowpage.core.files.FileDraftStore
 import com.dunodoge.flowpage.core.intake.ConfirmIntakeUseCase
@@ -229,6 +235,22 @@ class AppContainer(application: Application) {
         AndroidSchemeLauncher(applicationContext)
     }
 
+    /** Thread-safe holder for the single import URI currently being prepared (task 9.5). */
+    val importSourceHolder: ImportSourceHolder = ImportSourceHolder()
+
+    /**
+     * Import/export/share use cases (tasks 9.5/9.6). The SAF gateway resolves the delivered URI lazily
+     * from [importSourceHolder]; import is a local operation so no sync connection is required.
+     */
+    val transferUseCases: TransferUseCases by lazy {
+        DefaultTransferUseCases(
+            gateway = AndroidSafImportGateway(applicationContext) {
+                importSourceHolder.peek()?.let { value -> value.toUri() }
+            },
+            database = localData.database,
+        )
+    }
+
     val imageRepository: ImageRepository by lazy {
         CoilImageRepository(
             loader = CoilReaderImageLoader(
@@ -293,6 +315,8 @@ class AppContainer(application: Application) {
             externalNavigator = externalNavigator,
             mediaSessionController = mediaSessionController,
             schemeLauncher = schemeLauncher,
+            transferUseCases = transferUseCases,
+            importSourceHolder = importSourceHolder,
         )
     }
 

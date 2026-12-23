@@ -43,6 +43,8 @@ import com.dunodoge.flowpage.core.ui.theme.FlowPageTheme
 import com.dunodoge.flowpage.feature.collection.CollectionRoute
 import com.dunodoge.flowpage.feature.intake.IntakeLaunch
 import com.dunodoge.flowpage.feature.intake.IntakeRoute
+import com.dunodoge.flowpage.feature.transfer.ImportLaunch
+import com.dunodoge.flowpage.feature.transfer.ImportRoute
 import com.dunodoge.flowpage.feature.reader.ReaderRoute
 import com.dunodoge.flowpage.feature.settings.SettingsRoute
 import com.dunodoge.flowpage.feature.sync.SyncRoute
@@ -54,6 +56,7 @@ object Routes {
     const val SYNC = "sync"
     const val SETTINGS = "settings"
     const val INTAKE = "intake"
+    const val IMPORT = "import"
 
     /** Reader destination pattern; use [reader] to build a concrete route for one bookmark. */
     const val READER = "reader/{bookmarkId}"
@@ -92,6 +95,7 @@ private val topLevelDestinations = listOf(
 fun FlowPageApp(
     dependencies: FeatureDependencies,
     initialLaunch: IntakeLaunch? = null,
+    initialImport: ImportLaunch? = null,
 ) {
     val settings by dependencies.settingsRepository.settings.collectAsState(initial = LocalSettings())
     val darkTheme = settings.display.darkTheme ?: isSystemInDarkTheme()
@@ -99,11 +103,16 @@ fun FlowPageApp(
         val navController = rememberNavController()
         val backStackEntry by navController.currentBackStackEntryAsState()
         val currentRoute = backStackEntry?.destination?.route
-        val startDestination = if (initialLaunch != null) Routes.INTAKE else Routes.COLLECTION
+        val startDestination = when {
+            initialImport != null -> Routes.IMPORT
+            initialLaunch != null -> Routes.INTAKE
+            else -> Routes.COLLECTION
+        }
 
         // One-shot launch: a system entry seeds exactly one intake preview and is then consumed, so a
         // later manual "收笺" opens an empty editor instead of replaying the last shared link.
         var pendingLaunch by remember { mutableStateOf(initialLaunch) }
+        var pendingImport by remember { mutableStateOf(initialImport) }
 
         LaunchedEffect(initialLaunch?.token) {
             if (initialLaunch != null) {
@@ -114,7 +123,25 @@ fun FlowPageApp(
             }
         }
 
+        // A delivered file (ACTION_VIEW/ACTION_SEND) opens the import preview; consumed so a later in-app
+        // import opens an empty picker instead of replaying the last file.
+        LaunchedEffect(initialImport?.token) {
+            if (initialImport != null) {
+                pendingImport = initialImport
+                if (currentRoute != Routes.IMPORT) {
+                    navController.navigate(Routes.IMPORT)
+                }
+            }
+        }
+
         fun closeIntake() {
+            if (!navController.popBackStack()) {
+                navController.navigate(Routes.COLLECTION) { launchSingleTop = true }
+            }
+        }
+
+        fun closeImport() {
+            pendingImport = null
             if (!navController.popBackStack()) {
                 navController.navigate(Routes.COLLECTION) { launchSingleTop = true }
             }
@@ -132,7 +159,7 @@ fun FlowPageApp(
         Scaffold(
             containerColor = AppTheme.colors.surface,
             bottomBar = {
-                if (currentRoute != Routes.INTAKE && currentRoute != Routes.READER) {
+                if (currentRoute != Routes.INTAKE && currentRoute != Routes.READER && currentRoute != Routes.IMPORT) {
                     AppFloatingTabBar(
                         currentRoute = currentRoute,
                         onSelect = { route -> navController.navigateTopLevel(route) },
@@ -165,11 +192,24 @@ fun FlowPageApp(
                         initialLaunch = pendingLaunch,
                     )
                 }
+                composable(Routes.IMPORT) {
+                    ImportRoute(
+                        dependencies = dependencies,
+                        onClose = { closeImport() },
+                        initialUri = pendingImport?.uriString,
+                    )
+                }
                 composable(Routes.SYNC) {
                     SyncRoute(dependencies)
                 }
                 composable(Routes.SETTINGS) {
-                    SettingsRoute(dependencies)
+                    SettingsRoute(
+                        dependencies = dependencies,
+                        onOpenImport = {
+                            pendingImport = null
+                            navController.navigate(Routes.IMPORT)
+                        },
+                    )
                 }
                 composable(
                     route = Routes.READER,

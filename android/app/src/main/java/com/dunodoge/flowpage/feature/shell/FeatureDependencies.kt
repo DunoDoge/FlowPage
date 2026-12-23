@@ -14,6 +14,8 @@ import com.dunodoge.flowpage.core.contracts.OrganizerRepository
 import com.dunodoge.flowpage.core.contracts.ReaderRepository
 import com.dunodoge.flowpage.core.contracts.SettingsRepository
 import com.dunodoge.flowpage.core.contracts.SyncEngine
+import com.dunodoge.flowpage.core.contracts.TransferUseCases
+import com.dunodoge.flowpage.core.transfer.ImportSourceHolder
 import com.dunodoge.flowpage.core.intake.IntakePreviewUseCase
 import com.dunodoge.flowpage.core.library.LibraryPagingFeed
 import com.dunodoge.flowpage.core.library.LocalDataModule
@@ -110,6 +112,13 @@ class FeatureDependencies(
     val mediaSessionController: MediaSessionController? = null,
     /** Confirmed non-HTTP scheme delivery port (task 8.5 / R23). Null in pure UI tests. */
     val schemeLauncher: SchemeLauncher? = null,
+    /**
+     * Import/export/share use cases consumed by the import screen (tasks 9.5/9.6). Null in pure UI tests
+     * that never open import; the production composition root always supplies the real use cases.
+     */
+    val transferUseCases: TransferUseCases? = null,
+    /** Thread-safe holder of the pending import URI (task 9.5); production wires the shared instance. */
+    val importSourceHolder: ImportSourceHolder? = null,
 ) {
     companion object {
         /** Real assembly: real repositories + the caller-supplied real sync engine. */
@@ -132,6 +141,8 @@ class FeatureDependencies(
             externalNavigator: ExternalContentNavigator? = null,
             mediaSessionController: MediaSessionController? = null,
             schemeLauncher: SchemeLauncher? = null,
+            transferUseCases: TransferUseCases? = null,
+            importSourceHolder: ImportSourceHolder? = null,
         ): FeatureDependencies = FeatureDependencies(
             libraryRepository = libraryRepository,
             settingsRepository = settingsRepository,
@@ -157,6 +168,8 @@ class FeatureDependencies(
             externalNavigator = externalNavigator,
             mediaSessionController = mediaSessionController,
             schemeLauncher = schemeLauncher,
+            transferUseCases = transferUseCases,
+            importSourceHolder = importSourceHolder,
         )
     }
 }

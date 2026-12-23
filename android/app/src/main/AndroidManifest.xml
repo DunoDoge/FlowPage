@@ -46,6 +46,25 @@
                 <data android:scheme="http" />
                 <data android:scheme="https" />
             </intent-filter>
+            <!-- Open-with for bookmark files (task 9.5 / T01). Only HTML/JSON mime types are claimed so
+                 other file types stay unclaimed (no */* catch-all that would become a general opener).
+                 No storage permission is requested; the URI is read within its grant window only. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:mimeType="text/html" />
+                <data android:mimeType="application/xhtml+xml" />
+                <data android:mimeType="application/json" />
+            </intent-filter>
+            <!-- File share of a bookmark file (task 9.5 / T01): read EXTRA_STREAM (file uri) into import. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/html" />
+                <data android:mimeType="application/xhtml+xml" />
+                <data android:mimeType="application/json" />
+            </intent-filter>
         </activity>
     </application>
 
