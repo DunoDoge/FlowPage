@@ -15,6 +15,7 @@ import com.dunodoge.flowpage.core.transfer.ImportSourceHolder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -64,6 +65,7 @@ class ImportViewModel(
     /** Single source of Result counts, keyed by itemKey so retry updates statuses in place (no double count). */
     private val itemStates = LinkedHashMap<String, ImportItemResult>()
     private var processedThisRun = 0
+    private var confirmJob: Job? = null
 
     fun onStart(uriString: String?) {
         if (uriString.isNullOrBlank()) {
@@ -179,7 +181,7 @@ class ImportViewModel(
         val total = preview.totalCount
         processedThisRun = 0
         _uiState.value = ImportUiState.Confirming(preview, snapshotFrom(total))
-        viewModelScope.launch {
+        confirmJob = viewModelScope.launch {
             try {
                 transferUseCases.confirmImport(preview.previewId, options.toPolicy()).collect { progress ->
                     itemStates[progress.item.itemKey] = progress.item
@@ -199,10 +201,25 @@ class ImportViewModel(
 
     fun onCancel() {
         if (_uiState.value is ImportUiState.Confirming) return
+        cancelConfirm()
         resetConfirmState()
         activePreview = null
         sourceHolder.clear()
         _uiState.value = ImportUiState.Idle
+    }
+
+    /**
+     * Cancels an in-flight confirm job. The sheet blocks dismissing mid-confirm, so this is normally
+     * reached via [onCleared] on teardown — either path must stop the background per-item writes.
+     */
+    fun cancelConfirm() {
+        confirmJob?.cancel()
+        confirmJob = null
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        confirmJob?.cancel()
     }
 
     private fun resetConfirmState() {

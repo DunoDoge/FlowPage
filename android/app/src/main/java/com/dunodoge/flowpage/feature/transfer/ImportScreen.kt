@@ -19,12 +19,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -68,13 +70,13 @@ fun ImportSheetHost(
     sessionKey: Int,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val transferUseCases = dependencies.transferUseCases
     val sourceHolder = dependencies.importSourceHolder
     if (transferUseCases == null || sourceHolder == null) {
+        val unavailableSheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = onDismiss,
-            sheetState = sheetState,
+            sheetState = unavailableSheet,
             modifier = Modifier.testTag("import.sheet"),
         ) {
             ImportUnavailable(onDismiss)
@@ -101,8 +103,22 @@ fun ImportSheetHost(
         if (!initialUri.isNullOrBlank()) viewModel.onStart(initialUri)
     }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    // Read the latest state inside the sheet callbacks without re-creating the remembered sheet state.
+    val latestState by rememberUpdatedState(state)
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { target ->
+            // While confirming, the sheet must not hide (a hidden sheet would keep writing with no UI).
+            latestState !is ImportUiState.Confirming || target != SheetValue.Hidden
+        },
+    )
     ModalBottomSheet(
-        onDismissRequest = { viewModel.onCancel(); onDismiss() },
+        onDismissRequest = {
+            if (latestState !is ImportUiState.Confirming) {
+                viewModel.onCancel()
+                onDismiss()
+            }
+        },
         sheetState = sheetState,
         containerColor = AppTheme.colors.surface,
         modifier = Modifier.testTag("import.sheet"),
