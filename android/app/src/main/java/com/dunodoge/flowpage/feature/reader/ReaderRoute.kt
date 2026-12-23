@@ -6,6 +6,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
@@ -15,10 +16,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.dunodoge.flowpage.core.contracts.AppResult
+import com.dunodoge.flowpage.core.contracts.ExternalContentTarget
+import com.dunodoge.flowpage.core.contracts.ExternalOpenOutcome
 import com.dunodoge.flowpage.core.contracts.ReaderState
 import com.dunodoge.flowpage.core.model.Bookmark
 import com.dunodoge.flowpage.core.model.BookmarkId
 import com.dunodoge.flowpage.feature.shell.FeatureDependencies
+import kotlinx.coroutines.launch
 
 /**
  * Reader destination route (tasks 7.4 / 7.5): builds the [ReaderViewModel] for one bookmark and wires the
@@ -86,12 +91,31 @@ fun ReaderRoute(
     }
 
     val context = LocalContext.current
-    val openOriginal: (() -> Unit)? = bookmark?.url?.value?.let { url ->
+    val scope = rememberCoroutineScope()
+    val externalNavigator = dependencies.externalNavigator
+    // R24: open the SAVED full link through the typed strategy when wired (Custom Tabs → system web →
+    // honest failure); legacy ACTION_VIEW remains only for pure UI tests with no navigator. Nothing here
+    // touches the bookmark or the reading position, so a failure keeps the whole context.
+    val openOriginal: (() -> Unit)? = bookmark?.url?.let { savedUrl ->
         {
-            val intent = Intent(Intent.ACTION_VIEW, url.toUri())
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            val launched = runCatching { context.startActivity(intent) }.isSuccess
-            if (!launched) viewModel.noteOpenOriginalFailed()
+            if (externalNavigator == null) {
+                val launched = runCatching {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, savedUrl.value.toUri())
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }.isSuccess
+                if (!launched) viewModel.noteOpenOriginalFailed()
+            } else {
+                scope.launch {
+                    val target = ExternalContentTarget.OriginalPage(savedUrl)
+                    val outcome = when (val result = externalNavigator.open(target)) {
+                        is AppResult.Success -> result.value
+                        is AppResult.Failure -> null
+                    }
+                    if (outcome !is ExternalOpenOutcome.Opened) viewModel.noteOpenOriginalFailed()
+                }
+            }
         }
     }
 

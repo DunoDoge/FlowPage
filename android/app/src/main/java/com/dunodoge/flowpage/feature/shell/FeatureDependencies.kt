@@ -4,6 +4,7 @@ import com.dunodoge.flowpage.core.contracts.CaptureUseCase
 import com.dunodoge.flowpage.core.contracts.BatchWriteRepository
 import com.dunodoge.flowpage.core.contracts.Connectivity
 import com.dunodoge.flowpage.core.contracts.DetailWriteRepository
+import com.dunodoge.flowpage.core.contracts.ExternalContentNavigator
 import com.dunodoge.flowpage.core.contracts.ImageRepository
 import com.dunodoge.flowpage.core.contracts.IntakeUseCases
 import com.dunodoge.flowpage.core.contracts.LibraryRepository
@@ -95,6 +96,11 @@ class FeatureDependencies(
      * their static placeholder and load nothing (never a fabricated image).
      */
     val imageRepository: ImageRepository? = null,
+    /**
+     * Strongly typed external open strategy (tasks 8.2 / R22-R24). Null in pure UI tests: the reader keeps
+     * its legacy in-route web fallback and never fakes an external open.
+     */
+    val externalNavigator: ExternalContentNavigator? = null,
 ) {
     companion object {
         /** Real assembly: real repositories + the caller-supplied real sync engine. */
@@ -114,6 +120,7 @@ class FeatureDependencies(
             readerRepository: ReaderRepository? = null,
             articleFetch: ArticleFetchUseCase? = null,
             imageRepository: ImageRepository? = null,
+            externalNavigator: ExternalContentNavigator? = null,
         ): FeatureDependencies = FeatureDependencies(
             libraryRepository = libraryRepository,
             settingsRepository = settingsRepository,
@@ -136,6 +143,7 @@ class FeatureDependencies(
             readerRepository = readerRepository,
             articleFetch = articleFetch,
             imageRepository = imageRepository,
+            externalNavigator = externalNavigator,
         )
     }
 }

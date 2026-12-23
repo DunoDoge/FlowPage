@@ -8,6 +8,7 @@ import com.dunodoge.flowpage.core.contracts.BatchWriteRepository
 import com.dunodoge.flowpage.core.contracts.CaptureUseCase
 import com.dunodoge.flowpage.core.contracts.DetailWriteRepository
 import com.dunodoge.flowpage.core.contracts.DraftStore
+import com.dunodoge.flowpage.core.contracts.ExternalContentNavigator
 import com.dunodoge.flowpage.core.contracts.ImageRepository
 import com.dunodoge.flowpage.core.contracts.IntakeUseCases
 import com.dunodoge.flowpage.core.contracts.LibraryRepository
@@ -30,8 +31,10 @@ import com.dunodoge.flowpage.core.intake.PrepareIntakeUseCase
 import com.dunodoge.flowpage.core.library.CaptureBookmarkStore
 import com.dunodoge.flowpage.core.library.LocalDataModule
 import com.dunodoge.flowpage.core.library.RoomCaptureBookmarkStore
+import com.dunodoge.flowpage.core.media.AndroidExternalLauncher
 import com.dunodoge.flowpage.core.media.CoilImageRepository
 import com.dunodoge.flowpage.core.media.CoilReaderImageLoader
+import com.dunodoge.flowpage.core.media.DefaultExternalContentNavigator
 import com.dunodoge.flowpage.core.media.createReaderImageLoader
 import com.dunodoge.flowpage.core.model.AppErrorCode
 import com.dunodoge.flowpage.core.model.NormalizedUrl
@@ -208,6 +211,14 @@ class AppContainer(application: Application) {
      * Reader image repository (tasks 8.1 / R12-R15): visible-only, switch-gated, rebuildable file cache.
      * It shares the credential-free page transport; it is never called for off-screen images.
      */
+    /**
+     * Strongly typed external open strategy (tasks 8.2 / R22-R24): Custom Tabs first, system web fallback,
+     * honest Cancelled/Unsupported/Failed outcomes, never a bookmark write.
+     */
+    val externalNavigator: ExternalContentNavigator by lazy {
+        DefaultExternalContentNavigator(AndroidExternalLauncher(applicationContext))
+    }
+
     val imageRepository: ImageRepository by lazy {
         CoilImageRepository(
             loader = CoilReaderImageLoader(
@@ -269,6 +280,7 @@ class AppContainer(application: Application) {
             readerRepository = readerRepository,
             articleFetch = articleFetch,
             imageRepository = imageRepository,
+            externalNavigator = externalNavigator,
         )
     }
 
