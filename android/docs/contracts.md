@@ -26,7 +26,7 @@
 | `VersionStamp` | `data class` `Comparable` | 不可变版本戳；全序 `modifiedAt → rev → writerId`；`modifiedAt/rev` 非负 |
 | `NormalizedUrl` | `@JvmInline value class`（私有构造 + `requireValid`） | 规范化链接边界类型；仅接受绝对 http(s)、无首尾空白；唯一规范化入口 `LinkNormalizer`（后续实现） |
 | `NameKey` | `object` | Folder/Tag nameKey 规范化唯一入口：trim + 空白折叠 + Unicode case fold 子集（`lowercase(Locale.ROOT)` + ß/连字/词尾 sigma） |
-| `AppErrorCode` | `enum`（23 码封闭集） | 领域/快照/同步共用错误类别（见 [error-model.md](error-model.md)）；9.x 转移导入新增 `IMPORT_UNSUPPORTED`/`IMPORT_TOO_LARGE`/`IMPORT_EMPTY`/`IMPORT_STRUCTURE_INVALID`/`IMPORT_ITEM_INVALID` |
+| `AppErrorCode` | `enum`（25 码封闭集） | 领域/快照/同步共用错误类别（见 [error-model.md](error-model.md)）；9.x 转移导入新增 `IMPORT_UNSUPPORTED`/`IMPORT_TOO_LARGE`/`IMPORT_EMPTY`/`IMPORT_STRUCTURE_INVALID`/`IMPORT_ITEM_INVALID` |
 | `Retention` | `object` | 软删保留常量（`SOFT_DELETE_RETENTION_DAYS=30` 及毫秒） |
 
 ### 2.2 `core/model` — 领域实体
