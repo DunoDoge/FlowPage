@@ -18,9 +18,11 @@ import com.dunodoge.flowpage.core.files.RoomSnapshotStore
 import com.dunodoge.flowpage.core.model.BookmarkId
 import com.dunodoge.flowpage.core.model.ConnectionId
 import com.dunodoge.flowpage.core.model.SnapshotStatus
+import com.dunodoge.flowpage.core.model.VersionStamp
 import com.dunodoge.flowpage.core.model.WriterId
 import com.dunodoge.flowpage.core.reader.BookmarkReadStatus
 import com.dunodoge.flowpage.core.reader.BookmarkReaderSource
+import com.dunodoge.flowpage.core.reader.BookmarkVersionSource
 import com.dunodoge.flowpage.core.reader.DefaultReaderRepository
 import com.dunodoge.flowpage.core.reader.FileSnapshotParser
 import com.dunodoge.flowpage.core.reader.PositionReader
@@ -35,7 +37,7 @@ import java.util.UUID
 /**
  * Composition-time assembly of the local data stack sharing ONE Room database and files directory:
  * library repository (with snapshot-aware purge), snapshot store, reading positions, reader repository
- * (plus its body-fetch capability port) and maintenance. Constructed once in the
+ * (plus its body-fetch capability and version ports) and maintenance. Constructed once in the
  * composition root; UI/tests receive these through DI.
  */
 class LocalDataModule private constructor(
@@ -48,6 +50,8 @@ class LocalDataModule private constructor(
     val roomSnapshotStore: RoomSnapshotStore,
     val readingPositions: ReadingPositionRepository,
     val readerRepository: ReaderRepository,
+    /** Current version of a live bookmark for reader body fetch (task 7.3 / R02). */
+    val bookmarkVersionSource: BookmarkVersionSource,
     val maintenance: LocalDataMaintenance,
 ) {
 
@@ -126,6 +130,7 @@ class LocalDataModule private constructor(
                 roomSnapshotStore = snapshotStore,
                 readingPositions = readingPositions,
                 readerRepository = readerRepository,
+                bookmarkVersionSource = RoomBookmarkVersionSource(database.bookmarkDao()),
                 maintenance = maintenance,
             )
         }
@@ -141,6 +146,17 @@ private class RoomBookmarkReaderSource(
         dao.observeById(bookmarkId.value).map { entity ->
             entity?.let { BookmarkReadStatus(deleted = it.deletedAt != null, url = it.url) }
         }
+}
+
+/** Room adapter: current version of a live bookmark; null when the row is missing or soft-deleted. */
+private class RoomBookmarkVersionSource(
+    private val dao: BookmarkDao,
+) : BookmarkVersionSource {
+
+    override suspend fun currentVersion(bookmarkId: BookmarkId): VersionStamp? =
+        dao.findById(bookmarkId.value)
+            ?.takeIf { it.deletedAt == null }
+            ?.let { VersionStamp(modifiedAt = it.modifiedAt, rev = it.rev, writerId = WriterId(it.writerId)) }
 }
 
 /** Room adapter: snapshot metadata state + a fresh, re-verifying open through the snapshot store. */

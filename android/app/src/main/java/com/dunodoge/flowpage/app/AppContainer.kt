@@ -35,6 +35,7 @@ import com.dunodoge.flowpage.core.model.WriterId
 import com.dunodoge.flowpage.core.network.HttpTransport
 import com.dunodoge.flowpage.core.network.HttpTransportConfig
 import com.dunodoge.flowpage.core.network.OkHttpTransport
+import com.dunodoge.flowpage.core.reader.ArticleFetchUseCase
 import com.dunodoge.flowpage.core.reader.ReaderCapabilitySource
 import com.dunodoge.flowpage.core.security.KeystoreCredentialStore
 import com.dunodoge.flowpage.core.sync.DefaultSyncEngine
@@ -180,6 +181,15 @@ class AppContainer(application: Application) {
             metadataFetcher = pageMetadataFetcher,
             providers = extractionProviderRegistry,
         )
+    }
+
+    /**
+     * Reader body fetch for an already-saved bookmark (task 7.3 / R02 / R03): reads the live bookmark
+     * version, then reuses [captureUseCase]'s version-guarded ARTICLE capture. Unsupported/Pending/Failed/
+     * Rejected are returned as-is and this use case never modifies the bookmark directly.
+     */
+    val articleFetch: ArticleFetchUseCase by lazy {
+        ArticleFetchUseCase(versionSource = localData.bookmarkVersionSource, capture = captureUseCase)
     }
 
     /** Real DataStore-backed settings repository (single source of device preferences). */
