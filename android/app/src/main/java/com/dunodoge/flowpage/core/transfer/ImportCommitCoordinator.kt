@@ -38,13 +38,18 @@ import kotlinx.coroutines.flow.flow
  *   prepared import): a replay returns the first stored result with no second write, no extra rev and
  *   no extra outbox row; a brand-new import of the same file dedupes by normalized URL / nameKey and
  *   therefore also produces zero new entities on the second pass;
- * - imported folders/tags are matched by (parent + nameKey) / nameKey (find-or-merge), so a re-import
- *   never duplicates them; imported entities NEVER reuse file external ids, so a colliding external id
- *   can never overwrite a different local entity and every relation is remapped to a fresh local id;
- * - a NEW / merge entry whose (remapped) folder reference is still dangling is SKIPPED: no Bookmark,
- *   Folder or outbox is written and an existing bookmark's position is never moved;
- * - a genuine storage failure surfaces as FAILED, never mixed into SKIPPED; other valid items continue;
- * - a default import of an already-present bookmark is EXISTING with zero writes.
+ * - imported folders/tags are matched by (parent + nameKey) / nameKey (find-or-merge) against a SINGLE
+ *   index built once per confirm (no per-folder full-table scan — O(N) not O(N²)); imported entities
+ *   NEVER reuse file external ids, so a colliding external id can never overwrite a different local
+ *   entity and every relation is remapped to a fresh local id;
+ * - a receipt hit is reused ONLY when its operationKind and requestFingerprint match the current call;
+ *   a mismatch (e.g. the same previewId retried under a different policy) fails that item with
+ *   OPERATION_ID_CONFLICT instead of silently replaying a stale result;
+ * - a NEW / merge entry whose (remapped) folder reference is absent from the file is SKIPPED (no
+ *   Bookmark/Folder/outbox, never root-relocated); a bookmark whose file folder FAILED to create is
+ *   FAILED (storage/conflict), never conflated with SKIPPED; other valid items continue;
+ * - a default import of an already-present bookmark is EXISTING with zero writes (a soft-deleted hit
+ *   stays EXISTING and is never resurrected).
  */
 internal class ImportCommitCoordinator(
     private val database: FlowPageDatabase,
@@ -60,11 +65,11 @@ internal class ImportCommitCoordinator(
         policy: ImportMergePolicy,
     ): Flow<ImportProgress> = flow {
         val importId = preview.previewId.value
-        val folderIdByExternal = resolveFolders(importId, parsed.folders)
+        val resolution = resolveFolders(importId, parsed.folders)
         val total = parsed.bookmarks.size
         var processed = 0
         for (bookmark in parsed.bookmarks) {
-            val result = commitBookmark(importId, bookmark, folderIdByExternal, policy)
+            val result = commitBookmark(importId, bookmark, resolution, policy)
             processed += 1
             emit(
                 ImportProgress(
@@ -80,17 +85,55 @@ internal class ImportCommitCoordinator(
 
     // region Folders
 
-    private suspend fun resolveFolders(importId: String, folders: List<ParsedFolder>): Map<String, String> {
-        if (folders.isEmpty()) return emptyMap()
+    /** Sealed folder-ensure outcome so a storage/conflict failure is never swallowed into "not found". */
+    private sealed interface FolderEnsure {
+        data class Resolved(val id: String) : FolderEnsure
+        data class Failed(val code: AppErrorCode) : FolderEnsure
+    }
+
+    /** Per-confirm folder resolution: external id -> local id for reusables, and failures by external id. */
+    private data class FolderResolution(
+        val ids: Map<String, String>,
+        val failed: Map<String, AppErrorCode>,
+    )
+
+    private suspend fun resolveFolders(importId: String, folders: List<ParsedFolder>): FolderResolution {
+        if (folders.isEmpty()) return FolderResolution(emptyMap(), emptyMap())
         val byExternal = folders.associateBy { it.externalId }
+        // ONE full-table read + in-memory (parentKey, nameKey) index for the whole confirm (avoids O(N²)).
+        val index = HashMap<String, String>()
+        for (folder in database.folderDao().allFolders()) {
+            if (folder.deletedAt == null) index[folder.parentKey + NAME_SEP + folder.nameKey] = folder.id
+        }
         val resolved = LinkedHashMap<String, String>()
+        val failed = LinkedHashMap<String, AppErrorCode>()
         for (folder in folders.sortedBy { depthOf(it, byExternal) }) {
             val parentActual = folder.parentExternalId?.let { resolved[it] }
-            if (folder.parentExternalId != null && parentActual == null) continue
-            val ensured = ensureFolder(importId, folder, parentActual)
-            if (ensured != null) resolved[folder.externalId] = ensured
+            if (folder.parentExternalId != null && parentActual == null) {
+                failed[folder.externalId] = AppErrorCode.LOCAL_WRITE_FAILED
+                continue
+            }
+            val parentKey = parentActual ?: ROOT_PARENT_KEY
+            val nameKey = NameKey.of(folder.name)
+            if (nameKey.isEmpty()) {
+                failed[folder.externalId] = AppErrorCode.LOCAL_WRITE_FAILED
+                continue
+            }
+            val key = parentKey + NAME_SEP + nameKey
+            val existingId = index[key]
+            if (existingId != null) {
+                resolved[folder.externalId] = existingId
+                continue
+            }
+            when (val ensured = ensureFolder(importId, folder, parentKey, nameKey)) {
+                is FolderEnsure.Resolved -> {
+                    resolved[folder.externalId] = ensured.id
+                    index[key] = ensured.id
+                }
+                is FolderEnsure.Failed -> failed[folder.externalId] = ensured.code
+            }
         }
-        return resolved
+        return FolderResolution(resolved, failed)
     }
 
     private fun depthOf(folder: ParsedFolder, byExternal: Map<String, ParsedFolder>): Int {
@@ -107,41 +150,40 @@ internal class ImportCommitCoordinator(
     private suspend fun ensureFolder(
         importId: String,
         folder: ParsedFolder,
-        parentActualId: String?,
-    ): String? {
+        parentKey: String,
+        nameKey: String,
+    ): FolderEnsure {
         val operationId = "import:$importId:folder:${folder.externalId}"
-        val fingerprint = "IMPORT_FOLDER|${parentActualId ?: ""}|${NameKey.of(folder.name)}"
+        val fingerprint = "IMPORT_FOLDER|$parentKey|$nameKey"
         return try {
             database.withTransaction {
                 val receipt = database.operationReceiptDao().findById(operationId)
                 if (receipt != null) {
-                    return@withTransaction receipt.resultPayload.takeIf { it.isNotBlank() }
+                    return@withTransaction if (receipt.operationKind == KIND_IMPORT_FOLDER &&
+                        receipt.requestFingerprint == fingerprint &&
+                        receipt.resultPayload.isNotBlank()
+                    ) {
+                        FolderEnsure.Resolved(receipt.resultPayload)
+                    } else {
+                        FolderEnsure.Failed(AppErrorCode.OPERATION_ID_CONFLICT)
+                    }
                 }
-                val parentKey = parentActualId ?: ROOT_PARENT_KEY
-                val nameKey = NameKey.of(folder.name)
-                val found = database.folderDao().allFolders()
-                    .firstOrNull { it.parentKey == parentKey && it.nameKey == nameKey && it.deletedAt == null }
-                val folderId = if (found != null) {
-                    found.id
-                } else {
-                    val now = clock()
-                    val id = idGenerator()
-                    database.folderDao().insert(
-                        FolderEntity(
-                            id = id,
-                            parentKey = parentKey,
-                            name = folder.name.trim(),
-                            nameKey = nameKey,
-                            rev = 1,
-                            modifiedAt = now,
-                            writerId = writerId.value,
-                            deletedAt = null,
-                            purgeAfter = null,
-                        ),
-                    )
-                    enqueueUpsert("$operationId:entity", SyncEntityType.FOLDER, id, now, 1, writerId.value)
-                    id
-                }
+                val now = clock()
+                val id = idGenerator()
+                database.folderDao().insert(
+                    FolderEntity(
+                        id = id,
+                        parentKey = parentKey,
+                        name = folder.name.trim(),
+                        nameKey = nameKey,
+                        rev = 1,
+                        modifiedAt = now,
+                        writerId = writerId.value,
+                        deletedAt = null,
+                        purgeAfter = null,
+                    ),
+                )
+                enqueueUpsert("$operationId:entity", SyncEntityType.FOLDER, id, now, 1, writerId.value)
                 database.operationReceiptDao().insert(
                     OperationReceiptEntity(
                         operationId = operationId,
@@ -149,17 +191,17 @@ internal class ImportCommitCoordinator(
                         requestFingerprint = fingerprint,
                         resultSchemaVersion = RESULT_SCHEMA_VERSION,
                         resultKind = KIND_FOLDER,
-                        resultPayload = folderId,
-                        completedAt = clock(),
+                        resultPayload = id,
+                        completedAt = now,
                         retentionUntil = null,
                     ),
                 )
-                folderId
+                FolderEnsure.Resolved(id)
             }
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (failure: Exception) {
-            null
+            FolderEnsure.Failed(AppErrorCode.LOCAL_WRITE_FAILED)
         }
     }
 
@@ -170,7 +212,7 @@ internal class ImportCommitCoordinator(
     private suspend fun commitBookmark(
         importId: String,
         bookmark: ParsedBookmark,
-        folderIdByExternal: Map<String, String>,
+        resolution: FolderResolution,
         policy: ImportMergePolicy,
     ): ImportItemResult {
         val operationId = "import:$importId:item:${bookmark.itemKey}"
@@ -185,9 +227,17 @@ internal class ImportCommitCoordinator(
             database.withTransaction {
                 val receipt = database.operationReceiptDao().findById(operationId)
                 if (receipt != null) {
-                    return@withTransaction decodeReceipt(receipt, bookmark.itemKey)
+                    // Only replay when the receipt belongs to THIS request; a different policy under the
+                    // same previewId must not silently reuse the old result (design D19 / task 9.4).
+                    return@withTransaction if (receipt.operationKind == KIND_IMPORT_ITEM &&
+                        receipt.requestFingerprint == fingerprint
+                    ) {
+                        decodeReceipt(receipt, bookmark.itemKey)
+                    } else {
+                        ImportItemResult(bookmark.itemKey, ImportItemStatus.FAILED, AppErrorCode.OPERATION_ID_CONFLICT)
+                    }
                 }
-                val result = applyBookmark(importId, operationId, bookmark, folderIdByExternal, policy)
+                val result = applyBookmark(importId, operationId, bookmark, resolution, policy)
                 database.operationReceiptDao().insert(
                     OperationReceiptEntity(
                         operationId = operationId,
@@ -213,7 +263,7 @@ internal class ImportCommitCoordinator(
         importId: String,
         operationId: String,
         bookmark: ParsedBookmark,
-        folderIdByExternal: Map<String, String>,
+        resolution: FolderResolution,
         policy: ImportMergePolicy,
     ): ImportItemResult {
         val normalized = when (val result = LinkNormalizer.normalize(bookmark.rawUrl)) {
@@ -221,21 +271,27 @@ internal class ImportCommitCoordinator(
             is AppResult.Failure ->
                 return ImportItemResult(bookmark.itemKey, ImportItemStatus.INVALID, AppErrorCode.IMPORT_ITEM_INVALID)
         }
-        val resolvedFolder: String? = if (bookmark.folderExternalId == null) {
-            null
-        } else {
-            folderIdByExternal[bookmark.folderExternalId]
+        val externalFolder = bookmark.folderExternalId
+        // A folder that exists in the FILE but failed to create is a storage/conflict FAILURE, not a
+        // dangling skip — propagate so it is never mixed into SKIPPED.
+        if (externalFolder != null) {
+            resolution.failed[externalFolder]?.let { code ->
+                return ImportItemResult(bookmark.itemKey, ImportItemStatus.FAILED, code)
+            }
         }
-        val danglingFolder = bookmark.folderExternalId != null && resolvedFolder == null
+        val resolvedFolder: String? = if (externalFolder == null) null else resolution.ids[externalFolder]
+        // Not resolvable AND not failed => the reference is absent from the file entirely (dangling).
+        val danglingFolder = externalFolder != null && resolvedFolder == null
 
         val existing = database.bookmarkDao().findByUrl(normalized)
         if (existing == null) {
-            // A NEW entry whose (remapped) folder is still dangling is SKIPPED: no Bookmark/Folder/outbox,
+            // A NEW entry whose (remapped) folder is dangling is SKIPPED: no Bookmark/Folder/outbox,
             // never root-relocated. `error` is null so SKIPPED stays distinct from a storage FAILED.
             if (danglingFolder) return ImportItemResult(bookmark.itemKey, ImportItemStatus.SKIPPED)
             return insertNew(importId, operationId, bookmark, normalized, resolvedFolder, policy)
         }
         if (existing.deletedAt != null) {
+            // A soft-deleted hit stays EXISTING and is never resurrected.
             return ImportItemResult(bookmark.itemKey, ImportItemStatus.EXISTING)
         }
 
@@ -412,5 +468,6 @@ internal class ImportCommitCoordinator(
         const val KIND_IMPORT_ITEM = "IMPORT_ITEM"
         const val KIND_IMPORT_FOLDER = "IMPORT_FOLDER"
         const val KIND_FOLDER = "FOLDER"
+        const val NAME_SEP = "\u0000"
     }
 }
