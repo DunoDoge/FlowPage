@@ -58,6 +58,7 @@ fun DetailScreen(
     onSetArchive: (Boolean) -> Unit,
     onSoftDelete: () -> Unit,
     onOpenReader: ((BookmarkId) -> Unit)? = null,
+    onShare: ((BookmarkId) -> Unit)? = null,
 ) {
     when (state) {
         DetailState.Unavailable -> Unit
@@ -74,6 +75,7 @@ fun DetailScreen(
             onSetArchive = onSetArchive,
             onSoftDelete = onSoftDelete,
             onOpenReader = onOpenReader,
+            onShare = onShare,
         )
     }
 }
@@ -91,6 +93,7 @@ private fun DetailForm(
     onSetArchive: (Boolean) -> Unit,
     onSoftDelete: () -> Unit,
     onOpenReader: ((BookmarkId) -> Unit)?,
+    onShare: ((BookmarkId) -> Unit)?,
 ) {
     var title by rememberSaveable(bookmark.id.value) { mutableStateOf(bookmark.title) }
     var note by rememberSaveable(bookmark.id.value) { mutableStateOf(bookmark.note.orEmpty()) }
@@ -121,6 +124,14 @@ private fun DetailForm(
                 text = "阅读正文",
                 onClick = { onOpenReader(bookmark.id) },
                 modifier = Modifier.testTag("detail.openReader"),
+            )
+        }
+
+        if (onShare != null) {
+            AppSecondaryButton(
+                text = "分享",
+                onClick = { onShare(bookmark.id) },
+                modifier = Modifier.testTag("detail.share"),
             )
         }
 

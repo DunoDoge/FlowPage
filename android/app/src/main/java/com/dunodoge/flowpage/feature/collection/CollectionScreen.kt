@@ -104,6 +104,7 @@ fun CollectionRoute(
     dependencies: FeatureDependencies,
     onOpenIntake: () -> Unit,
     onOpenReader: ((BookmarkId) -> Unit)? = null,
+    onShareBookmark: ((BookmarkId) -> Unit)? = null,
 ) {
     val viewModel: CollectionViewModel = viewModel(
         factory = viewModelFactory {
@@ -403,6 +404,7 @@ fun CollectionRoute(
                 },
                 onSoftDelete = { scope.launch { viewModel.softDeleteSelected() } },
                 onOpenReader = onOpenReader,
+                onShare = onShareBookmark,
             )
         }
     }

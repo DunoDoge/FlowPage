@@ -44,6 +44,7 @@ import com.dunodoge.flowpage.feature.collection.CollectionRoute
 import com.dunodoge.flowpage.feature.intake.IntakeLaunch
 import com.dunodoge.flowpage.feature.intake.IntakeRoute
 import com.dunodoge.flowpage.feature.transfer.ImportLaunch
+import com.dunodoge.flowpage.feature.transfer.ShareSheetHost
 
 import com.dunodoge.flowpage.feature.reader.ReaderRoute
 import com.dunodoge.flowpage.feature.settings.SettingsRoute
@@ -113,6 +114,7 @@ fun FlowPageApp(
         // later manual "收笺" opens an empty editor instead of replaying the last shared link.
         var pendingLaunch by remember { mutableStateOf(initialLaunch) }
         var pendingImport by remember { mutableStateOf(initialImport) }
+        var shareIds by remember { mutableStateOf<Set<BookmarkId>?>(null) }
 
         LaunchedEffect(initialLaunch?.token) {
             if (initialLaunch != null) {
@@ -150,6 +152,15 @@ fun FlowPageApp(
                 null
             }
 
+        shareIds?.let { ids ->
+            ShareSheetHost(
+                dependencies = dependencies,
+                bookmarkIds = ids,
+                sessionKey = ids.hashCode(),
+                onDismiss = { shareIds = null },
+            )
+        }
+
         Scaffold(
             containerColor = AppTheme.colors.surface,
             bottomBar = {
@@ -174,6 +185,7 @@ fun FlowPageApp(
                             navController.navigate(Routes.INTAKE)
                         },
                         onOpenReader = readerEntry,
+                        onShareBookmark = { id -> shareIds = setOf(id) },
                     )
                 }
                 composable(Routes.TAGS) {
