@@ -2,6 +2,7 @@ package com.dunodoge.flowpage.feature.reader.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -78,6 +79,7 @@ fun ReaderBlock(
     imageVisible: Boolean = false,
     ownerBookmarkId: BookmarkId? = null,
     onRetryImage: (ImageId) -> Unit = {},
+    onOpenImage: (ImageId) -> Unit = {},
 ) {
     when (block) {
         is ArticleBlock.Heading -> HeadingBlock(block, metrics, modifier)
@@ -91,6 +93,7 @@ fun ReaderBlock(
             imageVisible = imageVisible,
             ownerBookmarkId = ownerBookmarkId,
             onRetryImage = onRetryImage,
+            onOpenImage = onOpenImage,
         )
         is ArticleBlock.Video -> VideoBlock(block, modifier)
         is ArticleBlock.Unknown -> UnknownBlock(block, metrics, modifier)
@@ -179,6 +182,7 @@ private fun ImageBlock(
     imageVisible: Boolean,
     ownerBookmarkId: BookmarkId?,
     onRetryImage: (ImageId) -> Unit,
+    onOpenImage: (ImageId) -> Unit,
 ) {
     val image = block.image
     // No repository (pure in-memory UI test) or the block is off-screen: static placeholder, no request.
@@ -193,7 +197,14 @@ private fun ImageBlock(
     val state by imageRepository.observeImage(request)
         .collectAsState(initial = ReaderImageState.Loading(image.imageId))
     when (val current = state) {
-        is ReaderImageState.Cached -> CachedImage(current, image, block.blockKey, modifier)
+        is ReaderImageState.Cached -> CachedImage(
+            state = current,
+            image = image,
+            blockKey = block.blockKey,
+            modifier = modifier,
+            // Only a Cached + visible image (state here) is openable; Hidden/failure never open (R14/R15).
+            onClick = { onOpenImage(image.imageId) },
+        )
         is ReaderImageState.Loading -> ImageStatusPlaceholder(image, block.blockKey, "正在加载图片…", modifier)
         is ReaderImageState.Hidden -> ImageStatusPlaceholder(image, block.blockKey, "图片已隐藏", modifier)
         is ReaderImageState.Unavailable -> ImageFailurePlaceholder(
@@ -212,9 +223,19 @@ private fun CachedImage(
     image: ImageContent,
     blockKey: String,
     modifier: Modifier,
+    onClick: (() -> Unit)?,
 ) {
     val description = image.altText?.takeIf { it.isNotBlank() } ?: "图片"
-    ImageFrame(image = image, blockKey = blockKey, modifier = modifier, description = description) {
+    ImageFrame(
+        image = image,
+        blockKey = blockKey,
+        modifier = if (onClick != null) {
+            modifier.clickable(role = Role.Button, onClick = onClick)
+        } else {
+            modifier
+        },
+        description = description,
+    ) {
         AsyncImage(
             model = File(state.localPath),
             contentDescription = description,

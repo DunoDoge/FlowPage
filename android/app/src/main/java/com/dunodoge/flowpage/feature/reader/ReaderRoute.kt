@@ -1,12 +1,17 @@
 package com.dunodoge.flowpage.feature.reader
 
 import android.content.Intent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
@@ -20,8 +25,12 @@ import com.dunodoge.flowpage.core.contracts.AppResult
 import com.dunodoge.flowpage.core.contracts.ExternalContentTarget
 import com.dunodoge.flowpage.core.contracts.ExternalOpenOutcome
 import com.dunodoge.flowpage.core.contracts.ReaderState
+import com.dunodoge.flowpage.core.model.ArticleBlock
 import com.dunodoge.flowpage.core.model.Bookmark
 import com.dunodoge.flowpage.core.model.BookmarkId
+import com.dunodoge.flowpage.core.model.ImageId
+import com.dunodoge.flowpage.feature.reader.viewer.ImageViewerRoute
+import com.dunodoge.flowpage.feature.reader.viewer.ImageViewerViewModel
 import com.dunodoge.flowpage.feature.shell.FeatureDependencies
 import kotlinx.coroutines.launch
 
@@ -119,20 +128,45 @@ fun ReaderRoute(
         }
     }
 
-    ReaderScreen(
-        state = state,
-        bookmarkTitle = bookmark?.title,
-        fetching = fetching,
-        message = message,
-        onBack = onBack,
-        onFetchArticle = viewModel::fetchArticle,
-        onRetrySnapshot = viewModel::retrySnapshot,
-        onOpenOriginal = openOriginal,
-        onDismissMessage = viewModel::clearMessage,
-        reading = reading,
-        restore = restore,
-        onUpdateReading = viewModel::updateReading,
-        onFirstVisibleIndex = viewModel::onFirstVisibleIndex,
-        imageRepository = dependencies.imageRepository,
-    )
+    val contentState = state as? ReaderState.Content
+    val viewerImages = remember(contentState?.document?.contentHash) {
+        contentState?.document?.blocks
+            ?.filterIsInstance<ArticleBlock.Image>()
+            ?.map { ImageViewerViewModel.ViewerImage(it.image.imageId, it.image.url, it.image.altText) }
+            ?: emptyList()
+    }
+    var viewerImageId by remember(bookmarkId) { mutableStateOf<ImageId?>(null) }
+
+    // The viewer is an overlay SIBLING of the reader, so the reader stays composed underneath and closing
+    // the viewer restores the exact reading anchor without a rebuild (task 8.4 / R16).
+    Box(modifier = Modifier.fillMaxSize()) {
+        ReaderScreen(
+            state = state,
+            bookmarkTitle = bookmark?.title,
+            fetching = fetching,
+            message = message,
+            onBack = onBack,
+            onFetchArticle = viewModel::fetchArticle,
+            onRetrySnapshot = viewModel::retrySnapshot,
+            onOpenOriginal = openOriginal,
+            onDismissMessage = viewModel::clearMessage,
+            reading = reading,
+            restore = restore,
+            onUpdateReading = viewModel::updateReading,
+            onFirstVisibleIndex = viewModel::onFirstVisibleIndex,
+            imageRepository = dependencies.imageRepository,
+            onOpenImage = { imageId -> viewerImageId = imageId },
+        )
+
+        val startImageId = viewerImageId
+        if (startImageId != null && viewerImages.any { it.imageId == startImageId }) {
+            ImageViewerRoute(
+                dependencies = dependencies,
+                bookmarkId = bookmarkId,
+                images = viewerImages,
+                initialImageId = startImageId,
+                onClose = { viewerImageId = null },
+            )
+        }
+    }
 }

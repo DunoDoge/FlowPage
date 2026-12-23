@@ -77,6 +77,7 @@ fun ReaderScreen(
     onUpdateReading: (ReadingSettings) -> Unit = {},
     onFirstVisibleIndex: (Int, Int) -> Unit = { _, _ -> },
     imageRepository: ImageRepository? = null,
+    onOpenImage: (ImageId) -> Unit = {},
 ) {
     val palette = paletteFor(reading.theme)
     val metrics = ReaderTextMetrics.of(reading)
@@ -143,6 +144,7 @@ fun ReaderScreen(
                         onFirstVisibleIndex = onFirstVisibleIndex,
                         imageRepository = imageRepository,
                         onRetryImage = onRetryImage,
+                        onOpenImage = onOpenImage,
                     )
 
                     is ReaderState.NoSnapshot -> NoSnapshotView(
@@ -213,6 +215,7 @@ private fun ReaderContent(
     onFirstVisibleIndex: (Int, Int) -> Unit,
     imageRepository: ImageRepository?,
     onRetryImage: (ImageId) -> Unit,
+    onOpenImage: (ImageId) -> Unit,
 ) {
     val document = content.document
     val listState = rememberLazyListState()
@@ -278,6 +281,7 @@ private fun ReaderContent(
                 imageVisible = block.blockKey in visibleBlockKeys,
                 ownerBookmarkId = document.bookmarkId,
                 onRetryImage = onRetryImage,
+                onOpenImage = onOpenImage,
             )
         }
     }
