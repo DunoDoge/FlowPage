@@ -153,6 +153,12 @@ internal fun ReadingPositionEntity.toModel(): ReadingPosition = ReadingPosition(
     locatorType = locatorType,
     locatorValue = locatorValue,
     updatedAt = updatedAt,
+    // All four snapshot anchor fields must round-trip (design D15 / R08): without them a saved
+    // position loses its blockKey/ordinal/textOffset and can never restore the exact text on reopen.
+    snapshotHash = snapshotHash,
+    blockKey = blockKey,
+    blockOrdinal = blockOrdinal,
+    textOffset = textOffset,
 )
 
 internal fun ReadingPosition.toEntity(): ReadingPositionEntity = ReadingPositionEntity(
@@ -160,4 +166,8 @@ internal fun ReadingPosition.toEntity(): ReadingPositionEntity = ReadingPosition
     locatorType = locatorType,
     locatorValue = locatorValue,
     updatedAt = updatedAt,
+    snapshotHash = snapshotHash,
+    blockKey = blockKey,
+    blockOrdinal = blockOrdinal,
+    textOffset = textOffset,
 )
