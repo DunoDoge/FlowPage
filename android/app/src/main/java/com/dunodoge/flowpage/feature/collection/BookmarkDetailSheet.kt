@@ -22,6 +22,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import com.dunodoge.flowpage.core.contracts.DetailEdit
 import com.dunodoge.flowpage.core.contracts.FolderNode
 import com.dunodoge.flowpage.core.model.Bookmark
+import com.dunodoge.flowpage.core.model.BookmarkId
 import com.dunodoge.flowpage.core.model.FolderId
 import com.dunodoge.flowpage.core.model.ReadState
 import com.dunodoge.flowpage.core.ui.component.AppPrimaryButton
@@ -56,6 +57,7 @@ fun DetailScreen(
     onSetStar: (Boolean) -> Unit,
     onSetArchive: (Boolean) -> Unit,
     onSoftDelete: () -> Unit,
+    onOpenReader: ((BookmarkId) -> Unit)? = null,
 ) {
     when (state) {
         DetailState.Unavailable -> Unit
@@ -71,6 +73,7 @@ fun DetailScreen(
             onSetStar = onSetStar,
             onSetArchive = onSetArchive,
             onSoftDelete = onSoftDelete,
+            onOpenReader = onOpenReader,
         )
     }
 }
@@ -87,6 +90,7 @@ private fun DetailForm(
     onSetStar: (Boolean) -> Unit,
     onSetArchive: (Boolean) -> Unit,
     onSoftDelete: () -> Unit,
+    onOpenReader: ((BookmarkId) -> Unit)?,
 ) {
     var title by rememberSaveable(bookmark.id.value) { mutableStateOf(bookmark.title) }
     var note by rememberSaveable(bookmark.id.value) { mutableStateOf(bookmark.note.orEmpty()) }
@@ -110,6 +114,14 @@ private fun DetailForm(
         )
         if (message != null) {
             FeedbackBanner(kind = message.kind, message = message.text)
+        }
+
+        if (onOpenReader != null) {
+            AppSecondaryButton(
+                text = "阅读正文",
+                onClick = { onOpenReader(bookmark.id) },
+                modifier = Modifier.testTag("detail.openReader"),
+            )
         }
 
         OutlinedTextField(

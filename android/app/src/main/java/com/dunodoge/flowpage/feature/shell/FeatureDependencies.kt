@@ -7,11 +7,13 @@ import com.dunodoge.flowpage.core.contracts.DetailWriteRepository
 import com.dunodoge.flowpage.core.contracts.IntakeUseCases
 import com.dunodoge.flowpage.core.contracts.LibraryRepository
 import com.dunodoge.flowpage.core.contracts.OrganizerRepository
+import com.dunodoge.flowpage.core.contracts.ReaderRepository
 import com.dunodoge.flowpage.core.contracts.SettingsRepository
 import com.dunodoge.flowpage.core.contracts.SyncEngine
 import com.dunodoge.flowpage.core.intake.IntakePreviewUseCase
 import com.dunodoge.flowpage.core.library.LibraryPagingFeed
 import com.dunodoge.flowpage.core.library.LocalDataModule
+import com.dunodoge.flowpage.core.reader.ArticleFetchUseCase
 import com.dunodoge.flowpage.core.sync.SyncConnectionStore
 import com.dunodoge.flowpage.feature.common.MutableConnectivitySource
 import com.dunodoge.flowpage.feature.permission.PermissionGateway
@@ -76,6 +78,17 @@ class FeatureDependencies(
      * tests where the detail screen is not assembled.
      */
     val detailRepository: DetailWriteRepository? = null,
+    /**
+     * Reader observation + local reading-position surface (tasks 7.2/7.4/7.5). Null in pure in-memory UI
+     * tests: the detail screen then hides the "阅读正文" entry entirely instead of opening a fake reader
+     * (R27 — no placeholder entry).
+     */
+    val readerRepository: ReaderRepository? = null,
+    /**
+     * Reader body-fetch use case (tasks 7.3/7.5). Wired together with [readerRepository]; the fetch
+     * action is only offered when both are present.
+     */
+    val articleFetch: ArticleFetchUseCase? = null,
 ) {
     companion object {
         /** Real assembly: real repositories + the caller-supplied real sync engine. */
@@ -92,6 +105,8 @@ class FeatureDependencies(
             batchRepository: BatchWriteRepository? = null,
             organizerRepository: OrganizerRepository? = null,
             detailRepository: DetailWriteRepository? = null,
+            readerRepository: ReaderRepository? = null,
+            articleFetch: ArticleFetchUseCase? = null,
         ): FeatureDependencies = FeatureDependencies(
             libraryRepository = libraryRepository,
             settingsRepository = settingsRepository,
@@ -111,6 +126,8 @@ class FeatureDependencies(
             // The Room-backed library store also implements the detail write surface; deriving it keeps
             // existing production() callers (real repository) working without an extra argument.
             detailRepository = detailRepository ?: (libraryRepository as? DetailWriteRepository),
+            readerRepository = readerRepository,
+            articleFetch = articleFetch,
         )
     }
 }

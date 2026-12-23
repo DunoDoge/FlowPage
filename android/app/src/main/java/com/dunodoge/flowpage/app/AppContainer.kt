@@ -244,6 +244,8 @@ class AppContainer(application: Application) {
             batchRepository = batchRepository,
             organizerRepository = organizerRepository,
             detailRepository = detailRepository,
+            readerRepository = readerRepository,
+            articleFetch = articleFetch,
         )
     }
 

@@ -103,7 +103,7 @@ import kotlinx.coroutines.launch
 fun CollectionRoute(
     dependencies: FeatureDependencies,
     onOpenIntake: () -> Unit,
-
+    onOpenReader: ((BookmarkId) -> Unit)? = null,
 ) {
     val viewModel: CollectionViewModel = viewModel(
         factory = viewModelFactory {
@@ -402,6 +402,7 @@ fun CollectionRoute(
                     scope.launch { detailMessage = vm.setArchive(archived).toDetailMessage("已更新") }
                 },
                 onSoftDelete = { scope.launch { viewModel.softDeleteSelected() } },
+                onOpenReader = onOpenReader,
             )
         }
     }

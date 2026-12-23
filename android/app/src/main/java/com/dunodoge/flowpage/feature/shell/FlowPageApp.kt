@@ -30,16 +30,20 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
+import androidx.navigation.NavType
+import androidx.navigation.navArgument
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.dunodoge.flowpage.core.model.BookmarkId
 import com.dunodoge.flowpage.core.model.LocalSettings
 import com.dunodoge.flowpage.core.ui.theme.AppTheme
 import com.dunodoge.flowpage.core.ui.theme.FlowPageTheme
 import com.dunodoge.flowpage.feature.collection.CollectionRoute
 import com.dunodoge.flowpage.feature.intake.IntakeLaunch
 import com.dunodoge.flowpage.feature.intake.IntakeRoute
+import com.dunodoge.flowpage.feature.reader.ReaderRoute
 import com.dunodoge.flowpage.feature.settings.SettingsRoute
 import com.dunodoge.flowpage.feature.sync.SyncRoute
 import com.dunodoge.flowpage.feature.tags.TagsRoute
@@ -50,6 +54,11 @@ object Routes {
     const val SYNC = "sync"
     const val SETTINGS = "settings"
     const val INTAKE = "intake"
+
+    /** Reader destination pattern; use [reader] to build a concrete route for one bookmark. */
+    const val READER = "reader/{bookmarkId}"
+
+    fun reader(bookmarkId: BookmarkId): String = "reader/${bookmarkId.value}"
 }
 
 private data class TopLevelDestination(val route: String, val label: String)
@@ -111,10 +120,19 @@ fun FlowPageApp(
             }
         }
 
+        // The reader is a full-screen destination: it hides the floating tab bar so the article is the
+        // only thing on screen (back returns to the collection that opened it).
+        val readerEntry: ((BookmarkId) -> Unit)? =
+            if (dependencies.readerRepository != null && dependencies.articleFetch != null) {
+                { bookmarkId -> navController.navigate(Routes.reader(bookmarkId)) }
+            } else {
+                null
+            }
+
         Scaffold(
             containerColor = AppTheme.colors.surface,
             bottomBar = {
-                if (currentRoute != Routes.INTAKE) {
+                if (currentRoute != Routes.INTAKE && currentRoute != Routes.READER) {
                     AppFloatingTabBar(
                         currentRoute = currentRoute,
                         onSelect = { route -> navController.navigateTopLevel(route) },
@@ -134,6 +152,7 @@ fun FlowPageApp(
                             pendingLaunch = null
                             navController.navigate(Routes.INTAKE)
                         },
+                        onOpenReader = readerEntry,
                     )
                 }
                 composable(Routes.TAGS) {
@@ -151,6 +170,19 @@ fun FlowPageApp(
                 }
                 composable(Routes.SETTINGS) {
                     SettingsRoute(dependencies)
+                }
+                composable(
+                    route = Routes.READER,
+                    arguments = listOf(navArgument("bookmarkId") { type = NavType.StringType }),
+                ) { entry ->
+                    val bookmarkId = entry.arguments?.getString("bookmarkId")?.takeIf { it.isNotBlank() }
+                    if (bookmarkId != null) {
+                        ReaderRoute(
+                            dependencies = dependencies,
+                            bookmarkId = BookmarkId(bookmarkId),
+                            onBack = { navController.popBackStack() },
+                        )
+                    }
                 }
             }
         }
