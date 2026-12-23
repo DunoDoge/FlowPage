@@ -38,6 +38,7 @@ import org.junit.Test
 class DefaultReaderRepositoryTest {
 
     private val bookmark = BookmarkId("b1")
+    private val bookmarkUrl = "https://example.com/article"
 
     private class FakeBookmarkSource(private val flow: MutableStateFlow<BookmarkReadStatus?>) : BookmarkReaderSource {
         override fun observeStatus(bookmarkId: BookmarkId): Flow<BookmarkReadStatus?> = flow
@@ -71,7 +72,9 @@ class DefaultReaderRepositoryTest {
     }
 
     private fun repository(
-        bookmarkFlow: MutableStateFlow<BookmarkReadStatus?> = MutableStateFlow(BookmarkReadStatus(false)),
+        bookmarkFlow: MutableStateFlow<BookmarkReadStatus?> =
+            MutableStateFlow(BookmarkReadStatus(deleted = false, url = bookmarkUrl)),
+        capabilities: ReaderCapabilitySource = ReaderCapabilitySource { false },
         metaFlow: MutableStateFlow<SnapshotMetaStatus> = MutableStateFlow(SnapshotMetaStatus.ABSENT),
         openResult: AppResult<SnapshotHandle> = AppResult.Failure(AppError(AppErrorCode.SNAPSHOT_MISSING)),
         parser: FakeSnapshotParser = FakeSnapshotParser(),
@@ -79,6 +82,7 @@ class DefaultReaderRepositoryTest {
         writer: RecordingWriter = RecordingWriter(),
     ): DefaultReaderRepository = DefaultReaderRepository(
         bookmarkSource = FakeBookmarkSource(bookmarkFlow),
+        capabilities = capabilities,
         snapshotSource = FakeSnapshotSource(metaFlow, openResult),
         parser = parser,
         positionReader = PositionReader { position },
@@ -95,7 +99,7 @@ class DefaultReaderRepositoryTest {
 
     @Test
     fun softDeletedBookmarkIsGone() = runTest {
-        val state = repository(bookmarkFlow = MutableStateFlow(BookmarkReadStatus(deleted = true)))
+        val state = repository(bookmarkFlow = MutableStateFlow(BookmarkReadStatus(deleted = true, url = bookmarkUrl)))
             .observeReader(bookmark).first()
 
         assertTrue(state is ReaderState.Gone)
@@ -249,7 +253,10 @@ class DefaultReaderRepositoryTest {
             }
         }
         val repo = DefaultReaderRepository(
-            bookmarkSource = FakeBookmarkSource(MutableStateFlow(BookmarkReadStatus(false))),
+            bookmarkSource = FakeBookmarkSource(
+                MutableStateFlow(BookmarkReadStatus(deleted = false, url = bookmarkUrl)),
+            ),
+            capabilities = ReaderCapabilitySource { false },
             snapshotSource = FakeSnapshotSource(meta, AppResult.Success(handle())),
             parser = slowParser,
             positionReader = PositionReader { null },
@@ -273,6 +280,34 @@ class DefaultReaderRepositoryTest {
         assertFalse(
             "a cancelled stale parse must never surface Content, got $received",
             received.any { it is ReaderState.Content },
+        )
+    }
+
+    @Test
+    fun noSnapshotOffersFetchOnlyWhenAProviderCoversTheHost() = runTest {
+        val asked = ArrayList<String>()
+        val repo = repository(
+            capabilities = ReaderCapabilitySource { url ->
+                asked.add(url)
+                url == bookmarkUrl
+            },
+        )
+
+        val state = repo.observeReader(bookmark).first() as ReaderState.NoSnapshot
+
+        assertEquals(setOf(ReaderAction.OPEN_ORIGINAL, ReaderAction.FETCH_SNAPSHOT), state.availableActions)
+        assertEquals("the capability question must use the bookmark's own URL", listOf(bookmarkUrl), asked)
+    }
+
+    @Test
+    fun unregisteredHostKeepsNoSnapshotOriginalOnly() = runTest {
+        val state = repository(capabilities = ReaderCapabilitySource { url -> url != bookmarkUrl })
+            .observeReader(bookmark).first() as ReaderState.NoSnapshot
+
+        assertEquals(
+            "an unregistered/unverified host must not offer FETCH_SNAPSHOT (R27)",
+            setOf(ReaderAction.OPEN_ORIGINAL),
+            state.availableActions,
         )
     }
 }

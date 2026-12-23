@@ -23,6 +23,7 @@ import com.dunodoge.flowpage.core.reader.DefaultReaderRepository
 import com.dunodoge.flowpage.core.reader.FileSnapshotParser
 import com.dunodoge.flowpage.core.reader.PositionReader
 import com.dunodoge.flowpage.core.reader.PositionWriter
+import com.dunodoge.flowpage.core.reader.ReaderCapabilitySource
 import com.dunodoge.flowpage.core.reader.SnapshotMetaStatus
 import com.dunodoge.flowpage.core.reader.SnapshotReaderSource
 import com.dunodoge.flowpage.core.reader.SnapshotWireWriter
@@ -68,7 +69,7 @@ class ReadingPositionRoundTripInstrumentedTest {
             bookmarkSource = object : BookmarkReaderSource {
                 override fun observeStatus(bookmarkId: BookmarkId) =
                     database.bookmarkDao().observeById(bookmarkId.value).map { entity ->
-                        entity?.let { BookmarkReadStatus(deleted = it.deletedAt != null) }
+                        entity?.let { BookmarkReadStatus(deleted = it.deletedAt != null, url = it.url) }
                     }
             },
             snapshotSource = object : SnapshotReaderSource {
@@ -84,6 +85,7 @@ class ReadingPositionRoundTripInstrumentedTest {
 
                 override suspend fun open(bookmarkId: BookmarkId) = store.open(bookmarkId)
             },
+            capabilities = ReaderCapabilitySource { false },
             parser = parser,
             positionReader = PositionReader { id -> positions.get(id) },
             positionWriter = PositionWriter { position -> positions.savePosition(position) },

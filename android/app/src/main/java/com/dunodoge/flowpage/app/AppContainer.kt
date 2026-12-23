@@ -30,10 +30,12 @@ import com.dunodoge.flowpage.core.library.CaptureBookmarkStore
 import com.dunodoge.flowpage.core.library.LocalDataModule
 import com.dunodoge.flowpage.core.library.RoomCaptureBookmarkStore
 import com.dunodoge.flowpage.core.model.AppErrorCode
+import com.dunodoge.flowpage.core.model.NormalizedUrl
 import com.dunodoge.flowpage.core.model.WriterId
 import com.dunodoge.flowpage.core.network.HttpTransport
 import com.dunodoge.flowpage.core.network.HttpTransportConfig
 import com.dunodoge.flowpage.core.network.OkHttpTransport
+import com.dunodoge.flowpage.core.reader.ReaderCapabilitySource
 import com.dunodoge.flowpage.core.security.KeystoreCredentialStore
 import com.dunodoge.flowpage.core.sync.DefaultSyncEngine
 import com.dunodoge.flowpage.core.sync.RoomSyncLocalSource
@@ -66,8 +68,32 @@ class AppContainer(application: Application) {
     /** Application context for framework-level assembly (database paths, DataStore, files, etc.). */
     val applicationContext: Context = application.applicationContext
 
-    /** Real local data stack: Room database + library repository + snapshot store + maintenance. */
-    val localData: LocalDataModule by lazy { LocalDataModule.create(applicationContext) }
+    /**
+     * Verified extraction-provider registry (task 4.5). Empty in production until B-05 verifies a
+     * provider for a content-matrix row; an empty registry exposes no extraction (ARTICLE capture is
+     * Unsupported) rather than faking success.
+     */
+    val extractionProviderRegistry: ExtractionProviderRegistry by lazy {
+        ExtractionProviderRegistry(providers = emptyList())
+    }
+
+    /**
+     * Reader body-fetch capability port (task 7.3 / R27): the reader offers FETCH_SNAPSHOT only when the
+     * SAME verified registry used by capture covers the bookmark host. With the production empty registry
+     * every bookmark keeps OPEN_ORIGINAL only, so an unregistered source never shows an extraction entry.
+     */
+    private val readerCapabilitySource: ReaderCapabilitySource by lazy {
+        val registry = extractionProviderRegistry
+        ReaderCapabilitySource { url ->
+            val normalized = runCatching { NormalizedUrl.requireValid(url) }.getOrNull()
+            normalized != null && registry.supports(normalized)
+        }
+    }
+
+    /** Real local data stack: Room database + library repository + snapshot store + reader + maintenance. */
+    val localData: LocalDataModule by lazy {
+        LocalDataModule.create(applicationContext, readerCapabilities = readerCapabilitySource)
+    }
 
     /** Real Room-backed library repository (single owner of the on-device database). */
     val libraryRepository: LibraryRepository by lazy { localData.libraryRepository }
@@ -137,15 +163,6 @@ class AppContainer(application: Application) {
 
     /** Generic page metadata reader (title/description) over [pageFetchTransport]. */
     val pageMetadataFetcher: PageMetadataFetcher by lazy { HttpPageMetadataFetcher(pageFetchTransport) }
-
-    /**
-     * Verified extraction-provider registry (task 4.5). Empty in production until B-05 verifies a
-     * provider for a content-matrix row; an empty registry exposes no extraction (ARTICLE capture is
-     * Unsupported) rather than faking success.
-     */
-    val extractionProviderRegistry: ExtractionProviderRegistry by lazy {
-        ExtractionProviderRegistry(providers = emptyList())
-    }
 
     /** Capture store sharing the local database + snapshot store through the single write coordinator. */
     private val captureBookmarkStore: CaptureBookmarkStore by lazy {

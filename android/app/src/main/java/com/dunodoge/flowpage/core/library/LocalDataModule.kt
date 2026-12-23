@@ -25,6 +25,7 @@ import com.dunodoge.flowpage.core.reader.DefaultReaderRepository
 import com.dunodoge.flowpage.core.reader.FileSnapshotParser
 import com.dunodoge.flowpage.core.reader.PositionReader
 import com.dunodoge.flowpage.core.reader.PositionWriter
+import com.dunodoge.flowpage.core.reader.ReaderCapabilitySource
 import com.dunodoge.flowpage.core.reader.SnapshotMetaStatus
 import com.dunodoge.flowpage.core.reader.SnapshotReaderSource
 import kotlinx.coroutines.CoroutineScope
@@ -34,7 +35,8 @@ import java.util.UUID
 /**
  * Composition-time assembly of the local data stack sharing ONE Room database and files directory:
  * library repository (with snapshot-aware purge), snapshot store, reading positions, reader repository
- * and maintenance. Constructed once in the composition root; UI/tests receive these through DI.
+ * (plus its body-fetch capability port) and maintenance. Constructed once in the
+ * composition root; UI/tests receive these through DI.
  */
 class LocalDataModule private constructor(
     val database: FlowPageDatabase,
@@ -81,6 +83,12 @@ class LocalDataModule private constructor(
             clock: () -> Long = { System.currentTimeMillis() },
             idGenerator: () -> String = { UUID.randomUUID().toString() },
             authorizedConnections: suspend () -> List<ConnectionId> = { emptyList() },
+            /**
+             * Body-fetch capability of the reader (task 7.3 / R27). The default answers false so a stack
+             * assembled without a verified extraction provider offers OPEN_ORIGINAL only — never a fetch
+             * action it cannot honour.
+             */
+            readerCapabilities: ReaderCapabilitySource = ReaderCapabilitySource { false },
         ): LocalDataModule {
             val applicationContext = context.applicationContext
             val database = FlowPageDatabase.create(applicationContext)
@@ -101,6 +109,7 @@ class LocalDataModule private constructor(
             val snapshotParser = FileSnapshotParser(filesDir)
             val readerRepository = DefaultReaderRepository(
                 bookmarkSource = RoomBookmarkReaderSource(database.bookmarkDao()),
+                capabilities = readerCapabilities,
                 snapshotSource = RoomSnapshotReaderSource(database.articleSnapshotMetaDao(), snapshotStore),
                 parser = snapshotParser,
                 positionReader = PositionReader { id -> readingPositions.get(id) },
@@ -130,7 +139,7 @@ private class RoomBookmarkReaderSource(
 
     override fun observeStatus(bookmarkId: BookmarkId) =
         dao.observeById(bookmarkId.value).map { entity ->
-            entity?.let { BookmarkReadStatus(deleted = it.deletedAt != null) }
+            entity?.let { BookmarkReadStatus(deleted = it.deletedAt != null, url = it.url) }
         }
 }
 

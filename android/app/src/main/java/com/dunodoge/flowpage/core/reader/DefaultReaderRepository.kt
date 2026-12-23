@@ -18,12 +18,24 @@ import kotlinx.coroutines.flow.flow
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
-/** Existence view of one bookmark; a null source emission means the row is gone. */
-data class BookmarkReadStatus(val deleted: Boolean)
+/**
+ * Existence view of one bookmark; a null source emission means the row is gone. [url] is the stored
+ * normalized link, needed to decide which body-fetch action is actually available (task 7.3 / R02).
+ */
+data class BookmarkReadStatus(val deleted: Boolean, val url: String)
 
 /** Narrow read port for bookmark existence/deletion state (Room adapter in the composition root). */
 fun interface BookmarkReaderSource {
     fun observeStatus(bookmarkId: BookmarkId): Flow<BookmarkReadStatus?>
+}
+
+/**
+ * Narrow capability port: whether a VERIFIED extraction provider can fetch the body of [url] (task 7.3 /
+ * R02 / R27). Only a verified provider covering the host answers true; an unregistered or unverified
+ * source answers false, so the reader never offers a fetch action it cannot honour.
+ */
+fun interface ReaderCapabilitySource {
+    fun canFetch(url: String): Boolean
 }
 
 /** Snapshot availability of a bookmark, independent of whether the file is readable. */
@@ -56,10 +68,14 @@ fun interface PositionWriter {
  *
  * The repository holds no network or outbox dependency: [savePosition] only forwards to the local
  * [PositionWriter] (R10) and [retrySnapshot] re-opens + re-parses locally, never touching a remote (R11;
- * remote fetch is 7.3).
+ * the actual body fetch is [ArticleFetchUseCase]). [ReaderState.NoSnapshot.availableActions] is derived
+ * per bookmark from [ReaderCapabilitySource]: [ReaderAction.OPEN_ORIGINAL] is always valid (every bookmark
+ * has a URL) while [ReaderAction.FETCH_SNAPSHOT] appears only when a verified provider covers the host,
+ * so an unregistered source never shows an extraction entry (R02 / R27).
  */
 class DefaultReaderRepository(
     private val bookmarkSource: BookmarkReaderSource,
+    private val capabilities: ReaderCapabilitySource,
     private val snapshotSource: SnapshotReaderSource,
     private val parser: SnapshotParser,
     private val positionReader: PositionReader,
@@ -103,18 +119,19 @@ class DefaultReaderRepository(
         meta: SnapshotMetaStatus,
     ): ReaderState {
         if (status == null || status.deleted) return ReaderState.Gone(bookmarkId, generation)
+        val url = status.url
         return when (meta) {
             SnapshotMetaStatus.ABSENT,
             SnapshotMetaStatus.MISSING,
-            -> ReaderState.NoSnapshot(bookmarkId, generation, NO_SNAPSHOT_ACTIONS)
+            -> ReaderState.NoSnapshot(bookmarkId, generation, noSnapshotActions(url))
 
             SnapshotMetaStatus.CORRUPT ->
                 ReaderState.Unavailable(bookmarkId, generation, SnapshotUnavailableReason.CORRUPT)
 
             SnapshotMetaStatus.AVAILABLE -> when (val opened = snapshotSource.open(bookmarkId)) {
-                is AppResult.Failure -> unavailableFor(bookmarkId, generation, opened.error.code)
+                is AppResult.Failure -> unavailableFor(bookmarkId, generation, opened.error.code, url)
                 is AppResult.Success -> when (val parsed = parser.parse(opened.value)) {
-                    is AppResult.Failure -> unavailableFor(bookmarkId, generation, parsed.error.code)
+                    is AppResult.Failure -> unavailableFor(bookmarkId, generation, parsed.error.code, url)
                     is AppResult.Success -> ReaderState.Content(
                         bookmarkId = bookmarkId,
                         generation = generation,
@@ -127,10 +144,15 @@ class DefaultReaderRepository(
     }
 
     /** Maps a snapshot open/parse error into the reader state matrix (missing → empty, else unavailable). */
-    private fun unavailableFor(bookmarkId: BookmarkId, generation: Long, code: AppErrorCode): ReaderState =
+    private fun unavailableFor(
+        bookmarkId: BookmarkId,
+        generation: Long,
+        code: AppErrorCode,
+        url: String,
+    ): ReaderState =
         when (code) {
             AppErrorCode.SNAPSHOT_MISSING ->
-                ReaderState.NoSnapshot(bookmarkId, generation, NO_SNAPSHOT_ACTIONS)
+                ReaderState.NoSnapshot(bookmarkId, generation, noSnapshotActions(url))
 
             AppErrorCode.UNSUPPORTED_SCHEMA ->
                 ReaderState.Unavailable(bookmarkId, generation, SnapshotUnavailableReason.UNSUPPORTED_SCHEMA)
@@ -138,9 +160,11 @@ class DefaultReaderRepository(
             else -> ReaderState.Unavailable(bookmarkId, generation, SnapshotUnavailableReason.CORRUPT)
         }
 
-    private companion object {
-        // No extraction provider is registered in 7.2, so only the always-valid original-page action is
-        // offered on an empty-snapshot bookmark; FETCH_SNAPSHOT is added once providers exist (7.3).
-        val NO_SNAPSHOT_ACTIONS: Set<ReaderAction> = setOf(ReaderAction.OPEN_ORIGINAL)
-    }
+    /** Empty-body actions for [url]: original page always, fetch only where a verified provider exists. */
+    private fun noSnapshotActions(url: String): Set<ReaderAction> =
+        if (capabilities.canFetch(url)) {
+            setOf(ReaderAction.OPEN_ORIGINAL, ReaderAction.FETCH_SNAPSHOT)
+        } else {
+            setOf(ReaderAction.OPEN_ORIGINAL)
+        }
 }
