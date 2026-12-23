@@ -73,4 +73,6 @@ fake 不伪造生产结果为成功：`failBookmark`/`failNext` 失败原样返�
 - **确认前零写入**：`Idle/Loading/Preview/Empty/Error` 均不写库；只有 `Confirming` 的逐项事务落库。
 - **计数守恒**：`Result` 的分项由 per-itemKey 状态 map 汇总（NEW+MERGED+EXISTING+SKIPPED+INVALID+FAILED == total）；retry 仅更新失败项状态，成功项 replay 原状态，不重复计数。
 - **文案不泄露**：仅按封闭 `ImportFailure`/`AppErrorCode` 派生可读文案，不含异常/URL。
-- **主线程不做 IO**：`ContentResolver` 查询与文件解析在 IO/work dispatcher，`ImportSourceHolder` 一次性消费后 clear。- **宿主**：导入 sheet 仅存在于设置页上下文（`SettingsRoute` 持有 `showImportSheet`/`importSession`）；系统入口 `MainActivity → FlowPageApp` 先将导航切到 `Routes.SETTINGS` 再把待处理 `ImportLaunch` 交给 `SettingsRoute` 打开 sheet，冷/热启动均可到达。
+- **主线程不做 IO**：`ContentResolver` 查询与文件解析在 IO/work dispatcher，`ImportSourceHolder` 一次性消费后 clear。
+- **宿主**：导入 sheet 仅存在于设置页上下文（`SettingsRoute` 持有 `showImportSheet`/`importSession`）；系统入口 `MainActivity → FlowPageApp` 先将导航切到 `Routes.SETTINGS` 再把待处理 `ImportLaunch` 交给 `SettingsRoute` 打开 sheet，冷/热启动均可到达。
+- **确认中不可下滑关闭**：`Confirming` 态 `confirmValueChange` 阻止 `SheetValue.Hidden` 且 `onDismissRequest` 忽略关闭，避免“视觉关闭但后台无 UI 继续写”；`ImportViewModel` 持有 `confirmJob`，`cancelConfirm()` 与 `onCleared()` 会取消该 job。仅 `Idle/Preview/Result` 关闭才等价取消（确认前零写入）。
