@@ -1,0 +1,277 @@
+package com.dunodoge.flowpage.feature.reader.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.dunodoge.flowpage.core.model.ArticleBlock
+import com.dunodoge.flowpage.core.model.ImageContent
+import com.dunodoge.flowpage.core.model.TextContent
+import com.dunodoge.flowpage.core.ui.theme.AppTheme
+
+/**
+ * Block renderers for the reader (task 7.4 / design D14 / R01 / R06 / R17).
+ *
+ * Every block is its own composable rendered inside the caller's `LazyColumn`, so no single oversized
+ * `Text` is built and nothing is truncated to a preview length. Text blocks wrap their text in a
+ * [SelectionContainer]; media blocks ([ImageBlock] / [VideoBlock]) contain no selectable text and expose
+ * NO open/play/viewer action (§8 owns those) — they only show the information already in the snapshot
+ * (alt text, platform, title, duration) with a stable placeholder (R17 / R27).
+ */
+@Composable
+fun ReaderBlock(
+    block: ArticleBlock,
+    modifier: Modifier = Modifier,
+) {
+    when (block) {
+        is ArticleBlock.Heading -> HeadingBlock(block, modifier)
+        is ArticleBlock.Paragraph -> ParagraphBlock(block, modifier)
+        is ArticleBlock.ListBlock -> ListBlockView(block, modifier)
+        is ArticleBlock.Quote -> QuoteBlock(block, modifier)
+        is ArticleBlock.Image -> ImageBlock(block, modifier)
+        is ArticleBlock.Video -> VideoBlock(block, modifier)
+        is ArticleBlock.Unknown -> UnknownBlock(block, modifier)
+    }
+}
+
+@Composable
+private fun HeadingBlock(block: ArticleBlock.Heading, modifier: Modifier) {
+    SelectableText(
+        content = block.content,
+        style = headingStyle(block.level),
+        color = AppTheme.colors.contentPrimary,
+        modifier = modifier.testTag("reader.block.${block.blockKey}"),
+    )
+}
+
+@Composable
+private fun ParagraphBlock(block: ArticleBlock.Paragraph, modifier: Modifier) {
+    SelectableText(
+        content = block.content,
+        style = AppTheme.typography.bodyLarge,
+        color = AppTheme.colors.contentPrimary,
+        modifier = modifier.testTag("reader.block.${block.blockKey}"),
+    )
+}
+
+@Composable
+private fun ListBlockView(block: ArticleBlock.ListBlock, modifier: Modifier) {
+    SelectionContainer {
+        Column(
+            modifier = modifier.testTag("reader.block.${block.blockKey}"),
+            verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.xs),
+        ) {
+            block.items.forEachIndexed { index, item ->
+                Row {
+                    Text(
+                        text = if (block.ordered) "${index + 1}." else "•",
+                        style = AppTheme.typography.bodyLarge,
+                        color = AppTheme.colors.contentSecondary,
+                        modifier = Modifier.width(24.dp),
+                    )
+                    Text(
+                        text = annotated(item),
+                        style = AppTheme.typography.bodyLarge,
+                        color = AppTheme.colors.contentPrimary,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuoteBlock(block: ArticleBlock.Quote, modifier: Modifier) {
+    Row(
+        modifier = modifier.height(IntrinsicSize.Min).testTag("reader.block.${block.blockKey}"),
+        horizontalArrangement = Arrangement.spacedBy(AppTheme.spacing.md),
+    ) {
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .fillMaxHeight()
+                .background(AppTheme.colors.border),
+        )
+        SelectionContainer {
+            Text(
+                text = annotated(block.content),
+                style = AppTheme.typography.bodyLarge.copy(fontStyle = FontStyle.Italic),
+                color = AppTheme.colors.contentSecondary,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ImageBlock(block: ArticleBlock.Image, modifier: Modifier) {
+    val image = block.image
+    val ratio = aspectRatioOf(image)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .aspectRatio(ratio)
+            .clip(AppTheme.shapes.medium)
+            .background(AppTheme.colors.surfaceAlt)
+            .border(1.dp, AppTheme.colors.border, AppTheme.shapes.medium)
+            .testTag("reader.image.${block.blockKey}"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = image.altText?.takeIf { it.isNotBlank() } ?: "图片",
+            style = AppTheme.typography.labelSmall,
+            color = AppTheme.colors.contentMuted,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(AppTheme.spacing.md),
+        )
+    }
+}
+
+@Composable
+private fun VideoBlock(block: ArticleBlock.Video, modifier: Modifier) {
+    val video = block.video
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(AppTheme.shapes.medium)
+            .background(AppTheme.colors.surfaceAlt)
+            .testTag("reader.video.${block.blockKey}"),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .background(AppTheme.colors.border),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "视频封面",
+                style = AppTheme.typography.labelSmall,
+                color = AppTheme.colors.contentMuted,
+            )
+        }
+        Column(
+            modifier = Modifier.padding(AppTheme.spacing.md),
+            verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.xs),
+        ) {
+            video.platform?.takeIf { it.isNotBlank() }?.let {
+                Text(it, style = AppTheme.typography.labelSmall, color = AppTheme.colors.contentSecondary)
+            }
+            video.title?.takeIf { it.isNotBlank() }?.let {
+                Text(
+                    text = it,
+                    style = AppTheme.typography.bodyMedium,
+                    color = AppTheme.colors.contentPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            video.durationText?.takeIf { it.isNotBlank() }?.let {
+                Text(it, style = AppTheme.typography.labelSmall, color = AppTheme.colors.contentMuted)
+            }
+        }
+    }
+}
+
+@Composable
+private fun UnknownBlock(block: ArticleBlock.Unknown, modifier: Modifier) {
+    val fallback = block.fallbackText?.takeIf { it.isNotBlank() } ?: return
+    SelectableText(
+        content = TextContent(fallback),
+        style = AppTheme.typography.bodyMedium,
+        color = AppTheme.colors.contentSecondary,
+        modifier = modifier.testTag("reader.block.${block.blockKey}"),
+    )
+}
+
+@Composable
+private fun SelectableText(
+    content: TextContent,
+    style: TextStyle,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    SelectionContainer {
+        Text(
+            text = annotated(content),
+            style = style,
+            color = color,
+            modifier = modifier,
+        )
+    }
+}
+
+/**
+ * Builds an [AnnotatedString] that carries the block's link intervals as styled spans plus a `reader-link`
+ * annotation holding the target. §8 wires the actual open action; here no click is attached so the reader
+ * never shows a fake link button (R27).
+ */
+@Composable
+private fun annotated(content: TextContent): AnnotatedString {
+    val linkColor = AppTheme.colors.actionPrimary
+    return remember(content, linkColor) {
+        buildAnnotatedString {
+            append(content.text)
+            content.validLinks().forEach { link ->
+                addStyle(
+                    SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline),
+                    link.start,
+                    link.endExclusive,
+                )
+                addStringAnnotation(
+                    tag = "reader-link",
+                    annotation = link.target,
+                    start = link.start,
+                    end = link.endExclusive,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun headingStyle(level: Int): TextStyle = when {
+    level <= 1 -> AppTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+    level == 2 -> AppTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold)
+    else -> AppTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+}
+
+/** Stable aspect ratio for an image placeholder: real dimensions when known, else 16:9. */
+private fun aspectRatioOf(image: ImageContent): Float {
+    val width = image.width
+    val height = image.height
+    return if (width != null && height != null && width > 0 && height > 0) {
+        width.toFloat() / height.toFloat()
+    } else {
+        16f / 9f
+    }
+}
