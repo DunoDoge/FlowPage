@@ -52,7 +52,11 @@ class PreferencesSettingsRepository(
     }
 
     override suspend fun updateReading(settings: ReadingSettings): AppResult<Unit> = write { preferences ->
-        preferences[SettingsPreferencesMapper.LOAD_IMAGES] = settings.loadImages
+        val clamped = settings.clamped()
+        preferences[SettingsPreferencesMapper.FONT_SCALE] = clamped.fontScale
+        preferences[SettingsPreferencesMapper.LINE_SPACING] = clamped.lineSpacing
+        preferences[SettingsPreferencesMapper.READER_THEME] = clamped.theme.name
+        preferences[SettingsPreferencesMapper.LOAD_IMAGES] = clamped.loadImages
     }
 
     override suspend fun setMetadataSyncAuthorized(

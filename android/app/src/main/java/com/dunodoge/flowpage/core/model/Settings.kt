@@ -31,10 +31,45 @@ enum class SortOrder {
     DOMAIN,
 }
 
-/** Reading preference; image loading defaults to on, as approved for the reading experience. */
+/** Reading theme: an in-article palette independent of the app's light/dark display theme. */
+enum class ReaderTheme {
+    LIGHT,
+    SEPIA,
+    DARK,
+}
+
+/**
+ * Reading preference (design 4.2 / R07). Every field is a display-only, local-only preference: it is
+ * persisted on this device, applies immediately, survives restarts, and NEVER changes the snapshot body,
+ * the URL, or any synced record. [loadImages] still defaults to on, as approved for the reading
+ * experience. Values are clamped to the supported ranges by [clamped] so a corrupt stored value cannot
+ * break layout.
+ */
 data class ReadingSettings(
+    val fontScale: Float = DEFAULT_FONT_SCALE,
+    val lineSpacing: Float = DEFAULT_LINE_SPACING,
+    val theme: ReaderTheme = ReaderTheme.LIGHT,
     val loadImages: Boolean = true,
-)
+) {
+
+    /** Same preferences with numeric ranges clamped to the supported scale. */
+    fun clamped(): ReadingSettings = copy(
+        fontScale = fontScale.coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE),
+        lineSpacing = lineSpacing.coerceIn(MIN_LINE_SPACING, MAX_LINE_SPACING),
+    )
+
+    companion object {
+        const val DEFAULT_FONT_SCALE: Float = 1.0f
+        const val MIN_FONT_SCALE: Float = 0.8f
+        const val MAX_FONT_SCALE: Float = 2.0f
+        const val FONT_SCALE_STEP: Float = 0.1f
+
+        const val DEFAULT_LINE_SPACING: Float = 1.0f
+        const val MIN_LINE_SPACING: Float = 1.0f
+        const val MAX_LINE_SPACING: Float = 2.0f
+        const val LINE_SPACING_STEP: Float = 0.1f
+    }
+}
 
 /**
  * Per-connection sync authorization. Metadata sync authorization is per connection; snapshot sync is

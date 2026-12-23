@@ -68,7 +68,10 @@ class SettingsViewModel(
     }
 
     suspend fun setLoadImages(enabled: Boolean) {
-        apply(repository.updateReading(ReadingSettings(loadImages = enabled)))
+        // Preserve the other reading preferences (font scale / line spacing / theme) when only the
+        // image switch changes; a partial ReadingSettings would otherwise reset them to defaults.
+        val current = settings.value?.reading ?: ReadingSettings()
+        apply(repository.updateReading(current.copy(loadImages = enabled)))
     }
 
     suspend fun recheckSnapshot(bookmarkId: BookmarkId) {
