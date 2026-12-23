@@ -38,7 +38,7 @@
 | `:app:lintDebug` | **0 errors / 18 warnings**（均既有依赖/Manifest 类；transfer 新代码 0 告警） |
 | `:app:assembleDebug` / `:app:assembleAndroidTest` | **BUILD SUCCESSFUL** |
 | 设备 connected（Pixel_Tablet API36）定向 instrumented | **27 tests / 0 失败**（ImportScreenTest Compose + ImportCommitCoordinatorInstrumentedTest + JsonBookmarkParserInstrumentedTest） |
-| 平台中立 grep（`HarmonyOS\|ArkTS\|...\|Ability`） | **CLEAN**（android 目录） |
+| 平台中立禁用词 grep 自检 | **CLEAN**（android 目录，无跨平台术语） |
 
 ### 设备端到端（真实 HTML，Pixel_Tablet 冷启动）
 导入文件：`bookmarks_test.html`（Netscape 书签，3 层文件夹：Bookmarks bar〔PERSONAL_TOOLBAR_FOLDER=true〕/ Dev / Deep；4 条书签含 ADD_DATE）。

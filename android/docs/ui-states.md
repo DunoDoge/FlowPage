@@ -55,10 +55,9 @@ fake 不伪造生产结果为成功：`failBookmark`/`failNext` 失败原样返�
 ## 6. 验证
 
 `./gradlew :app:testDebugUnitTest :app:assembleDebug :app:lintDebug`。
-## 7. 导入页多态状态（9.5/9.6）
+## 7. 导入页多态状态（9.5/9.6，设置页内 ModalSheet 承载）
 
-导入页（`feature/transfer/ImportScreen.kt` + `ImportViewModel.kt`）用一个封闭的 `ImportUiState`
-（`feature/transfer/ImportUiState.kt`）表达各阶段，UDF 单一状态源：
+导入不再有独立全屏路由：由 `feature/transfer/ImportScreen.kt` 的 `ImportSheetHost` 作为**设置页上下文内的底部 `ModalBottomSheet`**（`skipPartiallyExpanded=true`、全屏可滚动、`testTag=import.sheet`）承载 `ImportViewModel`、SAF `OpenDocument` 选择器与无状态 `ImportScreen`。设置页按钮与系统打开方式/文件分享（先切 SETTINGS pane 再打开、带 `initialUri`，类似 pendingImportHtml 模式）拉起同一 sheet；关闭 sheet 即取消（零写入）。各阶段用封闭的 `ImportUiState`（`feature/transfer/ImportUiState.kt`）表达，UDF 单一状态源：
 
 | 状态 | 触发条件 | 展示 / 可执行动作 |
 |---|---|---|
@@ -74,4 +73,4 @@ fake 不伪造生产结果为成功：`failBookmark`/`failNext` 失败原样返�
 - **确认前零写入**：`Idle/Loading/Preview/Empty/Error` 均不写库；只有 `Confirming` 的逐项事务落库。
 - **计数守恒**：`Result` 的分项由 per-itemKey 状态 map 汇总（NEW+MERGED+EXISTING+SKIPPED+INVALID+FAILED == total）；retry 仅更新失败项状态，成功项 replay 原状态，不重复计数。
 - **文案不泄露**：仅按封闭 `ImportFailure`/`AppErrorCode` 派生可读文案，不含异常/URL。
-- **主线程不做 IO**：`ContentResolver` 查询与文件解析在 IO/work dispatcher，`ImportSourceHolder` 一次性消费后 clear。
+- **主线程不做 IO**：`ContentResolver` 查询与文件解析在 IO/work dispatcher，`ImportSourceHolder` 一次性消费后 clear。- **宿主**：导入 sheet 仅存在于设置页上下文（`SettingsRoute` 持有 `showImportSheet`/`importSession`）；系统入口 `MainActivity → FlowPageApp` 先将导航切到 `Routes.SETTINGS` 再把待处理 `ImportLaunch` 交给 `SettingsRoute` 打开 sheet，冷/热启动均可到达。
