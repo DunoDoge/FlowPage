@@ -2,15 +2,22 @@ package com.dunodoge.flowpage.feature.settings
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.dunodoge.flowpage.core.model.BookmarkId
+import com.dunodoge.flowpage.core.model.ConnectionId
 import com.dunodoge.flowpage.core.model.LocalSettings
+import com.dunodoge.flowpage.core.model.ReaderTheme
+import com.dunodoge.flowpage.core.model.ReadingSettings
 import com.dunodoge.flowpage.core.ui.theme.FlowPageTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
-/** Compose UI coverage for the settings snapshot-status + cache-cleanup surface (task 8.3). */
+/** Compose UI coverage for the settings snapshot-status / cache-cleanup and reading/sync surfaces. */
 class SettingsScreenTest {
 
     @get:Rule
@@ -41,5 +48,62 @@ class SettingsScreenTest {
         composeRule.onNodeWithText("清理缓存").performClick()
         composeRule.onNodeWithText("将删除未被引用的临时/孤儿快照文件。收藏、设置、快照、阅读位置与墓碑都会保留。")
             .assertIsDisplayed()
+    }
+
+    @Test
+    fun readingControlsAndPerConnectionSwitchesInvokeCallbacksIndependently() {
+        var fontScale: Float? = null
+        var theme: ReaderTheme? = null
+        var metadataEnabled: Boolean? = null
+        var snapshotEnabled: Boolean? = null
+        val connection = ConnectionId("c1")
+
+        composeRule.setContent {
+            FlowPageTheme {
+                SettingsScreen(
+                    settings = LocalSettings(
+                        reading = ReadingSettings(
+                            fontScale = 1.0f,
+                            lineSpacing = 1.0f,
+                            theme = ReaderTheme.LIGHT,
+                        ),
+                    ),
+                    message = null,
+                    snapshotIssues = emptyList(),
+                    onDarkThemeChange = {},
+                    onSortChange = {},
+                    onLoadImagesChange = {},
+                    onRecheckSnapshot = {},
+                    onClearCache = {},
+                    connectionConfigs = listOf(
+                        ConnectionSyncConfig(connection, "示例连接", false, false),
+                    ),
+                    onFontScaleChange = { fontScale = it },
+                    onReaderThemeChange = { theme = it },
+                    onMetadataSyncAuthorizedChange = { _, enabled -> metadataEnabled = enabled },
+                    onSnapshotSyncEnabledChange = { _, enabled -> snapshotEnabled = enabled },
+                )
+            }
+        }
+
+        // Current values are shown; the stepper container carries a stable test tag with a 48dp target.
+        composeRule.onNodeWithTag("settings_font_scale").assertIsDisplayed()
+        composeRule.onNodeWithText("100%").assertIsDisplayed()
+        composeRule.onNodeWithText("1.0 倍").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("字体大小 增大").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("settings_font_scale_increase").performClick()
+        assertEquals(1.1f, fontScale!!, 0.001f)
+
+        composeRule.onNodeWithTag("settings_reader_theme_SEPIA").performClick()
+        assertEquals(ReaderTheme.SEPIA, theme)
+
+        // Two independent switches per connection: toggling one never echoes the other.
+        composeRule.onNodeWithTag("settings_conn_c1_metadata").performClick()
+        assertTrue(metadataEnabled == true)
+        assertEquals(null, snapshotEnabled)
+
+        composeRule.onNodeWithTag("settings_conn_c1_snapshot").performClick()
+        assertTrue(snapshotEnabled == true)
     }
 }
