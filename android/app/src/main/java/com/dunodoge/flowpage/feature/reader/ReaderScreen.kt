@@ -2,6 +2,7 @@ package com.dunodoge.flowpage.feature.reader
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -23,6 +25,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import com.dunodoge.flowpage.core.contracts.ReaderAction
 import com.dunodoge.flowpage.core.contracts.ReaderState
@@ -33,7 +36,6 @@ import com.dunodoge.flowpage.core.ui.component.AppPrimaryButton
 import com.dunodoge.flowpage.core.ui.component.AppSecondaryButton
 import com.dunodoge.flowpage.core.ui.component.AppTextButton
 import com.dunodoge.flowpage.core.ui.component.FeedbackBanner
-import com.dunodoge.flowpage.core.ui.component.LoadingState
 import com.dunodoge.flowpage.core.ui.theme.AppTheme
 import com.dunodoge.flowpage.core.ui.theme.FeedbackKind
 import com.dunodoge.flowpage.feature.reader.components.ReaderBlock
@@ -80,7 +82,6 @@ fun ReaderScreen(
         Column(
             modifier = modifier
                 .fillMaxSize()
-                .background(palette.background)
                 .testTag("reader.screen"),
         ) {
             ReaderTopBar(
@@ -115,30 +116,39 @@ fun ReaderScreen(
                 )
             }
 
-            when (state) {
-                is ReaderState.Loading -> LoadingState(message = "正在打开正文…")
-                is ReaderState.Content -> ReaderContent(
-                    content = state,
-                    metrics = metrics,
-                    restore = restore,
-                    onFirstVisibleIndex = onFirstVisibleIndex,
-                )
+            // The reading theme paints the article area only; the top bar / banners stay on the app
+            // chrome so their controls remain readable in every reading theme (including dark).
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .background(palette.background),
+            ) {
+                when (state) {
+                    is ReaderState.Loading -> ReaderLoading(message = "正在打开正文…")
+                    is ReaderState.Content -> ReaderContent(
+                        content = state,
+                        metrics = metrics,
+                        restore = restore,
+                        onFirstVisibleIndex = onFirstVisibleIndex,
+                    )
 
-                is ReaderState.NoSnapshot -> NoSnapshotView(
-                    state = state,
-                    fetching = fetching,
-                    onFetchArticle = onFetchArticle,
-                    onOpenOriginal = onOpenOriginal,
-                )
+                    is ReaderState.NoSnapshot -> NoSnapshotView(
+                        state = state,
+                        fetching = fetching,
+                        onFetchArticle = onFetchArticle,
+                        onOpenOriginal = onOpenOriginal,
+                    )
 
-                is ReaderState.Unavailable -> UnavailableView(
-                    state = state,
-                    fetching = fetching,
-                    onRetrySnapshot = onRetrySnapshot,
-                    onOpenOriginal = onOpenOriginal,
-                )
+                    is ReaderState.Unavailable -> UnavailableView(
+                        state = state,
+                        fetching = fetching,
+                        onRetrySnapshot = onRetrySnapshot,
+                        onOpenOriginal = onOpenOriginal,
+                    )
 
-                is ReaderState.Gone -> Unit
+                    is ReaderState.Gone -> Unit
+                }
             }
         }
     }
@@ -315,6 +325,27 @@ private fun UnavailableView(
                 modifier = Modifier.testTag("reader.openOriginal"),
             )
         }
+    }
+}
+
+@Composable
+private fun ReaderLoading(message: String) {
+    val palette = LocalReaderPalette.current
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(AppTheme.spacing.xl)
+            .testTag("reader.loading"),
+        verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.md, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        CircularProgressIndicator(color = palette.contentSecondary)
+        Text(
+            text = message,
+            style = AppTheme.typography.bodyMedium,
+            color = palette.contentSecondary,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
