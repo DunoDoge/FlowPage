@@ -86,6 +86,8 @@ class AppContainer(application: Application) {
     private val readerCapabilitySource: ReaderCapabilitySource by lazy {
         val registry = extractionProviderRegistry
         ReaderCapabilitySource { url ->
+            // A stored link that no longer parses cannot be fetched; answer false instead of throwing
+            // inside the reader's state resolution.
             val normalized = runCatching { NormalizedUrl.requireValid(url) }.getOrNull()
             normalized != null && registry.supports(normalized)
         }
