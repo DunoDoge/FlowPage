@@ -26,7 +26,7 @@
 | `VersionStamp` | `data class` `Comparable` | 不可变版本戳；全序 `modifiedAt → rev → writerId`；`modifiedAt/rev` 非负 |
 | `NormalizedUrl` | `@JvmInline value class`（私有构造 + `requireValid`） | 规范化链接边界类型；仅接受绝对 http(s)、无首尾空白；唯一规范化入口 `LinkNormalizer`（后续实现） |
 | `NameKey` | `object` | Folder/Tag nameKey 规范化唯一入口：trim + 空白折叠 + Unicode case fold 子集（`lowercase(Locale.ROOT)` + ß/连字/词尾 sigma） |
-| `AppErrorCode` | `enum`（18 码封闭集） | 领域/快照/同步共用错误类别（见 [error-model.md](error-model.md)） |
+| `AppErrorCode` | `enum`（23 码封闭集） | 领域/快照/同步共用错误类别（见 [error-model.md](error-model.md)）；9.x 转移导入新增 `IMPORT_UNSUPPORTED`/`IMPORT_TOO_LARGE`/`IMPORT_EMPTY`/`IMPORT_STRUCTURE_INVALID`/`IMPORT_ITEM_INVALID` |
 | `Retention` | `object` | 软删保留常量（`SOFT_DELETE_RETENTION_DAYS=30` 及毫秒） |
 
 ### 2.2 `core/model` — 领域实体
@@ -244,7 +244,7 @@
 
 ### 8.5 关键决策与理由
 
-1. **不新增 `AppErrorCode` / `OperationKind` 值**：阅读/媒体/转移的错误与结果改用契约内封闭类型表达（`SnapshotUnavailableReason` / `MediaErrorKind` / `ExternalOpenOutcome` / `ImportRejection` / `ImportItemStatus` / `ExportOutcome` / `DataWipeOutcome`），仅通用失败复用既有 `AppErrorCode`。**foundation 封闭集与 `ContractBaselineTest` 保持不变**。
+1. **不新增 `AppErrorCode` / `OperationKind` 值**：阅读/媒体/转移的错误与结果改用契约内封闭类型表达（`SnapshotUnavailableReason` / `MediaErrorKind` / `ExternalOpenOutcome` / `ImportRejection` / `ImportItemStatus` / `ExportOutcome` / `DataWipeOutcome`），仅通用失败复用既有 `AppErrorCode`。**foundation 封闭集与 `ContractBaselineTest` 保持不变**。**例外（经架构 Owner 批准，2026-12-23）**：9.x 转移导入的分类需要独立错误码以区分空态 / 超限 / 不支持的版本 / 坏结构，`AppErrorCode` 新增 `IMPORT_UNSUPPORTED` / `IMPORT_TOO_LARGE` / `IMPORT_EMPTY` / `IMPORT_STRUCTURE_INVALID` / `IMPORT_ITEM_INVALID` 五码，并由 `ContractBaselineTest` 同步期望集；其余封闭集保持不变。
 2. **`SnapshotDocument` 置于 `core/model`**：与既有 `ArticleSnapshotMeta` 同层（纯 Kotlin，无 Android 依赖）；完整性在类型构造上强制（`contentHash` 非空、`schemaVersion>0`），不完整/截断不产出本类型（走 `ReaderState.Unavailable`）。
 3. **未验证外部目标无动作（N）**：`ExternalContentTarget.NoVerifiedAction` + `ExternalTargetPolicy.isActionable=false` 在类型层表达；导航器对其恒返回 `Unsupported`。
 4. **文件 DTO 与远端 wire DTO 分离**：Transfer 模型不引用 `SyncEnvelope`/`BookmarkPayload`/`FolderPayload`/`TagPayload`（`TransferContractsTest.fileDtosAreSeparateFromRemoteWireDtos` 反射断言）。
