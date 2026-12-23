@@ -32,9 +32,11 @@ import com.dunodoge.flowpage.core.library.CaptureBookmarkStore
 import com.dunodoge.flowpage.core.library.LocalDataModule
 import com.dunodoge.flowpage.core.library.RoomCaptureBookmarkStore
 import com.dunodoge.flowpage.core.media.AndroidExternalLauncher
+import com.dunodoge.flowpage.core.media.AndroidSchemeLauncher
 import com.dunodoge.flowpage.core.media.CoilImageRepository
 import com.dunodoge.flowpage.core.media.CoilReaderImageLoader
 import com.dunodoge.flowpage.core.media.DefaultExternalContentNavigator
+import com.dunodoge.flowpage.core.media.MediaSessionController
 import com.dunodoge.flowpage.core.media.createReaderImageLoader
 import com.dunodoge.flowpage.core.model.AppErrorCode
 import com.dunodoge.flowpage.core.model.NormalizedUrl
@@ -219,6 +221,14 @@ class AppContainer(application: Application) {
         DefaultExternalContentNavigator(AndroidExternalLauncher(applicationContext))
     }
 
+    /** Single-instance media lifecycle manager shared by every reader route (tasks 8.3 / R20 / R21). */
+    val mediaSessionController: MediaSessionController by lazy { MediaSessionController() }
+
+    /** Confirmed non-HTTP scheme delivery (task 8.5 / R23). */
+    private val schemeLauncher: com.dunodoge.flowpage.core.media.SchemeLauncher by lazy {
+        AndroidSchemeLauncher(applicationContext)
+    }
+
     val imageRepository: ImageRepository by lazy {
         CoilImageRepository(
             loader = CoilReaderImageLoader(
@@ -281,6 +291,8 @@ class AppContainer(application: Application) {
             articleFetch = articleFetch,
             imageRepository = imageRepository,
             externalNavigator = externalNavigator,
+            mediaSessionController = mediaSessionController,
+            schemeLauncher = schemeLauncher,
         )
     }
 

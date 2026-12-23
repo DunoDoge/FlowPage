@@ -29,6 +29,8 @@ import com.dunodoge.flowpage.core.model.ArticleBlock
 import com.dunodoge.flowpage.core.model.Bookmark
 import com.dunodoge.flowpage.core.model.BookmarkId
 import com.dunodoge.flowpage.core.model.ImageId
+import com.dunodoge.flowpage.feature.reader.external.ExternalContentRoute
+import com.dunodoge.flowpage.feature.reader.external.rememberExternalContentViewModel
 import com.dunodoge.flowpage.feature.reader.viewer.ImageViewerRoute
 import com.dunodoge.flowpage.feature.reader.viewer.ImageViewerViewModel
 import com.dunodoge.flowpage.feature.shell.FeatureDependencies
@@ -136,6 +138,7 @@ fun ReaderRoute(
             ?: emptyList()
     }
     var viewerImageId by remember(bookmarkId) { mutableStateOf<ImageId?>(null) }
+    val externalViewModel = rememberExternalContentViewModel(dependencies)
 
     // The viewer is an overlay SIBLING of the reader, so the reader stays composed underneath and closing
     // the viewer restores the exact reading anchor without a rebuild (task 8.4 / R16).
@@ -156,6 +159,8 @@ fun ReaderRoute(
             onFirstVisibleIndex = viewModel::onFirstVisibleIndex,
             imageRepository = dependencies.imageRepository,
             onOpenImage = { imageId -> viewerImageId = imageId },
+            onOpenVideo = externalViewModel::openVideo,
+            onOpenLink = externalViewModel::openLink,
         )
 
         val startImageId = viewerImageId
@@ -168,5 +173,13 @@ fun ReaderRoute(
                 onClose = { viewerImageId = null },
             )
         }
+
+        // Temporary external layer (video / body link / scheme confirmation) stacked above the reader; it
+        // renders nothing while idle, so it costs nothing until a video or link is opened (task 8.5).
+        ExternalContentRoute(
+            dependencies = dependencies,
+            viewModel = externalViewModel,
+            onClose = { externalViewModel.closeLayer() },
+        )
     }
 }

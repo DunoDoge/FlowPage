@@ -38,6 +38,7 @@ import com.dunodoge.flowpage.core.media.ReaderVisibilityTracker
 import com.dunodoge.flowpage.core.model.ArticleText
 import com.dunodoge.flowpage.core.model.ImageId
 import com.dunodoge.flowpage.core.model.ReadingSettings
+import com.dunodoge.flowpage.core.model.VideoContent
 import com.dunodoge.flowpage.core.ui.component.AppPrimaryButton
 import com.dunodoge.flowpage.core.ui.component.AppSecondaryButton
 import com.dunodoge.flowpage.core.ui.component.AppTextButton
@@ -78,6 +79,8 @@ fun ReaderScreen(
     onFirstVisibleIndex: (Int, Int) -> Unit = { _, _ -> },
     imageRepository: ImageRepository? = null,
     onOpenImage: (ImageId) -> Unit = {},
+    onOpenVideo: (VideoContent) -> Unit = {},
+    onOpenLink: (String) -> Unit = {},
 ) {
     val palette = paletteFor(reading.theme)
     val metrics = ReaderTextMetrics.of(reading)
@@ -145,6 +148,8 @@ fun ReaderScreen(
                         imageRepository = imageRepository,
                         onRetryImage = onRetryImage,
                         onOpenImage = onOpenImage,
+                        onOpenVideo = onOpenVideo,
+                        onOpenLink = onOpenLink,
                     )
 
                     is ReaderState.NoSnapshot -> NoSnapshotView(
@@ -216,6 +221,8 @@ private fun ReaderContent(
     imageRepository: ImageRepository?,
     onRetryImage: (ImageId) -> Unit,
     onOpenImage: (ImageId) -> Unit,
+    onOpenVideo: (VideoContent) -> Unit,
+    onOpenLink: (String) -> Unit,
 ) {
     val document = content.document
     val listState = rememberLazyListState()
@@ -282,6 +289,8 @@ private fun ReaderContent(
                 ownerBookmarkId = document.bookmarkId,
                 onRetryImage = onRetryImage,
                 onOpenImage = onOpenImage,
+                onOpenVideo = onOpenVideo,
+                onOpenLink = onOpenLink,
             )
         }
     }

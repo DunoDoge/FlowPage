@@ -6,6 +6,8 @@ import com.dunodoge.flowpage.core.contracts.Connectivity
 import com.dunodoge.flowpage.core.contracts.DetailWriteRepository
 import com.dunodoge.flowpage.core.contracts.ExternalContentNavigator
 import com.dunodoge.flowpage.core.contracts.ImageRepository
+import com.dunodoge.flowpage.core.media.MediaSessionController
+import com.dunodoge.flowpage.core.media.SchemeLauncher
 import com.dunodoge.flowpage.core.contracts.IntakeUseCases
 import com.dunodoge.flowpage.core.contracts.LibraryRepository
 import com.dunodoge.flowpage.core.contracts.OrganizerRepository
@@ -101,6 +103,13 @@ class FeatureDependencies(
      * its legacy in-route web fallback and never fakes an external open.
      */
     val externalNavigator: ExternalContentNavigator? = null,
+    /**
+     * Single-instance media lifecycle manager (tasks 8.3 / R20 / R21). Null in pure UI tests: the external
+     * layer then has no player to stop and simply allows no embedded playback.
+     */
+    val mediaSessionController: MediaSessionController? = null,
+    /** Confirmed non-HTTP scheme delivery port (task 8.5 / R23). Null in pure UI tests. */
+    val schemeLauncher: SchemeLauncher? = null,
 ) {
     companion object {
         /** Real assembly: real repositories + the caller-supplied real sync engine. */
@@ -121,6 +130,8 @@ class FeatureDependencies(
             articleFetch: ArticleFetchUseCase? = null,
             imageRepository: ImageRepository? = null,
             externalNavigator: ExternalContentNavigator? = null,
+            mediaSessionController: MediaSessionController? = null,
+            schemeLauncher: SchemeLauncher? = null,
         ): FeatureDependencies = FeatureDependencies(
             libraryRepository = libraryRepository,
             settingsRepository = settingsRepository,
@@ -144,6 +155,8 @@ class FeatureDependencies(
             articleFetch = articleFetch,
             imageRepository = imageRepository,
             externalNavigator = externalNavigator,
+            mediaSessionController = mediaSessionController,
+            schemeLauncher = schemeLauncher,
         )
     }
 }
