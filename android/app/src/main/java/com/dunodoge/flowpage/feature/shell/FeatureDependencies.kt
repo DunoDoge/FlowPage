@@ -14,8 +14,10 @@ import com.dunodoge.flowpage.core.contracts.OrganizerRepository
 import com.dunodoge.flowpage.core.contracts.ReaderRepository
 import com.dunodoge.flowpage.core.contracts.SettingsRepository
 import com.dunodoge.flowpage.core.contracts.SyncEngine
+import com.dunodoge.flowpage.core.contracts.SafTarget
 import com.dunodoge.flowpage.core.contracts.TransferUseCases
 import com.dunodoge.flowpage.core.transfer.ImportSourceHolder
+import com.dunodoge.flowpage.feature.transfer.ShareLauncher
 import com.dunodoge.flowpage.core.intake.IntakePreviewUseCase
 import com.dunodoge.flowpage.core.library.LibraryPagingFeed
 import com.dunodoge.flowpage.core.library.LocalDataModule
@@ -119,6 +121,10 @@ class FeatureDependencies(
     val transferUseCases: TransferUseCases? = null,
     /** Thread-safe holder of the pending import URI (task 9.5); production wires the shared instance. */
     val importSourceHolder: ImportSourceHolder? = null,
+    /** SAF write-target factory for export (task 10.5); production wires SafExportTarget. Null in UI tests. */
+    val createExportTarget: ((String) -> SafTarget)? = null,
+    /** System sharesheet launcher (task 10.6); production wires AndroidShareLauncher. Null in UI tests. */
+    val shareLauncher: ShareLauncher? = null,
 ) {
     companion object {
         /** Real assembly: real repositories + the caller-supplied real sync engine. */
@@ -143,6 +149,8 @@ class FeatureDependencies(
             schemeLauncher: SchemeLauncher? = null,
             transferUseCases: TransferUseCases? = null,
             importSourceHolder: ImportSourceHolder? = null,
+            createExportTarget: ((String) -> SafTarget)? = null,
+            shareLauncher: ShareLauncher? = null,
         ): FeatureDependencies = FeatureDependencies(
             libraryRepository = libraryRepository,
             settingsRepository = settingsRepository,
@@ -170,6 +178,8 @@ class FeatureDependencies(
             schemeLauncher = schemeLauncher,
             transferUseCases = transferUseCases,
             importSourceHolder = importSourceHolder,
+            createExportTarget = createExportTarget,
+            shareLauncher = shareLauncher,
         )
     }
 }

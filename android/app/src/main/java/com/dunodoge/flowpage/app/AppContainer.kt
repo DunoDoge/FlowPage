@@ -23,6 +23,8 @@ import com.dunodoge.flowpage.core.contracts.TransferUseCases
 import com.dunodoge.flowpage.core.transfer.AndroidSafImportGateway
 import com.dunodoge.flowpage.core.transfer.DefaultTransferUseCases
 import com.dunodoge.flowpage.core.transfer.ImportSourceHolder
+import com.dunodoge.flowpage.core.transfer.SafExportTarget
+import com.dunodoge.flowpage.feature.transfer.AndroidShareLauncher
 import com.dunodoge.flowpage.core.datastore.PreferencesSettingsRepository
 import com.dunodoge.flowpage.core.files.FileDraftStore
 import com.dunodoge.flowpage.core.intake.ConfirmIntakeUseCase
@@ -248,6 +250,7 @@ class AppContainer(application: Application) {
                 importSourceHolder.peek()?.let { value -> value.toUri() }
             },
             database = localData.database,
+            exportTempDir = { applicationContext.cacheDir },
         )
     }
 
@@ -317,6 +320,8 @@ class AppContainer(application: Application) {
             schemeLauncher = schemeLauncher,
             transferUseCases = transferUseCases,
             importSourceHolder = importSourceHolder,
+            createExportTarget = { uriString -> SafExportTarget(applicationContext, uriString.toUri()) },
+            shareLauncher = AndroidShareLauncher(applicationContext),
         )
     }
 

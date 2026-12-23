@@ -41,6 +41,7 @@ import com.dunodoge.flowpage.core.ui.theme.FeedbackKind
 import com.dunodoge.flowpage.feature.shell.FeatureDependencies
 import com.dunodoge.flowpage.feature.transfer.ImportLaunch
 import com.dunodoge.flowpage.feature.transfer.ImportSheetHost
+import com.dunodoge.flowpage.feature.transfer.ExportSheetHost
 import kotlinx.coroutines.launch
 
 @Composable
@@ -64,6 +65,8 @@ fun SettingsRoute(
     var showImportSheet by remember { mutableStateOf(false) }
     var importInitialUri by remember { mutableStateOf<String?>(null) }
     var importSession by remember { mutableIntStateOf(0) }
+    var showExportSheet by remember { mutableStateOf(false) }
+    var exportSession by remember { mutableIntStateOf(0) }
 
     // A system-opened file (open-with / file share) switches to this Settings pane; open the import sheet
     // with the delivered uri and consume it once so a later in-app import starts from an empty picker.
@@ -90,6 +93,10 @@ fun SettingsRoute(
             importInitialUri = null
             showImportSheet = true
         },
+        onOpenExport = {
+            exportSession += 1
+            showExportSheet = true
+        },
     )
 
     if (showImportSheet) {
@@ -101,6 +108,14 @@ fun SettingsRoute(
                 showImportSheet = false
                 importInitialUri = null
             },
+        )
+    }
+
+    if (showExportSheet) {
+        ExportSheetHost(
+            dependencies = dependencies,
+            sessionKey = exportSession,
+            onDismiss = { showExportSheet = false },
         )
     }
 }
@@ -117,6 +132,7 @@ fun SettingsScreen(
     onClearCache: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenImport: (() -> Unit)? = null,
+    onOpenExport: (() -> Unit)? = null,
 ) {
     var showClearCacheConfirm by remember { mutableStateOf(false) }
 
@@ -150,6 +166,17 @@ fun SettingsScreen(
             }
             Text(
                 text = "从浏览器导出的书签 HTML 或流笺 JSON 文件导入；确认前不会写入任何内容。",
+                style = AppTheme.typography.labelSmall,
+                color = AppTheme.colors.contentMuted,
+            )
+        }
+
+        if (onOpenExport != null) {
+            Button(onClick = onOpenExport) {
+                Text("导出书签（HTML/JSON）")
+            }
+            Text(
+                text = "导出当前收藏到浏览器书签 HTML 或流笺 JSON；仅在你选择的文件写入。",
                 style = AppTheme.typography.labelSmall,
                 color = AppTheme.colors.contentMuted,
             )
