@@ -15,12 +15,18 @@ import com.dunodoge.flowpage.core.contracts.ImportRequest
 import com.dunodoge.flowpage.core.contracts.SafTarget
 import com.dunodoge.flowpage.core.contracts.SharePreview
 import com.dunodoge.flowpage.core.contracts.ShareRequest
+import com.dunodoge.flowpage.core.contracts.ShareText
 import com.dunodoge.flowpage.core.contracts.TransferFileFormat
+import com.dunodoge.flowpage.core.contracts.TransferFileFormatVersion
 import com.dunodoge.flowpage.core.contracts.TransferUseCases
 import com.dunodoge.flowpage.core.database.FlowPageDatabase
 import com.dunodoge.flowpage.core.model.AppErrorCode
+import com.dunodoge.flowpage.core.model.BookmarkId
 import com.dunodoge.flowpage.core.model.ConnectionId
+import com.dunodoge.flowpage.core.model.ManifestId
+import com.dunodoge.flowpage.core.model.NormalizedUrl
 import com.dunodoge.flowpage.core.model.PreviewId
+import com.dunodoge.flowpage.core.model.VersionStamp
 import com.dunodoge.flowpage.core.model.WriterId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -53,9 +59,14 @@ class DefaultTransferUseCases(
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val idGenerator: () -> String = { UUID.randomUUID().toString() },
     private val authorizedConnections: suspend () -> List<ConnectionId> = { emptyList() },
+    /** Directory for the private streaming temp file used by export (defaults to the JVM temp dir). */
+    private val exportTempDir: () -> File = { File(System.getProperty("java.io.tmpdir") ?: ".") },
 ) : TransferUseCases {
 
     private val builder = ImportPreviewBuilder()
+    private val exportSource = RoomExportDataSource(database)
+    private val htmlExportWriter = HtmlExportWriter(exportSource)
+    private val jsonExportWriter = JsonExportWriter(exportSource)
     private val commitCoordinator = ImportCommitCoordinator(
         database = database,
         writerId = writerId,
@@ -130,13 +141,150 @@ class DefaultTransferUseCases(
     }
 
     override suspend fun prepareExport(request: ExportRequest): AppResult<ExportManifest> =
-        failure(AppErrorCode.LOCAL_WRITE_FAILED)
+        withContext(Dispatchers.IO) {
+            try {
+                val folders = exportSource.folders()
+                val folderIds = folders.mapTo(HashSet()) { it.id }
+                val tagCount = if (request.format == TransferFileFormat.HTML) 0 else exportSource.tags().size
+                var bookmarkCount = 0
+                var rootFallbackCount = 0
+                val versions = LinkedHashMap<BookmarkId, VersionStamp>()
+                exportSource.scanBookmarks(request.includeTrash) { bookmark ->
+                    bookmarkCount += 1
+                    versions[BookmarkId(bookmark.id)] =
+                        VersionStamp(bookmark.modifiedAt, bookmark.rev, WriterId(bookmark.writerId))
+                    val folderId = bookmark.folderId
+                    if (folderId != null && folderId !in folderIds) rootFallbackCount += 1
+                }
+                AppResult.Success(
+                    ExportManifest(
+                        manifestId = ManifestId(idGenerator()),
+                        format = request.format,
+                        fileVersion = if (request.format == TransferFileFormat.HTML) {
+                            0
+                        } else {
+                            TransferFileFormatVersion.CURRENT_JSON_VERSION
+                        },
+                        includeTrash = request.includeTrash,
+                        bookmarkCount = bookmarkCount,
+                        folderCount = folders.size,
+                        tagCount = tagCount,
+                        rootFallbackCount = rootFallbackCount,
+                        expectedVersions = versions,
+                        rangeGeneration = request.rangeGeneration,
+                        defaultFileName = defaultExportFileName(request.format),
+                    ),
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                failure(AppErrorCode.LOCAL_WRITE_FAILED)
+            }
+        }
 
     override suspend fun writeExport(manifest: ExportManifest, target: SafTarget): AppResult<ExportOutcome> =
-        AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED))
+        withContext(Dispatchers.IO) {
+            try {
+                if (!exportMatchesManifest(manifest)) {
+                    return@withContext AppResult.Success(ExportOutcome.RangeChanged)
+                }
+                val writer = if (manifest.format == TransferFileFormat.HTML) htmlExportWriter else jsonExportWriter
+                val extension = if (manifest.format == TransferFileFormat.HTML) "html" else "json"
+                val temp = File.createTempFile("flowpage-export-", ".$extension", exportTempDir())
+                try {
+                    val stats = temp.outputStream().use { output -> writer.writeTo(output, manifest.includeTrash) }
+                    if (!statsMatchesManifest(stats, manifest)) {
+                        return@withContext AppResult.Success(ExportOutcome.RangeChanged)
+                    }
+                    val bytes = temp.readBytes()
+                    when (val written = target.write(bytes)) {
+                        is AppResult.Success ->
+                            AppResult.Success(ExportOutcome.Written(bytes.size.toLong(), target.displayName))
+                        is AppResult.Failure ->
+                            if (written.error.code == AppErrorCode.CANCELLED) {
+                                AppResult.Success(ExportOutcome.Cancelled)
+                            } else {
+                                AppResult.Success(ExportOutcome.Failed(written.error))
+                            }
+                    }
+                } finally {
+                    runCatching { temp.delete() }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                failure(AppErrorCode.LOCAL_WRITE_FAILED)
+            }
+        }
 
     override suspend fun prepareShare(request: ShareRequest): AppResult<SharePreview> =
-        failure(AppErrorCode.LOCAL_WRITE_FAILED)
+        withContext(Dispatchers.IO) {
+            try {
+                val ids = request.bookmarkIds
+                if (ids.isEmpty()) return@withContext failure<SharePreview>(AppErrorCode.CANCELLED)
+                val dao = database.bookmarkDao()
+                if (ids.size == 1) {
+                    val id = ids.first()
+                    val bookmark = dao.findById(id.value)
+                        ?: return@withContext failure<SharePreview>(AppErrorCode.CANCELLED)
+                    if (bookmark.deletedAt != null) return@withContext failure<SharePreview>(AppErrorCode.CANCELLED)
+                    val url = runCatching { NormalizedUrl.requireValid(bookmark.url) }.getOrNull()
+                        ?: return@withContext failure<SharePreview>(AppErrorCode.CANCELLED)
+                    return@withContext AppResult.Success(
+                        SharePreview.Single(id, ShareText.singleTitle(bookmark.title, url), bookmark.summary, url),
+                    )
+                }
+                val links = ArrayList<NormalizedUrl>()
+                for (id in ids.sortedBy { it.value }) {
+                    val bookmark = dao.findById(id.value) ?: continue
+                    if (bookmark.deletedAt != null) continue
+                    runCatching { NormalizedUrl.requireValid(bookmark.url) }.getOrNull()?.let { links.add(it) }
+                }
+                if (links.isEmpty()) return@withContext failure<SharePreview>(AppErrorCode.CANCELLED)
+                AppResult.Success(SharePreview.Batch(links))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                failure(AppErrorCode.LOCAL_WRITE_FAILED)
+            }
+        }
+
+    /** Confirmation-time re-read: same bookmark set/versions, folder arrival/disappearance, tag count. */
+    private suspend fun exportMatchesManifest(manifest: ExportManifest): Boolean {
+        val folders = exportSource.folders()
+        val folderIds = folders.mapTo(HashSet()) { it.id }
+        val tagCount = if (manifest.format == TransferFileFormat.HTML) 0 else exportSource.tags().size
+        var bookmarkCount = 0
+        var rootFallbackCount = 0
+        val versions = HashMap<BookmarkId, VersionStamp>()
+        exportSource.scanBookmarks(manifest.includeTrash) { bookmark ->
+            bookmarkCount += 1
+            versions[BookmarkId(bookmark.id)] =
+                VersionStamp(bookmark.modifiedAt, bookmark.rev, WriterId(bookmark.writerId))
+            val folderId = bookmark.folderId
+            if (folderId != null && folderId !in folderIds) rootFallbackCount += 1
+        }
+        return bookmarkCount == manifest.bookmarkCount &&
+            folders.size == manifest.folderCount &&
+            tagCount == manifest.tagCount &&
+            rootFallbackCount == manifest.rootFallbackCount &&
+            versions == manifest.expectedVersions
+    }
+
+    private fun statsMatchesManifest(stats: ExportWriteStats, manifest: ExportManifest): Boolean =
+        stats.bookmarkCount == manifest.bookmarkCount &&
+            stats.folderCount == manifest.folderCount &&
+            stats.tagCount == manifest.tagCount &&
+            stats.rootFallbackCount == manifest.rootFallbackCount
+
+    private fun defaultExportFileName(format: TransferFileFormat): String {
+        val date = java.time.Instant.ofEpochMilli(clock())
+            .atZone(java.time.ZoneId.systemDefault())
+            .toLocalDate()
+            .format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE)
+        val extension = if (format == TransferFileFormat.HTML) "html" else "json"
+        return "flowpage-bookmarks-$date.$extension"
+    }
 
     /** All file IO (read the bounded private copy) runs on [Dispatchers.IO]; parsing is CPU-bound. */
     private suspend fun readAndParse(input: ImportInput): ParseOutcome = withContext(Dispatchers.IO) {
