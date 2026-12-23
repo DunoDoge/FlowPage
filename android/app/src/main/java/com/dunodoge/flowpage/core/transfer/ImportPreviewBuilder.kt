@@ -6,6 +6,7 @@ import com.dunodoge.flowpage.core.contracts.ImportMergePolicy
 import com.dunodoge.flowpage.core.contracts.ImportMetadataField
 import com.dunodoge.flowpage.core.contracts.ImportPreview
 import com.dunodoge.flowpage.core.contracts.TransferFileFormat
+import com.dunodoge.flowpage.core.model.NameKey
 import com.dunodoge.flowpage.core.model.PreviewId
 import com.dunodoge.flowpage.core.text.LinkNormalizer
 
@@ -94,10 +95,10 @@ class ImportPreviewBuilder {
             }
         }
 
-        val tagNames = buildSet {
-            parsed.tags.forEach { add(it.name) }
-            parsed.bookmarks.forEach { addAll(it.tagNames) }
-        }
+        val tagNameKeys = buildSet {
+            parsed.tags.forEach { add(NameKey.of(it.name)) }
+            parsed.bookmarks.forEach { bookmark -> bookmark.tagNames.forEach { add(NameKey.of(it)) } }
+        }.filter { it.isNotEmpty() }
         val total = parsed.bookmarks.size
 
         return ImportPreview(
@@ -114,7 +115,7 @@ class ImportPreviewBuilder {
             invalidCount = invalidCount,
             failedCount = 0,
             folderCount = parsed.folders.size,
-            tagCount = tagNames.size,
+            tagCount = tagNameKeys.size,
             ignoredSemanticMarkerCount = parsed.ignoredSemanticMarkerCount,
             folderReferenceIssues = issues,
             supportedMerge = SUPPORTED_MERGE,

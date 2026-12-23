@@ -210,6 +210,7 @@ object AppTheme {
 fun feedbackKindFor(code: AppErrorCode): FeedbackKind = when (code) {
     AppErrorCode.CONDITION_CONFLICT,
     AppErrorCode.CANCELLED,
+    AppErrorCode.IMPORT_EMPTY,
     -> FeedbackKind.INFO
 
     AppErrorCode.OFFLINE,
@@ -221,6 +222,9 @@ fun feedbackKindFor(code: AppErrorCode): FeedbackKind = when (code) {
     AppErrorCode.UNSUPPORTED_SCHEMA,
     AppErrorCode.SNAPSHOT_MISSING,
     AppErrorCode.SNAPSHOT_CORRUPT,
+    AppErrorCode.IMPORT_UNSUPPORTED,
+    AppErrorCode.IMPORT_TOO_LARGE,
+    AppErrorCode.IMPORT_ITEM_INVALID,
     -> FeedbackKind.WARNING
 
     AppErrorCode.AUTHENTICATION_FAILED,
@@ -232,11 +236,7 @@ fun feedbackKindFor(code: AppErrorCode): FeedbackKind = when (code) {
     AppErrorCode.LOCAL_WRITE_FAILED,
     AppErrorCode.OPERATION_ID_CONFLICT,
     AppErrorCode.EXTERNAL_APP_MISSING,
-    AppErrorCode.IMPORT_UNSUPPORTED,
-    AppErrorCode.IMPORT_TOO_LARGE,
-    AppErrorCode.IMPORT_EMPTY,
     AppErrorCode.IMPORT_STRUCTURE_INVALID,
-    AppErrorCode.IMPORT_ITEM_INVALID,
     -> FeedbackKind.ERROR
 }
 

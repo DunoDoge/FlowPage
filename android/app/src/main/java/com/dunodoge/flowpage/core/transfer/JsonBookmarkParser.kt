@@ -4,6 +4,7 @@ import android.util.JsonReader
 import android.util.JsonToken
 import com.dunodoge.flowpage.core.contracts.ImportRejection
 import com.dunodoge.flowpage.core.contracts.TransferFileFormatVersion
+import java.io.BufferedReader
 import java.io.Reader
 
 /**
@@ -42,7 +43,11 @@ sealed interface JsonParseOutcome {
 object JsonBookmarkParser {
 
     fun parse(reader: Reader, maxItems: Int = ImportLimits.MAX_IMPORT_ITEMS): JsonParseOutcome {
-        val json = JsonReader(reader)
+        // Strip a leading UTF-8 BOM before JsonReader starts: strict mode treats U+FEFF as a stray char.
+        val buffered = if (reader is BufferedReader) reader else BufferedReader(reader)
+        buffered.mark(1)
+        if (buffered.read() != 0xFEFF) buffered.reset()
+        val json = JsonReader(buffered)
         json.isLenient = false
         return try {
             if (json.peek() != JsonToken.BEGIN_OBJECT) {
@@ -85,6 +90,9 @@ object JsonBookmarkParser {
                 ?: return JsonParseOutcome.Rejected(ImportRejection.STRUCTURE_INVALID)
             if (resolvedVersion > TransferFileFormatVersion.CURRENT_JSON_VERSION) {
                 return JsonParseOutcome.Rejected(ImportRejection.FUTURE_VERSION)
+            }
+            if (resolvedVersion < 1) {
+                return JsonParseOutcome.Rejected(ImportRejection.STRUCTURE_INVALID)
             }
             if (!sawBookmarks) {
                 return JsonParseOutcome.Rejected(ImportRejection.STRUCTURE_INVALID)
