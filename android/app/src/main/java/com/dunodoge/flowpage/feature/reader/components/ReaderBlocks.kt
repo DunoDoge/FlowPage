@@ -29,7 +29,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
+
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dunodoge.flowpage.core.model.ArticleBlock
@@ -243,7 +243,10 @@ private fun annotated(content: TextContent): AnnotatedString {
             append(content.text)
             content.validLinks().forEach { link ->
                 addStyle(
-                    SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline),
+                    // Colour only, no underline: the open action is wired in §8, so no affordance that
+                    // implies a tappable link is shown yet (R27). The `reader-link` annotation carries the
+                    // target for that later wiring.
+                    SpanStyle(color = linkColor),
                     link.start,
                     link.endExclusive,
                 )

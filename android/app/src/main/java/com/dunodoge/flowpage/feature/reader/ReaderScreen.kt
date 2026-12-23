@@ -34,7 +34,8 @@ import com.dunodoge.flowpage.feature.reader.components.ReaderBlock
  *
  * Renders the [ReaderState] contract faithfully — no state is faked:
  * - [ReaderState.Content] → a [LazyColumn] over the snapshot blocks with a stable `blockKey` key and a
- *   text/media `contentType`; long articles stay fully reachable and media arrival never moves text.
+ *   text/media `contentType`; long articles stay fully reachable and media arrival never moves text. The
+ *   document title lives only in the top bar (the body does not repeat it).
  * - [ReaderState.NoSnapshot] → the real empty state with only the actions the state actually offers
  *   (R02/R27): fetch only when [ReaderAction.FETCH_SNAPSHOT] is present, original only when a real URL is
  *   known, and no button at all when neither is available.
@@ -73,7 +74,7 @@ fun ReaderScreen(
 
         when (state) {
             is ReaderState.Loading -> LoadingState(message = "正在打开正文…")
-            is ReaderState.Content -> ReaderContent(document = state.document, bookmarkTitle = bookmarkTitle)
+            is ReaderState.Content -> ReaderContent(document = state.document)
             is ReaderState.NoSnapshot -> NoSnapshotView(
                 state = state,
                 fetching = fetching,
@@ -83,6 +84,7 @@ fun ReaderScreen(
 
             is ReaderState.Unavailable -> UnavailableView(
                 state = state,
+                fetching = fetching,
                 onRetrySnapshot = onRetrySnapshot,
                 onOpenOriginal = onOpenOriginal,
             )
@@ -114,9 +116,8 @@ private fun ReaderTopBar(title: String, onBack: () -> Unit) {
 }
 
 @Composable
-private fun ReaderContent(document: SnapshotDocument, bookmarkTitle: String?) {
+private fun ReaderContent(document: SnapshotDocument) {
     val listState = rememberLazyListState()
-    val header = document.title?.takeIf { it.isNotBlank() } ?: bookmarkTitle
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize().testTag("reader.list"),
@@ -128,15 +129,6 @@ private fun ReaderContent(document: SnapshotDocument, bookmarkTitle: String?) {
         ),
         verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.md),
     ) {
-        if (header != null) {
-            item(key = "reader:title", contentType = "title") {
-                Text(
-                    text = header,
-                    style = AppTheme.typography.titleLarge,
-                    color = AppTheme.colors.contentPrimary,
-                )
-            }
-        }
         items(
             items = document.blocks,
             key = { block -> block.blockKey },
@@ -195,6 +187,7 @@ private fun NoSnapshotView(
 @Composable
 private fun UnavailableView(
     state: ReaderState.Unavailable,
+    fetching: Boolean,
     onRetrySnapshot: () -> Unit,
     onOpenOriginal: (() -> Unit)?,
 ) {
@@ -219,8 +212,9 @@ private fun UnavailableView(
         Text(title, style = AppTheme.typography.titleMedium, color = AppTheme.colors.contentPrimary)
         Text(detail, style = AppTheme.typography.bodyMedium, color = AppTheme.colors.contentSecondary)
         AppPrimaryButton(
-            text = "重试",
+            text = if (fetching) "重试中…" else "重试",
             onClick = onRetrySnapshot,
+            enabled = !fetching,
             modifier = Modifier.testTag("reader.retry"),
         )
         if (onOpenOriginal != null) {

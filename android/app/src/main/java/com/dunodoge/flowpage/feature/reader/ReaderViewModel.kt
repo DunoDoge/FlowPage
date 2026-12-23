@@ -105,15 +105,21 @@ class ReaderViewModel(
 
     /** Re-reads the local snapshot (R03); success re-issues the observation so a repaired body shows. */
     fun retrySnapshot() {
+        if (_fetching.value) return
         viewModelScope.launch {
-            when (val result = reader.retrySnapshot(bookmarkId)) {
-                is AppResult.Success -> {
-                    _message.value = ReaderMessage(FeedbackKind.INFO, "已重新读取正文")
-                    refresh()
-                }
+            _fetching.value = true
+            try {
+                when (val result = reader.retrySnapshot(bookmarkId)) {
+                    is AppResult.Success -> {
+                        _message.value = ReaderMessage(FeedbackKind.INFO, "已重新读取正文")
+                        refresh()
+                    }
 
-                is AppResult.Failure ->
-                    _message.value = ReaderMessage(feedbackKindFor(result.error.code), result.error.userMessage)
+                    is AppResult.Failure ->
+                        _message.value = ReaderMessage(feedbackKindFor(result.error.code), result.error.userMessage)
+                }
+            } finally {
+                _fetching.value = false
             }
         }
     }
