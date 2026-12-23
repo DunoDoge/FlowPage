@@ -83,4 +83,9 @@ private fun stableMessageFor(code: com.dunodoge.flowpage.core.model.AppErrorCode
         com.dunodoge.flowpage.core.model.AppErrorCode.CANCELLED -> "操作已取消。"
         com.dunodoge.flowpage.core.model.AppErrorCode.OPERATION_ID_CONFLICT -> "重复的操作标识与请求不一致。"
         com.dunodoge.flowpage.core.model.AppErrorCode.EXTERNAL_APP_MISSING -> "未找到可打开该链接的应用。"
+        com.dunodoge.flowpage.core.model.AppErrorCode.IMPORT_UNSUPPORTED -> "无法识别该文件格式，未导入任何内容。"
+        com.dunodoge.flowpage.core.model.AppErrorCode.IMPORT_TOO_LARGE -> "文件超出导入上限，未导入任何内容。"
+        com.dunodoge.flowpage.core.model.AppErrorCode.IMPORT_EMPTY -> "文件中没有可导入的书签。"
+        com.dunodoge.flowpage.core.model.AppErrorCode.IMPORT_STRUCTURE_INVALID -> "文件结构无效，无法导入。"
+        com.dunodoge.flowpage.core.model.AppErrorCode.IMPORT_ITEM_INVALID -> "条目关系无效，已跳过。"
     }

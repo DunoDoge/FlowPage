@@ -65,6 +65,12 @@ class ContractBaselineTest {
             AppErrorCode.OPERATION_ID_CONFLICT,
             // Added for the typed external-open strategy (task 8.2): an http target with no handler.
             AppErrorCode.EXTERNAL_APP_MISSING,
+            // Added by the SAF/HTML/JSON import gate (collection 9.x / design 4.5).
+            AppErrorCode.IMPORT_UNSUPPORTED,
+            AppErrorCode.IMPORT_TOO_LARGE,
+            AppErrorCode.IMPORT_EMPTY,
+            AppErrorCode.IMPORT_STRUCTURE_INVALID,
+            AppErrorCode.IMPORT_ITEM_INVALID,
         )
         assertEquals(expected, AppErrorCode.values().toSet())
     }

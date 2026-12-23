@@ -232,6 +232,11 @@ fun feedbackKindFor(code: AppErrorCode): FeedbackKind = when (code) {
     AppErrorCode.LOCAL_WRITE_FAILED,
     AppErrorCode.OPERATION_ID_CONFLICT,
     AppErrorCode.EXTERNAL_APP_MISSING,
+    AppErrorCode.IMPORT_UNSUPPORTED,
+    AppErrorCode.IMPORT_TOO_LARGE,
+    AppErrorCode.IMPORT_EMPTY,
+    AppErrorCode.IMPORT_STRUCTURE_INVALID,
+    AppErrorCode.IMPORT_ITEM_INVALID,
     -> FeedbackKind.ERROR
 }
 

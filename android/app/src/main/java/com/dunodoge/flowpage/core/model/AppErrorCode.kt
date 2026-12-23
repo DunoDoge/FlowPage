@@ -28,4 +28,11 @@ enum class AppErrorCode {
     CANCELLED,
     OPERATION_ID_CONFLICT,
     EXTERNAL_APP_MISSING,
+    // ---- Import gate (design 4.5): typed, zero-write rejections surfaced from prepareImport ----
+    // A future file version reuses [UNSUPPORTED_SCHEMA]; these cover the remaining distinct gates.
+    IMPORT_UNSUPPORTED,
+    IMPORT_TOO_LARGE,
+    IMPORT_EMPTY,
+    IMPORT_STRUCTURE_INVALID,
+    IMPORT_ITEM_INVALID,
 }
