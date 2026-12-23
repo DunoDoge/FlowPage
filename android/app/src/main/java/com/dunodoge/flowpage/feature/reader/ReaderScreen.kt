@@ -46,8 +46,8 @@ import com.dunodoge.flowpage.feature.reader.components.ReaderBlock
  * Renders the [ReaderState] contract faithfully — no state is faked:
  * - [ReaderState.Content] → a [LazyColumn] over the snapshot blocks with a stable `blockKey` key and a
  *   text/media `contentType`; text uses the [reading] font scale / line spacing and the [reading] theme
- *   palette (R07). The body is scrolled once to the resolved [restore] anchor (R08) and shows the
- *   "位置已调整" hint when the anchor had to fall back (R09).
+ *   palette (R07). The body is scrolled once to the resolved [restore] anchor (R08) — into the block at
+ *   its saved in-block offset — and shows the "位置已调整" hint when the anchor had to fall back (R09).
  * - [ReaderState.NoSnapshot] → the real empty state with only the actions the state actually offers.
  * - [ReaderState.Unavailable] → a distinct message per reason plus retry / original (R03).
  * - [ReaderState.Gone] → renders nothing (the route pops); no residue of deleted content (R05).
@@ -68,7 +68,7 @@ fun ReaderScreen(
     reading: ReadingSettings = ReadingSettings(),
     restore: ReaderRestore? = null,
     onUpdateReading: (ReadingSettings) -> Unit = {},
-    onFirstVisibleIndex: (Int) -> Unit = {},
+    onFirstVisibleIndex: (Int, Int) -> Unit = { _, _ -> },
 ) {
     val palette = paletteFor(reading.theme)
     val metrics = ReaderTextMetrics.of(reading)
@@ -164,7 +164,8 @@ fun ReaderScreen(
 
 @Composable
 private fun ReaderTopBar(title: String, onBack: () -> Unit, onOpenSettings: (() -> Unit)?) {
-    val palette = LocalReaderPalette.current
+    // The top bar sits on the app chrome (not the reading surface), so it uses the app colours — not the
+    // reading palette — to stay readable when a dark reading theme runs inside a light app shell (R07).
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -176,7 +177,7 @@ private fun ReaderTopBar(title: String, onBack: () -> Unit, onOpenSettings: (() 
         Text(
             text = title,
             style = AppTheme.typography.labelLarge,
-            color = palette.contentSecondary,
+            color = AppTheme.colors.contentSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).testTag("reader.title"),
@@ -196,25 +197,27 @@ private fun ReaderContent(
     content: ReaderState.Content,
     metrics: ReaderTextMetrics,
     restore: ReaderRestore?,
-    onFirstVisibleIndex: (Int) -> Unit,
+    onFirstVisibleIndex: (Int, Int) -> Unit,
 ) {
     val document = content.document
     val listState = rememberLazyListState()
     var restored by remember(document.contentHash) { mutableStateOf(false) }
 
-    // Position once per snapshot identity (R08/R09): media arriving later re-emits blocks but never re-jumps.
+    // Position once per snapshot identity (R08/D15): land inside the anchor block at the saved in-block
+    // offset; media arriving later re-emits blocks but never re-jumps.
     LaunchedEffect(document.contentHash, restore) {
         if (!restored && restore != null) {
             val index = restore.blockKey
                 ?.let { key -> document.blocks.indexOfFirst { it.blockKey == key } }
                 ?: -1
-            if (index >= 0) listState.scrollToItem(index)
+            if (index >= 0) listState.scrollToItem(index, restore.textOffset.coerceAtLeast(0))
             restored = true
         }
     }
 
     LaunchedEffect(listState, document.contentHash, onFirstVisibleIndex) {
-        snapshotFlow { listState.firstVisibleItemIndex }.collect(onFirstVisibleIndex)
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+            .collect { (index, offset) -> onFirstVisibleIndex(index, offset) }
     }
 
     LazyColumn(

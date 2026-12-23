@@ -316,7 +316,7 @@ class ReaderViewModelTest {
         reader.seed(ReaderState.Content(bookmark, 1, twoParagraphDocument(), null))
         val vm = viewModel(clock = { 1_234L })
 
-        vm.onFirstVisibleIndex(1)
+        vm.onFirstVisibleIndex(1, 0)
         vm.flushPosition()
 
         val saved = reader.savedPosition(bookmark)
@@ -338,7 +338,7 @@ class ReaderViewModelTest {
         reader.seed(ReaderState.Content(bookmark, 1, mediaFirst, null))
         val vm = viewModel()
 
-        vm.onFirstVisibleIndex(0)
+        vm.onFirstVisibleIndex(0, 0)
         vm.flushPosition()
 
         val saved = reader.savedPosition(bookmark)

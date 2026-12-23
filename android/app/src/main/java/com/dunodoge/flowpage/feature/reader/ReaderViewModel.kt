@@ -20,7 +20,10 @@ import com.dunodoge.flowpage.core.reader.ReadingPositionResolver
 import com.dunodoge.flowpage.core.reader.ResolvedPosition
 import com.dunodoge.flowpage.core.ui.theme.FeedbackKind
 import com.dunodoge.flowpage.core.ui.theme.feedbackKindFor
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -38,8 +41,8 @@ data class ReaderMessage(val kind: FeedbackKind, val text: String)
 
 /**
  * Where the article should be positioned the first time its body appears (task 7.6 / design D15 / R08/R09).
- * A null [blockKey] means "start of the article"; [adjusted] is the single signal the screen uses to show
- * the "位置已调整" hint.
+ * A null [blockKey] means "start of the article"; [textOffset] is the in-block scroll offset (pixels) of the
+ * anchor block; [adjusted] is the single signal the screen uses to show the "位置已调整" hint.
  */
 data class ReaderRestore(
     val blockKey: String?,
@@ -56,10 +59,11 @@ data class ReaderRestore(
  * object/subscription can never overwrite a newer state (D12 / R05).
  *
  * Position (R08/R09): the first body of a snapshot is resolved once through [ReadingPositionResolver] into
- * [restore]; the screen scrolls there and shows the adjusted hint only when the anchor could not be exact.
- * The first visible block is recorded through a debounced [ReadingPositionRecorder] and written only via
- * [ReaderRepository.savePosition] — local-only, never synced (R10). Reading appearance [reading] comes from
- * [SettingsRepository] (R07) and never modifies the snapshot or URL.
+ * [restore]; the screen scrolls there (into the block at its saved in-block offset) and shows the adjusted
+ * hint only when the anchor could not be exact. The first visible block + its in-block pixel offset is
+ * recorded through a debounced [ReadingPositionRecorder] and written only via [ReaderRepository.savePosition]
+ * — local-only, never synced (R10). Reading appearance [reading] comes from [SettingsRepository] (R07) and
+ * never modifies the snapshot or URL.
  *
  * Fetch/retry are the ONLY ways this ViewModel touches the body: [fetchArticle] reuses the version-guarded
  * [ArticleFetchUseCase] (R02/R03) and [retrySnapshot] re-reads the local snapshot. Neither fakes a success —
@@ -102,6 +106,12 @@ class ReaderViewModel(
     private val recorder = ReadingPositionRecorder(viewModelScope) { position ->
         reader.savePosition(position)
     }
+
+    /**
+     * Independent scope for the final flush so it still runs after [viewModelScope] is cancelled on
+     * leave-composition (R08): a pending debounced position is not lost when the route disposes.
+     */
+    private val flushScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     /** Current reading appearance; every change is persisted locally and reflected here (R07). */
     val reading: StateFlow<ReadingSettings> = settingsRepository.settings
@@ -184,16 +194,23 @@ class ReaderViewModel(
     }
 
     /**
-     * Records the current first visible block (task 7.6 / R08). Media blocks at the top are skipped in
-     * favour of the first text block at or after [index], because only text blocks are valid anchors.
+     * Records the current first visible block + its in-block pixel offset (task 7.6 / R08 / D15). Media
+     * blocks at the top are skipped in favour of the first text block at or after [index] (only text blocks
+     * are valid anchors); the pixel [scrollOffset] is kept only when the anchor is the top item itself.
      */
-    fun onFirstVisibleIndex(index: Int) {
+    fun onFirstVisibleIndex(index: Int, scrollOffset: Int) {
         val content = latestContent ?: return
         val blocks = content.document.blocks
         if (index !in blocks.indices) return
-        val anchor = blocks.drop(index).firstOrNull { ArticleText.of(it) != null } ?: return
+        val topBlock = blocks[index]
+        val anchor = if (ArticleText.of(topBlock) != null) {
+            topBlock
+        } else {
+            blocks.drop(index).firstOrNull { ArticleText.of(it) != null } ?: return
+        }
         val ordinal = blocks.filter { ArticleText.of(it) != null }.indexOfFirst { it.blockKey == anchor.blockKey }
         if (ordinal < 0) return
+        val inBlockOffset = if (anchor === topBlock) scrollOffset.coerceAtLeast(0) else 0
         recorder.record(
             ReadingPosition(
                 bookmarkId = bookmarkId,
@@ -203,14 +220,14 @@ class ReaderViewModel(
                 snapshotHash = content.document.contentHash,
                 blockKey = anchor.blockKey,
                 blockOrdinal = ordinal,
-                textOffset = 0,
+                textOffset = inBlockOffset,
             ),
         )
     }
 
-    /** Writes any pending debounced position immediately (onStop / leaving the reader). */
+    /** Writes any pending debounced position immediately (onStop / leaving the reader), via the flush scope. */
     fun flushPosition() {
-        viewModelScope.launch { recorder.flush() }
+        flushScope.launch { recorder.flush() }
     }
 
     /** Reported by the route when no activity can handle the original-page intent (real degradation). */
