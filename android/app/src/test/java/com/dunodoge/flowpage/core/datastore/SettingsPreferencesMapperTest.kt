@@ -3,6 +3,8 @@ package com.dunodoge.flowpage.core.datastore
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import androidx.datastore.preferences.core.preferencesOf
 import com.dunodoge.flowpage.core.model.ConnectionId
+import com.dunodoge.flowpage.core.model.ReaderTheme
+import com.dunodoge.flowpage.core.model.ReadingSettings
 import com.dunodoge.flowpage.core.model.SortOrder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -49,6 +51,43 @@ class SettingsPreferencesMapperTest {
         val connection = SettingsPreferencesMapper.decode(preferences).connections.getValue(ConnectionId("c"))
         assertTrue(connection.metadataSyncAuthorized)
         assertFalse(connection.snapshotSyncEnabled)
+    }
+
+    @Test
+    fun emptyPreferencesYieldReaderDefaults() {
+        val reading = SettingsPreferencesMapper.decode(preferencesOf()).reading
+        assertEquals(ReadingSettings.DEFAULT_FONT_SCALE, reading.fontScale, 0.0001f)
+        assertEquals(ReadingSettings.DEFAULT_LINE_SPACING, reading.lineSpacing, 0.0001f)
+        assertEquals(ReaderTheme.LIGHT, reading.theme)
+        assertTrue(reading.loadImages)
+    }
+
+    @Test
+    fun decodeReadsReaderAppearance() {
+        val preferences = mutablePreferencesOf().apply {
+            this[SettingsPreferencesMapper.FONT_SCALE] = 1.4f
+            this[SettingsPreferencesMapper.LINE_SPACING] = 1.6f
+            this[SettingsPreferencesMapper.READER_THEME] = ReaderTheme.SEPIA.name
+            this[SettingsPreferencesMapper.LOAD_IMAGES] = false
+        }
+        val reading = SettingsPreferencesMapper.decode(preferences).reading
+        assertEquals(1.4f, reading.fontScale, 0.0001f)
+        assertEquals(1.6f, reading.lineSpacing, 0.0001f)
+        assertEquals(ReaderTheme.SEPIA, reading.theme)
+        assertFalse(reading.loadImages)
+    }
+
+    @Test
+    fun unknownThemeAndOutOfRangeValuesAreClampedOnDecode() {
+        val preferences = mutablePreferencesOf().apply {
+            this[SettingsPreferencesMapper.READER_THEME] = "NOT_A_REAL_THEME"
+            this[SettingsPreferencesMapper.FONT_SCALE] = 9f
+            this[SettingsPreferencesMapper.LINE_SPACING] = 0.2f
+        }
+        val reading = SettingsPreferencesMapper.decode(preferences).reading
+        assertEquals(ReaderTheme.LIGHT, reading.theme)
+        assertEquals(ReadingSettings.MAX_FONT_SCALE, reading.fontScale, 0.0001f)
+        assertEquals(ReadingSettings.MIN_LINE_SPACING, reading.lineSpacing, 0.0001f)
     }
 
     @Test

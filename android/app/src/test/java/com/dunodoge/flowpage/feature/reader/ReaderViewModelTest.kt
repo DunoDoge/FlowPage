@@ -9,11 +9,16 @@ import com.dunodoge.flowpage.core.contracts.ReaderAction
 import com.dunodoge.flowpage.core.contracts.ReaderState
 import com.dunodoge.flowpage.core.contracts.SnapshotUnavailableReason
 import com.dunodoge.flowpage.core.contracts.fake.FakeReaderRepository
+import com.dunodoge.flowpage.core.contracts.fake.FakeSettingsRepository
 import com.dunodoge.flowpage.core.model.AppErrorCode
 import com.dunodoge.flowpage.core.model.ArticleBlock
 import com.dunodoge.flowpage.core.model.BookmarkId
+import com.dunodoge.flowpage.core.model.ImageContent
+import com.dunodoge.flowpage.core.model.ImageId
 import com.dunodoge.flowpage.core.model.LocatorType
+import com.dunodoge.flowpage.core.model.ReaderTheme
 import com.dunodoge.flowpage.core.model.ReadingPosition
+import com.dunodoge.flowpage.core.model.ReadingSettings
 import com.dunodoge.flowpage.core.model.SnapshotDocument
 import com.dunodoge.flowpage.core.model.SnapshotId
 import com.dunodoge.flowpage.core.model.TextContent
@@ -50,11 +55,13 @@ class ReaderViewModelTest {
     private val bookmark = BookmarkId("b1")
 
     private lateinit var reader: FakeReaderRepository
+    private lateinit var settings: FakeSettingsRepository
 
     @Before
     fun setUp() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         reader = FakeReaderRepository()
+        settings = FakeSettingsRepository()
     }
 
     @After
@@ -89,8 +96,33 @@ class ReaderViewModelTest {
             },
         )
 
-    private fun viewModel(fetch: ArticleFetchUseCase = articleFetch()) =
-        ReaderViewModel(bookmark, reader, fetch)
+    private fun viewModel(
+        fetch: ArticleFetchUseCase = articleFetch(),
+        clock: () -> Long = { 1_000L },
+    ) = ReaderViewModel(bookmark, reader, fetch, settings, clock)
+
+    private fun twoParagraphDocument(): SnapshotDocument = document().copy(
+        blocks = listOf(
+            ArticleBlock.Paragraph("p1", TextContent("第一段")),
+            ArticleBlock.Paragraph("p2", TextContent("第二段正文")),
+        ),
+    )
+
+    private fun storedPosition(
+        snapshotHash: String?,
+        blockKey: String?,
+        blockOrdinal: Int = 0,
+        textOffset: Int = 0,
+    ) = ReadingPosition(
+        bookmarkId = bookmark,
+        locatorType = LocatorType.UNSPECIFIED,
+        locatorValue = "",
+        updatedAt = 1L,
+        snapshotHash = snapshotHash,
+        blockKey = blockKey,
+        blockOrdinal = blockOrdinal,
+        textOffset = textOffset,
+    )
 
     @Test
     fun contentStateCarriesDocumentAndRawPosition() = runTest {
@@ -232,5 +264,111 @@ class ReaderViewModelTest {
         assertNull("a captured body must arrive through the observed state", vm.message.value)
         assertTrue(vm.state.value is ReaderState.NoSnapshot)
         assertEquals(false, vm.fetching.value)
+    }
+
+    @Test
+    fun exactPositionResolvesExactAnchorWithoutHint() = runTest {
+        reader.seed(ReaderState.Content(bookmark, 1, twoParagraphDocument(), storedPosition("hash", "p2", textOffset = 2)))
+
+        val restore = viewModel().restore.value
+
+        assertEquals(ReaderRestore("p2", 2, adjusted = false), restore)
+    }
+
+    @Test
+    fun changedSnapshotFallsBackToSameKeyWithAdjustedHint() = runTest {
+        reader.seed(
+            ReaderState.Content(bookmark, 1, twoParagraphDocument(), storedPosition("old-hash", "p2", textOffset = 99)),
+        )
+
+        val restore = viewModel().restore.value
+
+        assertEquals("p2", restore?.blockKey)
+        assertEquals(true, restore?.adjusted)
+    }
+
+    @Test
+    fun missingAnchorFallsBackByOrdinalWithAdjustedHint() = runTest {
+        reader.seed(
+            ReaderState.Content(
+                bookmark,
+                1,
+                twoParagraphDocument(),
+                storedPosition("old-hash", "gone", blockOrdinal = 1),
+            ),
+        )
+
+        val restore = viewModel().restore.value
+
+        assertEquals("p2", restore?.blockKey)
+        assertEquals(true, restore?.adjusted)
+    }
+
+    @Test
+    fun noStoredPositionStartsAtBeginningWithoutHint() = runTest {
+        reader.seed(ReaderState.Content(bookmark, 1, twoParagraphDocument(), null))
+
+        assertEquals(ReaderRestore(blockKey = null, textOffset = 0, adjusted = false), viewModel().restore.value)
+    }
+
+    @Test
+    fun firstVisibleTextBlockIsRecordedLocallyWithAllAnchors() = runTest {
+        reader.seed(ReaderState.Content(bookmark, 1, twoParagraphDocument(), null))
+        val vm = viewModel(clock = { 1_234L })
+
+        vm.onFirstVisibleIndex(1)
+        vm.flushPosition()
+
+        val saved = reader.savedPosition(bookmark)
+        assertEquals("hash", saved?.snapshotHash)
+        assertEquals("p2", saved?.blockKey)
+        assertEquals(1, saved?.blockOrdinal)
+        assertEquals(0, saved?.textOffset)
+        assertEquals(1_234L, saved?.updatedAt)
+    }
+
+    @Test
+    fun mediaBlockAtTopIsSkippedInFavourOfFirstTextBlock() = runTest {
+        val mediaFirst = document().copy(
+            blocks = listOf(
+                ArticleBlock.Image("img1", ImageContent(ImageId("i1"), "https://example.com/i.jpg", null, 10, 10)),
+                ArticleBlock.Paragraph("p2", TextContent("第二段正文")),
+            ),
+        )
+        reader.seed(ReaderState.Content(bookmark, 1, mediaFirst, null))
+        val vm = viewModel()
+
+        vm.onFirstVisibleIndex(0)
+        vm.flushPosition()
+
+        val saved = reader.savedPosition(bookmark)
+        assertEquals("p2", saved?.blockKey)
+        assertEquals(0, saved?.blockOrdinal)
+    }
+
+    @Test
+    fun flushWithoutScrollingSavesNothing() = runTest {
+        reader.seed(ReaderState.Content(bookmark, 1, twoParagraphDocument(), null))
+        val vm = viewModel()
+
+        vm.flushPosition()
+
+        assertNull(reader.savedPosition(bookmark))
+    }
+
+    @Test
+    fun readingAppearanceReflectsPersistedSettingsAndUpdatesLocally() = runTest {
+        settings = FakeSettingsRepository(initial = com.dunodoge.flowpage.core.model.LocalSettings(
+            reading = ReadingSettings(fontScale = 1.2f, theme = ReaderTheme.SEPIA),
+        ))
+        reader.seed(ReaderState.Content(bookmark, 1, twoParagraphDocument(), null))
+        val vm = viewModel()
+        assertEquals(ReaderTheme.SEPIA, vm.reading.value.theme)
+
+        vm.updateReading(ReadingSettings(fontScale = 1.6f, theme = ReaderTheme.DARK))
+
+        val persisted = settings.current().reading
+        assertEquals(1.6f, persisted.fontScale, 0.0001f)
+        assertEquals(ReaderTheme.DARK, persisted.theme)
     }
 }

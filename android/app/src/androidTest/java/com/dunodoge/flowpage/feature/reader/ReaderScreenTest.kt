@@ -17,6 +17,8 @@ import com.dunodoge.flowpage.core.model.ArticleText
 import com.dunodoge.flowpage.core.model.BookmarkId
 import com.dunodoge.flowpage.core.model.ImageContent
 import com.dunodoge.flowpage.core.model.ImageId
+import com.dunodoge.flowpage.core.model.ReaderTheme
+import com.dunodoge.flowpage.core.model.ReadingSettings
 import com.dunodoge.flowpage.core.model.SnapshotDocument
 import com.dunodoge.flowpage.core.model.SnapshotId
 import com.dunodoge.flowpage.core.model.TextContent
@@ -24,6 +26,7 @@ import com.dunodoge.flowpage.core.model.VideoContent
 import com.dunodoge.flowpage.core.model.VideoId
 import com.dunodoge.flowpage.core.ui.theme.FlowPageTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
@@ -64,6 +67,9 @@ class ReaderScreenTest {
         onFetchArticle: () -> Unit = {},
         onRetrySnapshot: () -> Unit = {},
         onOpenOriginal: (() -> Unit)? = null,
+        reading: ReadingSettings = ReadingSettings(),
+        restore: ReaderRestore? = null,
+        onUpdateReading: (ReadingSettings) -> Unit = {},
     ) {
         composeTestRule.setContent {
             FlowPageTheme {
@@ -77,6 +83,9 @@ class ReaderScreenTest {
                     onRetrySnapshot = onRetrySnapshot,
                     onOpenOriginal = onOpenOriginal,
                     onDismissMessage = {},
+                    reading = reading,
+                    restore = restore,
+                    onUpdateReading = onUpdateReading,
                 )
             }
         }
@@ -265,4 +274,60 @@ class ReaderScreenTest {
         composeTestRule.onNodeWithText("该来源尚未支持获取正文").assertIsDisplayed()
     }
 
+
+    @Test
+    fun adjustedPositionHintIsShownForFallbackRestore() {
+        setScreen(
+            ReaderState.Content(
+                bookmark,
+                1,
+                document(ArticleBlock.Paragraph("p1", TextContent("正文"))),
+                null,
+            ),
+            restore = ReaderRestore(blockKey = "p1", textOffset = 0, adjusted = true),
+        )
+
+        composeTestRule.onNodeWithTag("reader.positionAdjusted").assertIsDisplayed()
+        composeTestRule.onNodeWithText("位置已调整到最近可读位置").assertIsDisplayed()
+    }
+
+    @Test
+    fun readingSettingsSheetAppliesThemeChange() {
+        var updated: ReadingSettings? = null
+        setScreen(
+            ReaderState.Content(
+                bookmark,
+                1,
+                document(ArticleBlock.Paragraph("p1", TextContent("正文"))),
+                null,
+            ),
+            onUpdateReading = { updated = it },
+        )
+
+        composeTestRule.onNodeWithTag("reader.settings").performClick()
+        composeTestRule.onNodeWithTag("reader.settingsSheet").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("reader.theme.DARK").performClick()
+
+        assertEquals(ReaderTheme.DARK, updated?.theme)
+    }
+
+    @Test
+    fun readingSettingsFontIncreaseChangesScale() {
+        var updated: ReadingSettings? = null
+        setScreen(
+            ReaderState.Content(
+                bookmark,
+                1,
+                document(ArticleBlock.Paragraph("p1", TextContent("正文"))),
+                null,
+            ),
+            onUpdateReading = { updated = it },
+        )
+
+        composeTestRule.onNodeWithTag("reader.settings").performClick()
+        composeTestRule.onNodeWithTag("reader.font.increase").performClick()
+
+        val fontScale = updated?.fontScale ?: 0f
+        assertTrue(fontScale > ReadingSettings.DEFAULT_FONT_SCALE)
+    }
 }

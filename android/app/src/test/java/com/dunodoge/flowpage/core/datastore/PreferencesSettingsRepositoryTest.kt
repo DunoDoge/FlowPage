@@ -4,6 +4,7 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.dunodoge.flowpage.core.contracts.AppResult
 import com.dunodoge.flowpage.core.model.ConnectionId
 import com.dunodoge.flowpage.core.model.DisplaySettings
+import com.dunodoge.flowpage.core.model.ReaderTheme
 import com.dunodoge.flowpage.core.model.ReadingSettings
 import com.dunodoge.flowpage.core.model.SortOrder
 import com.dunodoge.flowpage.core.model.SortSettings
@@ -57,5 +58,47 @@ class PreferencesSettingsRepositoryTest {
         val connection = updated.connections.getValue(ConnectionId("c1"))
         assertTrue(connection.metadataSyncAuthorized)
         assertTrue(connection.snapshotSyncEnabled)
+    }
+
+    @Test
+    fun readerAppearanceIsPersistedAndReemitted() = runTest {
+        val repository = newRepository()
+        val reading = ReadingSettings(
+            fontScale = 1.4f,
+            lineSpacing = 1.5f,
+            theme = ReaderTheme.SEPIA,
+            loadImages = false,
+        )
+
+        assertTrue(repository.updateReading(reading) is AppResult.Success)
+
+        val persisted = repository.settings.first().reading
+        assertEquals(1.4f, persisted.fontScale, 0.0001f)
+        assertEquals(1.5f, persisted.lineSpacing, 0.0001f)
+        assertEquals(ReaderTheme.SEPIA, persisted.theme)
+        assertFalse(persisted.loadImages)
+    }
+
+    @Test
+    fun updatingReadingNeverChangesSnapshotSyncAuthorization() = runTest {
+        val repository = newRepository()
+        assertTrue(repository.setSnapshotSyncEnabled(ConnectionId("c1"), true) is AppResult.Success)
+
+        assertTrue(
+            repository.updateReading(ReadingSettings(theme = ReaderTheme.DARK, loadImages = false)) is AppResult.Success,
+        )
+
+        val connection = repository.settings.first().connections.getValue(ConnectionId("c1"))
+        assertTrue("reading preferences must not enable/disable snapshot sync (R11)", connection.snapshotSyncEnabled)
+    }
+
+    @Test
+    fun outOfRangeReaderValuesAreClampedBeforePersisting() = runTest {
+        val repository = newRepository()
+        assertTrue(repository.updateReading(ReadingSettings(fontScale = 99f, lineSpacing = 0.1f)) is AppResult.Success)
+
+        val persisted = repository.settings.first().reading
+        assertEquals(ReadingSettings.MAX_FONT_SCALE, persisted.fontScale, 0.0001f)
+        assertEquals(ReadingSettings.MIN_LINE_SPACING, persisted.lineSpacing, 0.0001f)
     }
 }
