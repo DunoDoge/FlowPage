@@ -16,7 +16,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -37,10 +39,16 @@ import com.dunodoge.flowpage.core.ui.component.FeedbackBanner
 import com.dunodoge.flowpage.core.ui.theme.AppTheme
 import com.dunodoge.flowpage.core.ui.theme.FeedbackKind
 import com.dunodoge.flowpage.feature.shell.FeatureDependencies
+import com.dunodoge.flowpage.feature.transfer.ImportLaunch
+import com.dunodoge.flowpage.feature.transfer.ImportSheetHost
 import kotlinx.coroutines.launch
 
 @Composable
-fun SettingsRoute(dependencies: FeatureDependencies, onOpenImport: () -> Unit = {}) {
+fun SettingsRoute(
+    dependencies: FeatureDependencies,
+    initialImport: ImportLaunch? = null,
+    onImportConsumed: () -> Unit = {},
+) {
     val viewModel: SettingsViewModel = viewModel(
         factory = viewModelFactory {
             initializer {
@@ -53,6 +61,21 @@ fun SettingsRoute(dependencies: FeatureDependencies, onOpenImport: () -> Unit = 
     val snapshotIssues by viewModel.snapshotIssues.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
+    var showImportSheet by remember { mutableStateOf(false) }
+    var importInitialUri by remember { mutableStateOf<String?>(null) }
+    var importSession by remember { mutableIntStateOf(0) }
+
+    // A system-opened file (open-with / file share) switches to this Settings pane; open the import sheet
+    // with the delivered uri and consume it once so a later in-app import starts from an empty picker.
+    LaunchedEffect(initialImport?.token) {
+        if (initialImport != null) {
+            importSession += 1
+            importInitialUri = initialImport.uriString
+            showImportSheet = true
+            onImportConsumed()
+        }
+    }
+
     SettingsScreen(
         settings = settings,
         message = message,
@@ -62,8 +85,24 @@ fun SettingsRoute(dependencies: FeatureDependencies, onOpenImport: () -> Unit = 
         onLoadImagesChange = { enabled -> scope.launch { viewModel.setLoadImages(enabled) } },
         onRecheckSnapshot = { id -> scope.launch { viewModel.recheckSnapshot(id) } },
         onClearCache = { scope.launch { viewModel.clearCache() } },
-        onOpenImport = onOpenImport,
+        onOpenImport = {
+            importSession += 1
+            importInitialUri = null
+            showImportSheet = true
+        },
     )
+
+    if (showImportSheet) {
+        ImportSheetHost(
+            dependencies = dependencies,
+            initialUri = importInitialUri,
+            sessionKey = importSession,
+            onDismiss = {
+                showImportSheet = false
+                importInitialUri = null
+            },
+        )
+    }
 }
 
 @Composable

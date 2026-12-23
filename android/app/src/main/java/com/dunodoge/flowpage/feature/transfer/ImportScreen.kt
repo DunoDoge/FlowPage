@@ -11,13 +11,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,24 +52,38 @@ import com.dunodoge.flowpage.feature.shell.FeatureDependencies
 private val IMPORT_MIME_TYPES = arrayOf("text/html", "application/xhtml+xml", "application/json")
 
 /**
- * Stateful import route (task 9.5): builds the [ImportViewModel] from the composition root and wires the
- * SAF OpenDocument picker. The production root always supplies [FeatureDependencies.transferUseCases] and
- * [FeatureDependencies.importSourceHolder]; a missing dependency surfaces honestly (no fake entry).
+ * Import host rendered as a full-height, scrollable Material3 [ModalBottomSheet] inside the Settings page
+ * context (task 15 — information-architecture alignment with the reference product). It builds the
+ * [ImportViewModel] from the composition root, wires the SAF OpenDocument picker, and hosts the existing
+ * stateless [ImportScreen]. Closing the sheet cancels (never writes). [sessionKey] makes a fresh ViewModel
+ * per sheet open so state never leaks across openings. The production root always supplies
+ * [FeatureDependencies.transferUseCases] and [FeatureDependencies.importSourceHolder]; a missing
+ * dependency surfaces honestly (no fake entry).
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ImportRoute(
+fun ImportSheetHost(
     dependencies: FeatureDependencies,
-    onClose: () -> Unit,
-    initialUri: String? = null,
+    initialUri: String?,
+    sessionKey: Int,
+    onDismiss: () -> Unit,
 ) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val transferUseCases = dependencies.transferUseCases
     val sourceHolder = dependencies.importSourceHolder
     if (transferUseCases == null || sourceHolder == null) {
-        ImportUnavailable(onClose)
+        ModalBottomSheet(
+            onDismissRequest = onDismiss,
+            sheetState = sheetState,
+            modifier = Modifier.testTag("import.sheet"),
+        ) {
+            ImportUnavailable(onDismiss)
+        }
         return
     }
     val context = LocalContext.current
     val viewModel: ImportViewModel = viewModel(
+        key = "import-session-$sessionKey",
         factory = viewModelFactory {
             initializer {
                 ImportViewModel(
@@ -83,16 +101,24 @@ fun ImportRoute(
         if (!initialUri.isNullOrBlank()) viewModel.onStart(initialUri)
     }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    ImportScreen(
-        state = state,
-        onConfirm = viewModel::onConfirm,
-        onToggleMergeFolder = viewModel::setMergeFolderAssignment,
-        onToggleMetadata = viewModel::setMetadataField,
-        onTogglePreserveCreatedAt = viewModel::setPreserveCreatedAt,
-        onRetryFailed = viewModel::onRetryFailed,
-        onPickFile = { picker.launch(IMPORT_MIME_TYPES) },
-        onCancel = { viewModel.onCancel(); onClose() },
-    )
+    ModalBottomSheet(
+        onDismissRequest = { viewModel.onCancel(); onDismiss() },
+        sheetState = sheetState,
+        containerColor = AppTheme.colors.surface,
+        modifier = Modifier.testTag("import.sheet"),
+    ) {
+        ImportScreen(
+            state = state,
+            onConfirm = viewModel::onConfirm,
+            onToggleMergeFolder = viewModel::setMergeFolderAssignment,
+            onToggleMetadata = viewModel::setMetadataField,
+            onTogglePreserveCreatedAt = viewModel::setPreserveCreatedAt,
+            onRetryFailed = viewModel::onRetryFailed,
+            onPickFile = { picker.launch(IMPORT_MIME_TYPES) },
+            onCancel = { viewModel.onCancel(); onDismiss() },
+            modifier = Modifier.fillMaxHeight(),
+        )
+    }
 }
 
 @Composable

@@ -44,7 +44,7 @@ import com.dunodoge.flowpage.feature.collection.CollectionRoute
 import com.dunodoge.flowpage.feature.intake.IntakeLaunch
 import com.dunodoge.flowpage.feature.intake.IntakeRoute
 import com.dunodoge.flowpage.feature.transfer.ImportLaunch
-import com.dunodoge.flowpage.feature.transfer.ImportRoute
+
 import com.dunodoge.flowpage.feature.reader.ReaderRoute
 import com.dunodoge.flowpage.feature.settings.SettingsRoute
 import com.dunodoge.flowpage.feature.sync.SyncRoute
@@ -56,7 +56,7 @@ object Routes {
     const val SYNC = "sync"
     const val SETTINGS = "settings"
     const val INTAKE = "intake"
-    const val IMPORT = "import"
+
 
     /** Reader destination pattern; use [reader] to build a concrete route for one bookmark. */
     const val READER = "reader/{bookmarkId}"
@@ -104,7 +104,7 @@ fun FlowPageApp(
         val backStackEntry by navController.currentBackStackEntryAsState()
         val currentRoute = backStackEntry?.destination?.route
         val startDestination = when {
-            initialImport != null -> Routes.IMPORT
+            initialImport != null -> Routes.SETTINGS
             initialLaunch != null -> Routes.INTAKE
             else -> Routes.COLLECTION
         }
@@ -123,13 +123,13 @@ fun FlowPageApp(
             }
         }
 
-        // A delivered file (ACTION_VIEW/ACTION_SEND) opens the import preview; consumed so a later in-app
-        // import opens an empty picker instead of replaying the last file.
+        // A delivered file (ACTION_VIEW/ACTION_SEND) switches to the Settings pane and opens the import
+        // sheet there (Settings context); consumed so a later in-app import opens an empty picker.
         LaunchedEffect(initialImport?.token) {
             if (initialImport != null) {
                 pendingImport = initialImport
-                if (currentRoute != Routes.IMPORT) {
-                    navController.navigate(Routes.IMPORT)
+                if (currentRoute != Routes.SETTINGS) {
+                    navController.navigateTopLevel(Routes.SETTINGS)
                 }
             }
         }
@@ -140,12 +140,6 @@ fun FlowPageApp(
             }
         }
 
-        fun closeImport() {
-            pendingImport = null
-            if (!navController.popBackStack()) {
-                navController.navigate(Routes.COLLECTION) { launchSingleTop = true }
-            }
-        }
 
         // The reader is a full-screen destination: it hides the floating tab bar so the article is the
         // only thing on screen (back returns to the collection that opened it).
@@ -159,7 +153,7 @@ fun FlowPageApp(
         Scaffold(
             containerColor = AppTheme.colors.surface,
             bottomBar = {
-                if (currentRoute != Routes.INTAKE && currentRoute != Routes.READER && currentRoute != Routes.IMPORT) {
+                if (currentRoute != Routes.INTAKE && currentRoute != Routes.READER) {
                     AppFloatingTabBar(
                         currentRoute = currentRoute,
                         onSelect = { route -> navController.navigateTopLevel(route) },
@@ -192,23 +186,15 @@ fun FlowPageApp(
                         initialLaunch = pendingLaunch,
                     )
                 }
-                composable(Routes.IMPORT) {
-                    ImportRoute(
-                        dependencies = dependencies,
-                        onClose = { closeImport() },
-                        initialUri = pendingImport?.uriString,
-                    )
-                }
+
                 composable(Routes.SYNC) {
                     SyncRoute(dependencies)
                 }
                 composable(Routes.SETTINGS) {
                     SettingsRoute(
                         dependencies = dependencies,
-                        onOpenImport = {
-                            pendingImport = null
-                            navController.navigate(Routes.IMPORT)
-                        },
+                        initialImport = pendingImport,
+                        onImportConsumed = { pendingImport = null },
                     )
                 }
                 composable(
