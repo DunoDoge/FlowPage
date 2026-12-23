@@ -109,5 +109,6 @@ fun ReaderRoute(
         restore = restore,
         onUpdateReading = viewModel::updateReading,
         onFirstVisibleIndex = viewModel::onFirstVisibleIndex,
+        imageRepository = dependencies.imageRepository,
     )
 }

@@ -4,6 +4,7 @@ import com.dunodoge.flowpage.core.contracts.CaptureUseCase
 import com.dunodoge.flowpage.core.contracts.BatchWriteRepository
 import com.dunodoge.flowpage.core.contracts.Connectivity
 import com.dunodoge.flowpage.core.contracts.DetailWriteRepository
+import com.dunodoge.flowpage.core.contracts.ImageRepository
 import com.dunodoge.flowpage.core.contracts.IntakeUseCases
 import com.dunodoge.flowpage.core.contracts.LibraryRepository
 import com.dunodoge.flowpage.core.contracts.OrganizerRepository
@@ -89,6 +90,11 @@ class FeatureDependencies(
      * action is only offered when both are present.
      */
     val articleFetch: ArticleFetchUseCase? = null,
+    /**
+     * Reader image pipeline (tasks 8.1 / R12-R15). Null in pure in-memory UI tests: image blocks then keep
+     * their static placeholder and load nothing (never a fabricated image).
+     */
+    val imageRepository: ImageRepository? = null,
 ) {
     companion object {
         /** Real assembly: real repositories + the caller-supplied real sync engine. */
@@ -107,6 +113,7 @@ class FeatureDependencies(
             detailRepository: DetailWriteRepository? = null,
             readerRepository: ReaderRepository? = null,
             articleFetch: ArticleFetchUseCase? = null,
+            imageRepository: ImageRepository? = null,
         ): FeatureDependencies = FeatureDependencies(
             libraryRepository = libraryRepository,
             settingsRepository = settingsRepository,
@@ -128,6 +135,7 @@ class FeatureDependencies(
             detailRepository = detailRepository ?: (libraryRepository as? DetailWriteRepository),
             readerRepository = readerRepository,
             articleFetch = articleFetch,
+            imageRepository = imageRepository,
         )
     }
 }

@@ -8,6 +8,7 @@ import com.dunodoge.flowpage.core.contracts.BatchWriteRepository
 import com.dunodoge.flowpage.core.contracts.CaptureUseCase
 import com.dunodoge.flowpage.core.contracts.DetailWriteRepository
 import com.dunodoge.flowpage.core.contracts.DraftStore
+import com.dunodoge.flowpage.core.contracts.ImageRepository
 import com.dunodoge.flowpage.core.contracts.IntakeUseCases
 import com.dunodoge.flowpage.core.contracts.LibraryRepository
 import com.dunodoge.flowpage.core.contracts.OperationKind
@@ -29,6 +30,9 @@ import com.dunodoge.flowpage.core.intake.PrepareIntakeUseCase
 import com.dunodoge.flowpage.core.library.CaptureBookmarkStore
 import com.dunodoge.flowpage.core.library.LocalDataModule
 import com.dunodoge.flowpage.core.library.RoomCaptureBookmarkStore
+import com.dunodoge.flowpage.core.media.CoilImageRepository
+import com.dunodoge.flowpage.core.media.CoilReaderImageLoader
+import com.dunodoge.flowpage.core.media.createReaderImageLoader
 import com.dunodoge.flowpage.core.model.AppErrorCode
 import com.dunodoge.flowpage.core.model.NormalizedUrl
 import com.dunodoge.flowpage.core.model.WriterId
@@ -197,6 +201,24 @@ class AppContainer(application: Application) {
     /** Real DataStore-backed settings repository (single source of device preferences). */
     val settingsRepository: SettingsRepository by lazy { PreferencesSettingsRepository.create(applicationContext) }
 
+    /** Single Coil loader shared by the reader image pipeline (decode + in-memory cache), task 8.1. */
+    private val readerImageLoader: coil3.ImageLoader by lazy { createReaderImageLoader(applicationContext) }
+
+    /**
+     * Reader image repository (tasks 8.1 / R12-R15): visible-only, switch-gated, rebuildable file cache.
+     * It shares the credential-free page transport; it is never called for off-screen images.
+     */
+    val imageRepository: ImageRepository by lazy {
+        CoilImageRepository(
+            loader = CoilReaderImageLoader(
+                context = applicationContext,
+                imageLoader = readerImageLoader,
+                transport = pageFetchTransport,
+            ),
+            settingsRepository = settingsRepository,
+        )
+    }
+
     /** Keystore-backed credential store (ciphertext only; password never persisted in plaintext). */
     val credentialStore: KeystoreCredentialStore by lazy { KeystoreCredentialStore(applicationContext) }
 
@@ -246,6 +268,7 @@ class AppContainer(application: Application) {
             detailRepository = detailRepository,
             readerRepository = readerRepository,
             articleFetch = articleFetch,
+            imageRepository = imageRepository,
         )
     }
 

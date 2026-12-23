@@ -22,6 +22,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -29,10 +30,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import com.dunodoge.flowpage.core.contracts.ImageRepository
 import com.dunodoge.flowpage.core.contracts.ReaderAction
 import com.dunodoge.flowpage.core.contracts.ReaderState
 import com.dunodoge.flowpage.core.contracts.SnapshotUnavailableReason
+import com.dunodoge.flowpage.core.media.ReaderVisibilityTracker
 import com.dunodoge.flowpage.core.model.ArticleText
+import com.dunodoge.flowpage.core.model.ImageId
 import com.dunodoge.flowpage.core.model.ReadingSettings
 import com.dunodoge.flowpage.core.ui.component.AppPrimaryButton
 import com.dunodoge.flowpage.core.ui.component.AppSecondaryButton
@@ -41,6 +45,7 @@ import com.dunodoge.flowpage.core.ui.component.FeedbackBanner
 import com.dunodoge.flowpage.core.ui.theme.AppTheme
 import com.dunodoge.flowpage.core.ui.theme.FeedbackKind
 import com.dunodoge.flowpage.feature.reader.components.ReaderBlock
+import kotlinx.coroutines.launch
 
 /**
  * Reader screen (tasks 7.4 / 7.5 / 7.6, design D12 / D14 / D15).
@@ -71,6 +76,7 @@ fun ReaderScreen(
     restore: ReaderRestore? = null,
     onUpdateReading: (ReadingSettings) -> Unit = {},
     onFirstVisibleIndex: (Int, Int) -> Unit = { _, _ -> },
+    imageRepository: ImageRepository? = null,
 ) {
     val palette = paletteFor(reading.theme)
     val metrics = ReaderTextMetrics.of(reading)
@@ -78,6 +84,8 @@ fun ReaderScreen(
     val contentHash = content?.document?.contentHash
     var showSettings by remember { mutableStateOf(false) }
     var hintDismissed by remember(contentHash) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val onRetryImage: (ImageId) -> Unit = { imageId -> scope.launch { imageRepository?.retry(imageId) } }
     val showAdjustedHint = content != null && restore?.adjusted == true && !hintDismissed
 
     CompositionLocalProvider(LocalReaderPalette provides palette) {
@@ -133,6 +141,8 @@ fun ReaderScreen(
                         metrics = metrics,
                         restore = restore,
                         onFirstVisibleIndex = onFirstVisibleIndex,
+                        imageRepository = imageRepository,
+                        onRetryImage = onRetryImage,
                     )
 
                     is ReaderState.NoSnapshot -> NoSnapshotView(
@@ -201,10 +211,32 @@ private fun ReaderContent(
     metrics: ReaderTextMetrics,
     restore: ReaderRestore?,
     onFirstVisibleIndex: (Int, Int) -> Unit,
+    imageRepository: ImageRepository?,
+    onRetryImage: (ImageId) -> Unit,
 ) {
     val document = content.document
     val listState = rememberLazyListState()
     var restored by remember(document.contentHash) { mutableStateOf(false) }
+    var visibleBlockKeys by remember(document.contentHash) { mutableStateOf(emptySet<String>()) }
+
+    // Real viewport gate (R12): only blocks intersecting the viewport may create an image request, so
+    // LazyColumn's off-screen prefetch composition can never trigger a download.
+    LaunchedEffect(listState, document.contentHash) {
+        snapshotFlow {
+            val info = listState.layoutInfo
+            ReaderVisibilityTracker.visibleKeys(
+                viewportStart = info.viewportStartOffset,
+                viewportEnd = info.viewportEndOffset,
+                blocks = info.visibleItemsInfo.map { item ->
+                    ReaderVisibilityTracker.VisibleBlock(
+                        key = item.key as? String ?: "",
+                        offset = item.offset,
+                        size = item.size,
+                    )
+                },
+            )
+        }.collect { visibleBlockKeys = it }
+    }
 
     // Position once per snapshot identity (R08/D15): land inside the anchor block at the saved in-block
     // offset; media arriving later re-emits blocks but never re-jumps.
@@ -239,7 +271,14 @@ private fun ReaderContent(
             key = { block -> block.blockKey },
             contentType = { block -> if (ArticleText.isMedia(block)) "media" else "text" },
         ) { block ->
-            ReaderBlock(block = block, metrics = metrics)
+            ReaderBlock(
+                block = block,
+                metrics = metrics,
+                imageRepository = imageRepository,
+                imageVisible = block.blockKey in visibleBlockKeys,
+                ownerBookmarkId = document.bookmarkId,
+                onRetryImage = onRetryImage,
+            )
         }
     }
 }

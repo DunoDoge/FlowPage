@@ -4,11 +4,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -16,6 +18,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,39 +40,58 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import com.dunodoge.flowpage.core.contracts.ImageRepository
+import com.dunodoge.flowpage.core.contracts.MediaErrorKind
+import com.dunodoge.flowpage.core.contracts.ReaderImageRequest
+import com.dunodoge.flowpage.core.contracts.ReaderImageState
 import com.dunodoge.flowpage.core.model.ArticleBlock
+import com.dunodoge.flowpage.core.model.BookmarkId
 import com.dunodoge.flowpage.core.model.ImageContent
+import com.dunodoge.flowpage.core.model.ImageId
 import com.dunodoge.flowpage.core.model.TextContent
+import com.dunodoge.flowpage.core.model.VideoContent
+import com.dunodoge.flowpage.core.ui.component.AppTextButton
 import com.dunodoge.flowpage.core.ui.theme.AppTheme
 import com.dunodoge.flowpage.feature.reader.LocalReaderPalette
 import com.dunodoge.flowpage.feature.reader.ReaderTextMetrics
 import com.dunodoge.flowpage.feature.reader.readerScaled
+import java.io.File
 
 /**
- * Block renderers for the reader (tasks 7.4 / 7.6 / design D14, matrix R01 / R06 / R07 / R17).
+ * Block renderers for the reader (tasks 7.4 / 7.6 / 8.1 / design D14 / D16, matrix R01 / R06 / R07 /
+ * R12-R17).
  *
  * Every block is its own composable rendered inside the caller's `LazyColumn`, so no single oversized
  * `Text` is built and nothing is truncated to a preview length. Text blocks wrap their text in a
- * [SelectionContainer]; media blocks ([ImageBlock] / [VideoBlock]) contain no selectable text and expose
- * NO open/play/viewer action (§8 owns those) — they only show the information already in the snapshot
- * (alt text, platform, title, duration) with a stable placeholder (R17 / R27).
- *
- * [metrics] applies the reader's font scale / line spacing on top of the semantic typography tokens, and
- * the article colour set comes from [LocalReaderPalette] so the reading theme is independent of the app
- * chrome (R07). Both are display-only and never touch the snapshot content.
+ * [SelectionContainer]; media blocks ([ImageBlock] / [VideoBlock]) contain no selectable text. Images now
+ * actually load — but only when the block is visible AND the reading image switch is on — through the
+ * [ImageRepository]; when no repository is wired (pure UI tests) or the block is off-screen they keep the
+ * static placeholder and issue no request (R12/R15). Video still exposes no play action (§8.2/8.5).
  */
 @Composable
 fun ReaderBlock(
     block: ArticleBlock,
     metrics: ReaderTextMetrics,
     modifier: Modifier = Modifier,
+    imageRepository: ImageRepository? = null,
+    imageVisible: Boolean = false,
+    ownerBookmarkId: BookmarkId? = null,
+    onRetryImage: (ImageId) -> Unit = {},
 ) {
     when (block) {
         is ArticleBlock.Heading -> HeadingBlock(block, metrics, modifier)
         is ArticleBlock.Paragraph -> ParagraphBlock(block, metrics, modifier)
         is ArticleBlock.ListBlock -> ListBlockView(block, metrics, modifier)
         is ArticleBlock.Quote -> QuoteBlock(block, metrics, modifier)
-        is ArticleBlock.Image -> ImageBlock(block, modifier)
+        is ArticleBlock.Image -> ImageBlock(
+            block = block,
+            modifier = modifier,
+            imageRepository = imageRepository,
+            imageVisible = imageVisible,
+            ownerBookmarkId = ownerBookmarkId,
+            onRetryImage = onRetryImage,
+        )
         is ArticleBlock.Video -> VideoBlock(block, modifier)
         is ArticleBlock.Unknown -> UnknownBlock(block, metrics, modifier)
     }
@@ -149,34 +172,140 @@ private fun QuoteBlock(block: ArticleBlock.Quote, metrics: ReaderTextMetrics, mo
 }
 
 @Composable
-private fun ImageBlock(block: ArticleBlock.Image, modifier: Modifier) {
-    val palette = LocalReaderPalette.current
+private fun ImageBlock(
+    block: ArticleBlock.Image,
+    modifier: Modifier,
+    imageRepository: ImageRepository?,
+    imageVisible: Boolean,
+    ownerBookmarkId: BookmarkId?,
+    onRetryImage: (ImageId) -> Unit,
+) {
     val image = block.image
-    val ratio = aspectRatioOf(image)
+    // No repository (pure in-memory UI test) or the block is off-screen: static placeholder, no request.
+    // Only a visible block may subscribe, which is exactly what forbids whole-article preload (R12).
+    if (imageRepository == null || ownerBookmarkId == null || !imageVisible) {
+        ImageStatusPlaceholder(image, block.blockKey, staticLabel(image), modifier)
+        return
+    }
+    val request = remember(image.imageId, image.url, ownerBookmarkId) {
+        ReaderImageRequest(imageId = image.imageId, url = image.url, ownerBookmarkId = ownerBookmarkId)
+    }
+    val state by imageRepository.observeImage(request)
+        .collectAsState(initial = ReaderImageState.Loading(image.imageId))
+    when (val current = state) {
+        is ReaderImageState.Cached -> CachedImage(current, image, block.blockKey, modifier)
+        is ReaderImageState.Loading -> ImageStatusPlaceholder(image, block.blockKey, "正在加载图片…", modifier)
+        is ReaderImageState.Hidden -> ImageStatusPlaceholder(image, block.blockKey, "图片已隐藏", modifier)
+        is ReaderImageState.Unavailable -> ImageFailurePlaceholder(
+            image = image,
+            blockKey = block.blockKey,
+            label = failureLabel(current.kind),
+            onRetry = { onRetryImage(image.imageId) },
+            modifier = modifier,
+        )
+    }
+}
+
+@Composable
+private fun CachedImage(
+    state: ReaderImageState.Cached,
+    image: ImageContent,
+    blockKey: String,
+    modifier: Modifier,
+) {
+    val description = image.altText?.takeIf { it.isNotBlank() } ?: "图片"
+    ImageFrame(image = image, blockKey = blockKey, modifier = modifier, description = description) {
+        AsyncImage(
+            model = File(state.localPath),
+            contentDescription = description,
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
+@Composable
+private fun ImageStatusPlaceholder(
+    image: ImageContent,
+    blockKey: String,
+    label: String,
+    modifier: Modifier,
+) {
     val description = image.altText?.takeIf { it.isNotBlank() } ?: "图片占位"
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .aspectRatio(ratio)
-            .clip(AppTheme.shapes.medium)
-            .background(palette.surfaceAlt)
-            .border(1.dp, palette.border, AppTheme.shapes.medium)
-            // A readable image description (alt text or a placeholder label) for screen readers.
-            .semantics {
-                this.contentDescription = description
-                role = Role.Image
-            }
-            .testTag("reader.image.${block.blockKey}"),
-        contentAlignment = Alignment.Center,
-    ) {
+    ImageFrame(image = image, blockKey = blockKey, modifier = modifier, description = description) {
         Text(
-            text = description,
+            text = label,
             style = AppTheme.typography.labelSmall,
-            color = palette.contentMuted,
+            color = LocalReaderPalette.current.contentMuted,
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(AppTheme.spacing.md),
         )
     }
+}
+
+@Composable
+private fun ImageFailurePlaceholder(
+    image: ImageContent,
+    blockKey: String,
+    label: String,
+    onRetry: () -> Unit,
+    modifier: Modifier,
+) {
+    val description = image.altText?.takeIf { it.isNotBlank() } ?: "图片占位"
+    ImageFrame(image = image, blockKey = blockKey, modifier = modifier, description = description) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.xs),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = label,
+                style = AppTheme.typography.labelSmall,
+                color = LocalReaderPalette.current.contentMuted,
+                textAlign = TextAlign.Center,
+            )
+            // Single-image retry only: never an endless automatic loop (R14).
+            AppTextButton(
+                text = "重试",
+                onClick = onRetry,
+                modifier = Modifier.testTag("reader.image.retry.$blockKey"),
+            )
+        }
+    }
+}
+
+/** Frames every image state with the same stable aspect ratio so loading never shifts text (R13/R14). */
+@Composable
+private fun ImageFrame(
+    image: ImageContent,
+    blockKey: String,
+    modifier: Modifier,
+    description: String,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val palette = LocalReaderPalette.current
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .aspectRatio(aspectRatioOf(image))
+            .clip(AppTheme.shapes.medium)
+            .background(palette.surfaceAlt)
+            .border(1.dp, palette.border, AppTheme.shapes.medium)
+            .semantics {
+                this.contentDescription = description
+                role = Role.Image
+            }
+            .testTag("reader.image.$blockKey"),
+        contentAlignment = Alignment.Center,
+        content = content,
+    )
+}
+
+private fun staticLabel(image: ImageContent): String =
+    image.altText?.takeIf { it.isNotBlank() } ?: "图片占位"
+
+private fun failureLabel(kind: MediaErrorKind): String = when (kind) {
+    MediaErrorKind.OFFLINE -> "离线，图片未加载"
+    MediaErrorKind.DECODE_FAILED -> "图片无法显示"
+    MediaErrorKind.NOT_FOUND -> "图片不存在"
 }
 
 @Composable
@@ -213,11 +342,7 @@ private fun VideoBlock(block: ArticleBlock.Video, modifier: Modifier) {
             verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.xs),
         ) {
             video.platform?.takeIf { it.isNotBlank() }?.let {
-                Text(
-                    text = it,
-                    style = AppTheme.typography.labelSmall,
-                    color = palette.contentSecondary,
-                )
+                Text(it, style = AppTheme.typography.labelSmall, color = palette.contentSecondary)
             }
             video.title?.takeIf { it.isNotBlank() }?.let {
                 Text(
@@ -229,11 +354,7 @@ private fun VideoBlock(block: ArticleBlock.Video, modifier: Modifier) {
                 )
             }
             video.durationText?.takeIf { it.isNotBlank() }?.let {
-                Text(
-                    text = it,
-                    style = AppTheme.typography.labelSmall,
-                    color = palette.contentMuted,
-                )
+                Text(it, style = AppTheme.typography.labelSmall, color = palette.contentMuted)
             }
         }
     }
@@ -278,8 +399,6 @@ private fun annotated(content: TextContent, linkColor: Color): AnnotatedString =
     buildAnnotatedString {
         append(content.text)
         content.validLinks().forEach { link ->
-            // Colour only, no underline: the open action is wired in §8, so no affordance that implies a
-            // tappable link is shown yet (R27). The `reader-link` annotation carries the target.
             addStyle(SpanStyle(color = linkColor), link.start, link.endExclusive)
             addStringAnnotation(
                 tag = "reader-link",
@@ -299,7 +418,7 @@ private fun headingStyle(level: Int): TextStyle = when {
 }
 
 /** Screen-reader description of a video card built only from the snapshot's own fields. */
-private fun videoDescription(video: com.dunodoge.flowpage.core.model.VideoContent): String {
+private fun videoDescription(video: VideoContent): String {
     val parts = buildList {
         add("视频")
         video.platform?.takeIf { it.isNotBlank() }?.let { add(it) }
