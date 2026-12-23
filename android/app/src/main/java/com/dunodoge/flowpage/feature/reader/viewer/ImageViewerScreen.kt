@@ -194,7 +194,8 @@ private fun ZoomableImage(path: String, description: String, scale: Float, offse
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(scrollState, enabled = scale <= 1f),
+            .verticalScroll(scrollState, enabled = scale <= 1f)
+            .testTag("viewer.image"),
     ) {
         AsyncImage(
             model = File(path),
@@ -208,8 +209,7 @@ private fun ZoomableImage(path: String, description: String, scale: Float, offse
                     scaleY = scale
                     translationX = offset.x
                     translationY = offset.y
-                }
-                .testTag("viewer.image"),
+                },
         )
     }
 }
