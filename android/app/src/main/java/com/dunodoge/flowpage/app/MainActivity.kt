@@ -67,14 +67,10 @@ class MainActivity : ComponentActivity() {
             // A plain web link arrives via the http(s) VIEW filter and is handled by intake, so only
             // content:// or file:// VIEW deliveries are treated as file imports.
             Intent.ACTION_VIEW -> intent.data?.takeIf { it.scheme == "content" || it.scheme == "file" }
-            Intent.ACTION_SEND -> {
-                val type = intent.type?.lowercase()
-                if (type != null && type.startsWith("text/") && type != "text/html") {
-                    null
-                } else {
-                    streamUri(intent)
-                }
-            }
+            // A delivered file stream (EXTRA_STREAM / clip uri) always wins over text, so a text/plain share
+            // that also carries a file is imported (not treated as pasted text). Pure text (no stream) falls
+            // through to the intake pipeline below.
+            Intent.ACTION_SEND -> streamUri(intent)
             else -> null
         }
     }

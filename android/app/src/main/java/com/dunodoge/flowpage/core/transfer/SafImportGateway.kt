@@ -92,6 +92,9 @@ class AndroidSafImportGateway(
         if (!stagingDir.exists() && !stagingDir.mkdirs()) {
             return AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED))
         }
+        // Bound staging growth: remove copies left over from previous imports before writing the new one,
+        // so a cancelled/completed import never accumulates temp files (keeps at most the current copy).
+        stagingDir.listFiles()?.forEach { stale -> runCatching { stale.delete() } }
         val displayName = queryDisplayName(uri)
         val target = File(stagingDir, "import-${UUID.randomUUID()}.tmp")
         val digest = MessageDigest.getInstance("SHA-256")
