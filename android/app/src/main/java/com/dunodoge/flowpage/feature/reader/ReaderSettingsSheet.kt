@@ -7,11 +7,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.dunodoge.flowpage.core.model.ReaderTheme
 import com.dunodoge.flowpage.core.model.ReadingSettings
@@ -37,6 +42,8 @@ fun ReaderSettingsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                // Scrollable so a 200% system font cannot clip the lower controls (R25).
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = AppTheme.spacing.lg, vertical = AppTheme.spacing.sm)
                 .testTag("reader.settingsSheet"),
             verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.md),
@@ -64,6 +71,8 @@ fun ReaderSettingsSheet(
                 },
                 decreaseTag = "reader.font.decrease",
                 increaseTag = "reader.font.increase",
+                decreaseDescription = "减小字号",
+                increaseDescription = "增大字号",
             )
 
             StepperRow(
@@ -83,6 +92,8 @@ fun ReaderSettingsSheet(
                 },
                 decreaseTag = "reader.line.decrease",
                 increaseTag = "reader.line.increase",
+                decreaseDescription = "减小行距",
+                increaseDescription = "增大行距",
             )
 
             Text(
@@ -96,7 +107,9 @@ fun ReaderSettingsSheet(
                     AppTextButton(
                         text = if (selected) "✓ ${themeLabel(theme)}" else themeLabel(theme),
                         onClick = { onReadingChange(reading.copy(theme = theme)) },
-                        modifier = Modifier.testTag("reader.theme.${theme.name}"),
+                        modifier = Modifier
+                            .testTag("reader.theme.${theme.name}")
+                            .semantics { this.selected = selected },
                     )
                 }
             }
@@ -115,6 +128,8 @@ private fun StepperRow(
     onIncrease: () -> Unit,
     decreaseTag: String,
     increaseTag: String,
+    decreaseDescription: String,
+    increaseDescription: String,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -131,7 +146,9 @@ private fun StepperRow(
             text = "A−",
             onClick = onDecrease,
             enabled = canDecrease,
-            modifier = Modifier.testTag(decreaseTag),
+            modifier = Modifier
+                .testTag(decreaseTag)
+                .semantics { contentDescription = decreaseDescription },
         )
         Text(
             text = value,
@@ -142,7 +159,9 @@ private fun StepperRow(
             text = "A+",
             onClick = onIncrease,
             enabled = canIncrease,
-            modifier = Modifier.testTag(increaseTag),
+            modifier = Modifier
+                .testTag(increaseTag)
+                .semantics { contentDescription = increaseDescription },
         )
     }
 }

@@ -22,6 +22,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -75,7 +80,8 @@ private fun HeadingBlock(block: ArticleBlock.Heading, metrics: ReaderTextMetrics
         content = block.content,
         style = headingStyle(block.level).readerScaled(metrics),
         color = LocalReaderPalette.current.contentPrimary,
-        modifier = modifier.testTag("reader.block.${block.blockKey}"),
+        // Expose the block as a heading so screen readers can jump between sections in content order.
+        modifier = modifier.semantics { heading() }.testTag("reader.block.${block.blockKey}"),
     )
 }
 
@@ -147,6 +153,7 @@ private fun ImageBlock(block: ArticleBlock.Image, modifier: Modifier) {
     val palette = LocalReaderPalette.current
     val image = block.image
     val ratio = aspectRatioOf(image)
+    val description = image.altText?.takeIf { it.isNotBlank() } ?: "图片占位"
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -154,11 +161,16 @@ private fun ImageBlock(block: ArticleBlock.Image, modifier: Modifier) {
             .clip(AppTheme.shapes.medium)
             .background(palette.surfaceAlt)
             .border(1.dp, palette.border, AppTheme.shapes.medium)
+            // A readable image description (alt text or a placeholder label) for screen readers.
+            .semantics {
+                this.contentDescription = description
+                role = Role.Image
+            }
             .testTag("reader.image.${block.blockKey}"),
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text = image.altText?.takeIf { it.isNotBlank() } ?: "图片",
+            text = description,
             style = AppTheme.typography.labelSmall,
             color = palette.contentMuted,
             textAlign = TextAlign.Center,
@@ -176,6 +188,11 @@ private fun VideoBlock(block: ArticleBlock.Video, modifier: Modifier) {
             .fillMaxWidth()
             .clip(AppTheme.shapes.medium)
             .background(palette.surfaceAlt)
+            // A readable video-card description; there is no play action yet (§8), so the role is media.
+            .semantics {
+                this.contentDescription = videoDescription(video)
+                role = Role.Image
+            }
             .testTag("reader.video.${block.blockKey}"),
     ) {
         Box(
@@ -196,7 +213,11 @@ private fun VideoBlock(block: ArticleBlock.Video, modifier: Modifier) {
             verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.xs),
         ) {
             video.platform?.takeIf { it.isNotBlank() }?.let {
-                Text(it, style = AppTheme.typography.labelSmall, color = palette.contentSecondary)
+                Text(
+                    text = it,
+                    style = AppTheme.typography.labelSmall,
+                    color = palette.contentSecondary,
+                )
             }
             video.title?.takeIf { it.isNotBlank() }?.let {
                 Text(
@@ -208,7 +229,11 @@ private fun VideoBlock(block: ArticleBlock.Video, modifier: Modifier) {
                 )
             }
             video.durationText?.takeIf { it.isNotBlank() }?.let {
-                Text(it, style = AppTheme.typography.labelSmall, color = palette.contentMuted)
+                Text(
+                    text = it,
+                    style = AppTheme.typography.labelSmall,
+                    color = palette.contentMuted,
+                )
             }
         }
     }
@@ -271,6 +296,17 @@ private fun headingStyle(level: Int): TextStyle = when {
     level <= 1 -> AppTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
     level == 2 -> AppTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold)
     else -> AppTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+}
+
+/** Screen-reader description of a video card built only from the snapshot's own fields. */
+private fun videoDescription(video: com.dunodoge.flowpage.core.model.VideoContent): String {
+    val parts = buildList {
+        add("视频")
+        video.platform?.takeIf { it.isNotBlank() }?.let { add(it) }
+        video.title?.takeIf { it.isNotBlank() }?.let { add(it) }
+        video.durationText?.takeIf { it.isNotBlank() }?.let { add(it) }
+    }
+    return parts.joinToString(" ")
 }
 
 /** Stable aspect ratio for an image placeholder: real dimensions when known, else 16:9. */

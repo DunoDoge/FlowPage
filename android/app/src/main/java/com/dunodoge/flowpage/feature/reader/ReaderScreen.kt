@@ -2,6 +2,8 @@ package com.dunodoge.flowpage.feature.reader
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -178,7 +180,8 @@ private fun ReaderTopBar(title: String, onBack: () -> Unit, onOpenSettings: (() 
             text = title,
             style = AppTheme.typography.labelLarge,
             color = AppTheme.colors.contentSecondary,
-            maxLines = 1,
+            // Two lines so a 200% system font never clips the title to an unreadable stub (R25).
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).testTag("reader.title"),
         )
@@ -251,38 +254,42 @@ private fun NoSnapshotView(
     val palette = LocalReaderPalette.current
     val canFetch = ReaderAction.FETCH_SNAPSHOT in state.availableActions
     val canOpenOriginal = ReaderAction.OPEN_ORIGINAL in state.availableActions && onOpenOriginal != null
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(AppTheme.spacing.xl)
-            .testTag("reader.noSnapshot"),
-        verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.md, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(
-            text = "还没有本地正文",
-            style = AppTheme.typography.titleMedium,
-            color = palette.contentPrimary,
-        )
-        Text(
-            text = "这篇收藏目前只保存了链接，尚未获取正文。",
-            style = AppTheme.typography.bodyMedium,
-            color = palette.contentSecondary,
-        )
-        if (canFetch) {
-            AppPrimaryButton(
-                text = if (fetching) "正在获取…" else "获取正文",
-                onClick = onFetchArticle,
-                enabled = !fetching,
-                modifier = Modifier.testTag("reader.fetch"),
+    // Centred when it fits, scrollable when a 200% font makes it taller than the screen (R25).
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(AppTheme.spacing.xl)
+                .testTag("reader.noSnapshot"),
+            verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.md, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = "还没有本地正文",
+                style = AppTheme.typography.titleMedium,
+                color = palette.contentPrimary,
             )
-        }
-        if (canOpenOriginal) {
-            AppSecondaryButton(
-                text = "打开原文",
-                onClick = { onOpenOriginal?.invoke() },
-                modifier = Modifier.testTag("reader.openOriginal"),
+            Text(
+                text = "这篇收藏目前只保存了链接，尚未获取正文。",
+                style = AppTheme.typography.bodyMedium,
+                color = palette.contentSecondary,
             )
+            if (canFetch) {
+                AppPrimaryButton(
+                    text = if (fetching) "正在获取…" else "获取正文",
+                    onClick = onFetchArticle,
+                    enabled = !fetching,
+                    modifier = Modifier.testTag("reader.fetch"),
+                )
+            }
+            if (canOpenOriginal) {
+                AppSecondaryButton(
+                    text = "打开原文",
+                    onClick = { onOpenOriginal?.invoke() },
+                    modifier = Modifier.testTag("reader.openOriginal"),
+                )
+            }
         }
     }
 }
@@ -305,28 +312,31 @@ private fun UnavailableView(
         SnapshotUnavailableReason.MISSING ->
             "正文缺失" to "本地未找到这篇正文快照。收藏仍然保留，可重试或打开原文。"
     }
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(AppTheme.spacing.xl)
-            .testTag("reader.unavailable"),
-        verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.md, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(title, style = AppTheme.typography.titleMedium, color = palette.contentPrimary)
-        Text(detail, style = AppTheme.typography.bodyMedium, color = palette.contentSecondary)
-        AppPrimaryButton(
-            text = if (fetching) "重试中…" else "重试",
-            onClick = onRetrySnapshot,
-            enabled = !fetching,
-            modifier = Modifier.testTag("reader.retry"),
-        )
-        if (onOpenOriginal != null) {
-            AppSecondaryButton(
-                text = "打开原文",
-                onClick = onOpenOriginal,
-                modifier = Modifier.testTag("reader.openOriginal"),
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(AppTheme.spacing.xl)
+                .testTag("reader.unavailable"),
+            verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.md, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(title, style = AppTheme.typography.titleMedium, color = palette.contentPrimary)
+            Text(detail, style = AppTheme.typography.bodyMedium, color = palette.contentSecondary)
+            AppPrimaryButton(
+                text = if (fetching) "重试中…" else "重试",
+                onClick = onRetrySnapshot,
+                enabled = !fetching,
+                modifier = Modifier.testTag("reader.retry"),
             )
+            if (onOpenOriginal != null) {
+                AppSecondaryButton(
+                    text = "打开原文",
+                    onClick = onOpenOriginal,
+                    modifier = Modifier.testTag("reader.openOriginal"),
+                )
+            }
         }
     }
 }
