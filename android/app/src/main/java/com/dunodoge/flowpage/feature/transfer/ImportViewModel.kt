@@ -3,6 +3,7 @@ package com.dunodoge.flowpage.feature.transfer
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dunodoge.flowpage.core.contracts.AppResult
+import com.dunodoge.flowpage.core.contracts.ImportItemResult
 import com.dunodoge.flowpage.core.contracts.ImportItemStatus
 import com.dunodoge.flowpage.core.contracts.ImportMergePolicy
 import com.dunodoge.flowpage.core.contracts.ImportMetadataField
@@ -22,7 +23,8 @@ import kotlinx.coroutines.withContext
 
 /**
  * Reads the delivered file's size/display name. Abstracted so the ViewModel is JVM-testable without
- * Android; the production implementation uses ContentResolver (OpenableColumns).
+ * Android; the production implementation uses ContentResolver (OpenableColumns). It is invoked from the
+ * ViewModel on the IO dispatcher (never on the main thread).
  */
 interface ImportFileMetadataResolver {
     fun sizeBytes(uriString: String): Long
@@ -32,13 +34,17 @@ interface ImportFileMetadataResolver {
 /**
  * UDF ViewModel for the import preview/confirm flow (tasks 9.5/9.6).
  *
- * - [onStart]/[onPickFile] write the URI into [ImportSourceHolder] then call [TransferUseCases.prepareImport]
- *   with the declared size; success enters [ImportUiState.Preview], rejections map to a typed
- *   [ImportUiState.Empty]/[ImportUiState.Error] (all zero-write). Nothing is written before confirm.
+ * - [onStart]/[onPickFile] write the URI into [ImportSourceHolder] then resolve size/display name ON THE
+ *   IO DISPATCHER (a ContentResolver query is blocking) and call [TransferUseCases.prepareImport] on the
+ *   work dispatcher; the holder is cleared once the private copy exists. Success enters
+ *   [ImportUiState.Preview]; rejections map to a typed [ImportUiState.Empty]/[ImportUiState.Error] (all
+ *   zero-write). Nothing is written before confirm.
  * - Merge options are only offered where [ImportPreview.supportedMerge] allows; unselected fields never
  *   change an existing bookmark.
- * - [onConfirm] streams [TransferUseCases.confirmImport] accumulating real per-status counts; `done`
- *   enters [ImportUiState.Result]. [onRetryFailed] re-confirms the SAME previewId (idempotent).
+ * - [onConfirm]/[onRetryFailed] stream [TransferUseCases.confirmImport] and keep a per-itemKey status map;
+ *   Result counts are ALWAYS summarized from that map, so a retry only updates the previously FAILED items
+ *   (succeeded items replay their stored status) and counts never inflate: NEW+MERGED+EXISTING+SKIPPED+
+ *   INVALID+FAILED == map size == total.
  * - [onCancel] returns to Idle without writing.
  */
 class ImportViewModel(
@@ -46,6 +52,7 @@ class ImportViewModel(
     private val sourceHolder: ImportSourceHolder,
     private val metadataResolver: ImportFileMetadataResolver,
     private val workDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<ImportUiState>(ImportUiState.Idle)
@@ -54,8 +61,14 @@ class ImportViewModel(
     private var activePreview: ImportPreview? = null
     private var lastOptions: ImportMergeOptions = ImportMergeOptions()
 
+    /** Single source of Result counts, keyed by itemKey so retry updates statuses in place (no double count). */
+    private val itemStates = LinkedHashMap<String, ImportItemResult>()
+    private var processedThisRun = 0
+
     fun onStart(uriString: String?) {
         if (uriString.isNullOrBlank()) {
+            resetConfirmState()
+            activePreview = null
             _uiState.value = ImportUiState.Idle
             return
         }
@@ -68,16 +81,29 @@ class ImportViewModel(
     }
 
     private fun prepare(uriString: String) {
+        resetConfirmState()
+        activePreview = null
         sourceHolder.set(uriString)
-        val size = runCatching { metadataResolver.sizeBytes(uriString) }.getOrDefault(0L)
-        val displayName = runCatching { metadataResolver.displayName(uriString) }.getOrNull()
         _uiState.value = ImportUiState.Loading
         viewModelScope.launch {
-            val outcome = withContext(workDispatcher) {
-                transferUseCases.prepareImport(ImportRequest(sizeBytes = size))
+            // A ContentResolver query/openAssetFileDescriptor is blocking: resolve metadata off the main thread.
+            val metadata = withContext(ioDispatcher) {
+                val size = runCatching { metadataResolver.sizeBytes(uriString) }.getOrDefault(0L)
+                val name = runCatching { metadataResolver.displayName(uriString) }.getOrNull()
+                size to name
+            }
+            val outcome = try {
+                withContext(workDispatcher) {
+                    transferUseCases.prepareImport(ImportRequest(sizeBytes = metadata.first))
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } finally {
+                // The private copy already exists after prepareImport returns; the delivered URI is one-shot.
+                sourceHolder.clear()
             }
             when (outcome) {
-                is AppResult.Success -> handlePreview(outcome.value, displayName)
+                is AppResult.Success -> handlePreview(outcome.value, metadata.second)
                 is AppResult.Failure -> _uiState.value = failureState(outcome.error.code)
             }
         }
@@ -151,32 +177,18 @@ class ImportViewModel(
     private fun startConfirm(preview: ImportPreview, options: ImportMergeOptions) {
         lastOptions = options
         val total = preview.totalCount
-        _uiState.value = ImportUiState.Confirming(preview, ImportProgressSnapshot(total = total))
+        processedThisRun = 0
+        _uiState.value = ImportUiState.Confirming(preview, snapshotFrom(total))
         viewModelScope.launch {
-            var snapshot = ImportProgressSnapshot(total = total)
-            val failed = ArrayList<ImportFailedItem>()
             try {
                 transferUseCases.confirmImport(preview.previewId, options.toPolicy()).collect { progress ->
-                    snapshot = snapshot.withStatus(progress.item.status).copy(processed = progress.processed)
-                    if (progress.item.status == ImportItemStatus.FAILED) {
-                        failed += ImportFailedItem(progress.item.itemKey, progress.item.error)
-                    }
+                    itemStates[progress.item.itemKey] = progress.item
+                    processedThisRun = progress.processed
                     if (!progress.done) {
-                        _uiState.value = ImportUiState.Confirming(preview, snapshot)
+                        _uiState.value = ImportUiState.Confirming(preview, snapshotFrom(total))
                     }
                 }
-                _uiState.value = ImportUiState.Result(
-                    ImportResult(
-                        total = if (total > 0) total else snapshot.processed,
-                        newCount = snapshot.newCount,
-                        mergedCount = snapshot.mergedCount,
-                        existingCount = snapshot.existingCount,
-                        skippedCount = snapshot.skippedCount,
-                        invalidCount = snapshot.invalidCount,
-                        failedCount = snapshot.failedCount,
-                        failedItems = failed,
-                    ),
-                )
+                _uiState.value = ImportUiState.Result(resultFrom(total))
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -187,9 +199,45 @@ class ImportViewModel(
 
     fun onCancel() {
         if (_uiState.value is ImportUiState.Confirming) return
-        _uiState.value = ImportUiState.Idle
+        resetConfirmState()
         activePreview = null
+        sourceHolder.clear()
+        _uiState.value = ImportUiState.Idle
     }
+
+    private fun resetConfirmState() {
+        itemStates.clear()
+        processedThisRun = 0
+    }
+
+    private fun snapshotFrom(total: Int): ImportProgressSnapshot = ImportProgressSnapshot(
+        processed = processedThisRun,
+        total = total,
+        newCount = countOf(ImportItemStatus.NEW),
+        mergedCount = countOf(ImportItemStatus.MERGED),
+        existingCount = countOf(ImportItemStatus.EXISTING),
+        skippedCount = countOf(ImportItemStatus.SKIPPED),
+        invalidCount = countOf(ImportItemStatus.INVALID),
+        failedCount = countOf(ImportItemStatus.FAILED),
+    )
+
+    private fun resultFrom(total: Int): ImportResult {
+        val failed = itemStates.values
+            .filter { it.status == ImportItemStatus.FAILED }
+            .map { ImportFailedItem(it.itemKey, it.error) }
+        return ImportResult(
+            total = if (total > 0) total else itemStates.size,
+            newCount = countOf(ImportItemStatus.NEW),
+            mergedCount = countOf(ImportItemStatus.MERGED),
+            existingCount = countOf(ImportItemStatus.EXISTING),
+            skippedCount = countOf(ImportItemStatus.SKIPPED),
+            invalidCount = countOf(ImportItemStatus.INVALID),
+            failedCount = countOf(ImportItemStatus.FAILED),
+            failedItems = failed,
+        )
+    }
+
+    private fun countOf(status: ImportItemStatus): Int = itemStates.values.count { it.status == status }
 
     private fun ImportMergeOptions.toPolicy(): ImportMergePolicy {
         val fields = buildSet {
