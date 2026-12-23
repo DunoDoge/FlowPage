@@ -8,6 +8,8 @@ import com.dunodoge.flowpage.core.contracts.AppResult
 import com.dunodoge.flowpage.core.contracts.ImportRequest
 import com.dunodoge.flowpage.core.contracts.TransferFileFormat
 import com.dunodoge.flowpage.core.model.AppErrorCode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -80,6 +82,12 @@ class AndroidSafImportGateway(
         if (request.sizeBytes > ImportLimits.MAX_IMPORT_BYTES) {
             return AppResult.Failure(AppError(AppErrorCode.IMPORT_TOO_LARGE))
         }
+        // ContentResolver reading + temp-file copy + head sniff are blocking IO: run them off the caller
+        // thread so a large delivered file can never block the UI thread (ANR).
+        return withContext(Dispatchers.IO) { receiveBlocking(request) }
+    }
+
+    private fun receiveBlocking(request: ImportRequest): AppResult<ImportInput> {
         val uri = uriProvider() ?: return AppResult.Failure(AppError(AppErrorCode.IMPORT_UNSUPPORTED))
         if (!stagingDir.exists() && !stagingDir.mkdirs()) {
             return AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED))

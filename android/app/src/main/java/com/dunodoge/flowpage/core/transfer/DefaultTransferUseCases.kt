@@ -23,19 +23,25 @@ import com.dunodoge.flowpage.core.model.ConnectionId
 import com.dunodoge.flowpage.core.model.PreviewId
 import com.dunodoge.flowpage.core.model.WriterId
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Default [TransferUseCases] over the SAF gateway + format parsers + import commit coordinator
  * (design D18/D19). This batch (9.x) implements the full non-UI import path:
  * [prepareImport] reads the delivered file via the gateway, sniffs the real format, parses it and builds
  * a bound [ImportPreview]; [confirmImport] streams per-item progress by committing each item in its own
- * idempotent transaction.
+ * idempotent transaction. All blocking file IO runs on [Dispatchers.IO], never on the caller thread.
+ *
+ * Prepared-import cache lifetime: [prepared] holds at most [MAX_PREPARED] prepared imports in an in-memory
+ * LRU. It is PROCESS-LOCAL and only bridges a preview to its confirmation within the SAME app process;
+ * it is NOT persisted, so a confirmation after process death cannot be served (the caller must prepare
+ * again). This is the documented limitation for the §9 core layer.
  *
  * Export and share are intentionally SAFE FAILURES for now — §10 completes them. They never fake a
  * success result.
@@ -58,14 +64,19 @@ class DefaultTransferUseCases(
         authorizedConnections = authorizedConnections,
     )
 
-    /** Prepared imports held for the confirmation step, keyed by previewId (single-process lifetime). */
-    private val prepared = ConcurrentHashMap<String, PreparedImport>()
-
     private data class PreparedImport(val preview: ImportPreview, val parsed: ParsedImport)
 
     private sealed interface ParseOutcome {
         data class Ok(val parsed: ParsedImport) : ParseOutcome
         data class Fail(val code: AppErrorCode) : ParseOutcome
+    }
+
+    private val preparedLock = Any()
+
+    /** Bounded, access-ordered LRU: the least-recently-used preview is evicted beyond [MAX_PREPARED]. */
+    private val prepared = object : LinkedHashMap<String, PreparedImport>(MAX_PREPARED, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, PreparedImport>): Boolean =
+            size > MAX_PREPARED
     }
 
     override suspend fun prepareImport(request: ImportRequest): AppResult<ImportPreview> {
@@ -94,15 +105,16 @@ class DefaultTransferUseCases(
         val preview = builder.build(previewId, input.sourceFingerprint, parsed) { url ->
             database.bookmarkDao().findByUrl(url) != null
         }
-        prepared[previewId.value] = PreparedImport(preview, parsed)
+        synchronized(preparedLock) { prepared[previewId.value] = PreparedImport(preview, parsed) }
         return AppResult.Success(preview)
     }
 
     override fun confirmImport(previewId: PreviewId, policy: ImportMergePolicy): Flow<ImportProgress> = flow {
-        val preparedImport = prepared[previewId.value]
+        // The prepared entry wraps the parsed snapshot already bound to sourceFingerprint at prepare
+        // time; confirmation never re-reads the private copy, so a swapped file cannot affect an
+        // already-prepared preview. Missing (or evicted) entry -> one explicit FAILED terminal.
+        val preparedImport = synchronized(preparedLock) { prepared[previewId.value] }
         if (preparedImport == null) {
-            // A missing prepared import must not silently emit an empty flow (which would leave the UI
-            // stuck). Emit one explicit FAILED terminal so the caller can surface it and move on.
             emit(
                 ImportProgress(
                     previewId = previewId,
@@ -126,9 +138,12 @@ class DefaultTransferUseCases(
     override suspend fun prepareShare(request: ShareRequest): AppResult<SharePreview> =
         failure(AppErrorCode.LOCAL_WRITE_FAILED)
 
-    private fun readAndParse(input: ImportInput): ParseOutcome = when (input.format) {
-        TransferFileFormat.HTML -> parseHtml(input)
-        TransferFileFormat.JSON -> parseJson(input)
+    /** All file IO (read the bounded private copy) runs on [Dispatchers.IO]; parsing is CPU-bound. */
+    private suspend fun readAndParse(input: ImportInput): ParseOutcome = withContext(Dispatchers.IO) {
+        when (input.format) {
+            TransferFileFormat.HTML -> parseHtml(input)
+            TransferFileFormat.JSON -> parseJson(input)
+        }
     }
 
     private fun parseHtml(input: ImportInput): ParseOutcome {
@@ -175,4 +190,8 @@ class DefaultTransferUseCases(
     }
 
     private fun <T> failure(code: AppErrorCode): AppResult<T> = AppResult.Failure(AppError(code))
+
+    private companion object {
+        const val MAX_PREPARED = 16
+    }
 }
