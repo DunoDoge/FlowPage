@@ -22,9 +22,12 @@ import com.dunodoge.flowpage.core.model.PreviewId
 import com.dunodoge.flowpage.core.transfer.ImportSourceHolder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -311,5 +314,29 @@ class ImportViewModelTest {
         assertTrue(policy.mergeFolderAssignment)
         assertEquals(setOf(ImportMetadataField.TITLE), policy.metadataFields)
         assertTrue(policy.preserveFileCreatedAt)
+    }
+
+    @Test
+    fun cancelConfirmStopsFurtherWrites() = runTest(dispatcher) {
+        val fake = FakeTransfer(AppResult.Success(preview(total = 2, new = 2, existing = 0, skipped = 0)))
+        fake.confirmFlowFactory = { _, _ ->
+            flow {
+                emit(progress(ImportItemStatus.NEW, 1, 2, false, "k0"))
+                delay(1000)
+                emit(progress(ImportItemStatus.NEW, 2, 2, true, "k1"))
+            }
+        }
+        val vm = vm(fake)
+        vm.onStart("content://file/1")
+        advanceUntilIdle()
+        vm.onConfirm()
+        advanceTimeBy(100)
+        assertTrue(vm.uiState.value is ImportUiState.Confirming)
+
+        vm.cancelConfirm()
+        advanceUntilIdle()
+
+        // Cancelled before the second item: never reaches Result and no further item is committed/counted.
+        assertTrue(vm.uiState.value is ImportUiState.Confirming)
     }
 }

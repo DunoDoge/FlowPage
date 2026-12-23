@@ -141,7 +141,7 @@ class ImportScreenTest {
     }
 
     @Test
-    fun rendersInsideBottomSheetSheetContext() {
+    fun rendersInsideBottomSheetContext() {
         composeTestRule.setContent {
             FlowPageTheme {
                 ModalBottomSheet(onDismissRequest = {}) {
@@ -158,7 +158,7 @@ class ImportScreenTest {
                 }
             }
         }
-        composeTestRule.onNodeWithTag("import.preview").assertExists()
-        composeTestRule.onNodeWithTag("import.confirm").assertExists()
+        composeTestRule.onNodeWithTag("import.preview").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("import.confirm").assertIsDisplayed()
     }
 }
