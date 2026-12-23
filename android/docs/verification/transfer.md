@@ -34,26 +34,29 @@
 ## 门禁与设备证据（§9 最终）
 | 项 | 结果 |
 |---|---|
-| JVM 单测 `:app:testDebugUnitTest` | **666 tests / 0 failures / 0 errors / 0 skipped**（106+ 测试类；基线 647 + 核心层 10 + ImportViewModelTest 9） |
+| JVM 单测 `:app:testDebugUnitTest` | **667 tests / 0 failures / 0 errors / 0 skipped**（基线 647 + 核心层 10 + ImportViewModelTest 10，含 cancelConfirmStopsFurtherWrites） |
 | `:app:lintDebug` | **0 errors / 18 warnings**（均既有依赖/Manifest 类；transfer 新代码 0 告警） |
 | `:app:assembleDebug` / `:app:assembleAndroidTest` | **BUILD SUCCESSFUL** |
 | 设备 connected（Pixel_Tablet API36）定向 instrumented | **27 tests / 0 失败**（ImportScreenTest Compose + ImportCommitCoordinatorInstrumentedTest + JsonBookmarkParserInstrumentedTest） |
 | 平台中立禁用词 grep 自检 | **CLEAN**（android 目录，无跨平台术语） |
 
-### 设备端到端（真实 HTML，Pixel_Tablet 冷启动）
+### 设备端到端（真实 HTML，Pixel_Tablet；UI 经对齐为设置页内底部 Modal Sheet，非独立页）
 导入文件：`bookmarks_test.html`（Netscape 书签，3 层文件夹：Bookmarks bar〔PERSONAL_TOOLBAR_FOLDER=true〕/ Dev / Deep；4 条书签含 ADD_DATE）。
 
 | 步骤 | 观测 | 截图 |
 |---|---|---|
 | 冷启动主页（空库） | "还没有收藏" | `build/verify/transfer/home.png` |
-| 设置页导入入口 | "导入书签文件（HTML/JSON）"+"确认前不会写入任何内容" | `build/verify/transfer/settings.png` |
-| 导入页 Idle | "确认后才会写入本地库；取消不会写入任何内容" | `build/verify/transfer/picker.png` |
+| 设置页导入入口（sheet 宿主在设置页上下文） | "导入书签文件（HTML/JSON）"+"确认前不会写入任何内容" | `build/verify/transfer/sheet_settings.png` |
+| 点"导入书签文件"→ 底部 Modal Sheet 弹出（Idle） | 内容 y≈243 自底部弹出、上方露出设置页；"确认后才会写入本地库；取消不会写入任何内容" | `build/verify/transfer/sheet_open.png` |
 | 系统选择器 Downloads | bookmarks_test.html 可见可选 | `build/verify/transfer/docsui.png` |
-| 导入预览（内容嗅探 HTML） | 格式 HTML·版本0；总数4·有效4·无效0；新增4·合并0·已存在0·跳过0；文件夹3·标签0；已忽略1个工具栏语义标记；合并选项默认不改 | `build/verify/transfer/preview.png` |
-| 确认导入结果 | 新增4·合并0·已存在0·跳过0·无效0·失败0（共4，守恒） | `build/verify/transfer/result.png` |
+| sheet 内导入预览（内容嗅探 HTML） | 格式 HTML·版本0；总数4·有效4·无效0；新增4·合并0·已存在0·跳过0；文件夹3·标签0；已忽略1个工具栏语义标记；合并选项默认不改 | `build/verify/transfer/sheet_preview.png` |
+| sheet 内确认结果 | 新增4·合并0·已存在0·跳过0·无效0·失败0（共4，守恒） | `build/verify/transfer/sheet_result.png` |
 | 列表回读 | "4 条"：Issue Tracker / Compose Guide / Kotlin Docs / Example Alpha（标题+URL 正确，最深归属） | `build/verify/transfer/list_stream.png` |
 
-结论：三入口一致进入同一预览管线；内容嗅探识别真实格式；预览计数守恒、语义标记仅忽略并披露；确认前零写入；确认后分项统计守恒并正确落库多级文件夹与书签；深层书签（Compose Guide 位于 3 层 Deep）归属最深文件夹。
+结论：三入口（设置页按钮 / 系统打开方式 VIEW / 文件分享 SEND）一致进入同一设置页内 Modal Sheet 预览管线；内容嗅探识别真实格式；预览计数守恒、语义标记仅忽略并披露；确认前零写入；确认后分项统计守恒并正确落库多级文件夹与书签；深层书签（Compose Guide 位于 3 层 Deep）归属最深文件夹。
+
+> **UI/IA 对齐（PREFERENCE_16）**：按鸿蒙 IA 将导入由"独立全屏页"重构为"设置页上下文内底部 Modal Sheet"（Material3 `ModalBottomSheet`，`skipPartiallyExpanded=true` 全屏可滚动；`ImportScreen/ImportViewModel/ImportUiState` 业务逻辑冻结未改，仅换宿主）。系统打开方式/文件分享：冷启动 `startDestination=SETTINGS`、热启动 `navigateTopLevel(SETTINGS)` 后由 SettingsRoute 打开同一 sheet（token 一次性消费）。
+> **Major-1 回归修复**：sheet 常驻 SETTINGS entry store，确认写入中关闭会导致"后台无 UI 续写"；已修——Confirming 时 `confirmValueChange` 阻止 Hidden、`onDismissRequest` 忽略关闭（`rememberUpdatedState` 读最新态）；`ImportViewModel` 持 `confirmJob`，`cancelConfirm()/onCleared()` 取消 confirm 流；仅 Idle/Preview/Result 关闭等价取消（确认前零写入）；新增单测 `cancelConfirmStopsFurtherWrites` 覆盖。
 
 ## 契约 / schema 影响面
 - `AppErrorCode` 新增 5 个封闭码（`IMPORT_UNSUPPORTED`/`IMPORT_TOO_LARGE`/`IMPORT_EMPTY`/`IMPORT_STRUCTURE_INVALID`/`IMPORT_ITEM_INVALID`，共 25 码），`ContractBaselineTest` 同步期望集（未删/未跳过），`AppError` 文案 +5，`AppTokens.feedbackKindFor` +5；`docs/contracts.md` §2.1/§8.5 同步。「不新增 AppErrorCode」决策经架构 Owner 批准于 2026-12-23 加例外（导入分类需独立码区分空态/超限/不支持版本/坏结构）。
@@ -66,4 +69,4 @@
 3. JSON 导入线格式（`version/folders/tags/bookmarks`）为本变更范围内 envelope，B-06 若冻结不同线格式需联动 parser/规格修订。
 4. `PreparedImport` 为进程内 LRU 缓存（上限 16），confirm 依赖“预览→确认同进程”；跨进程重启不恢复（已注释声明）。
 5. 普通网页（含 `<dl>` 但无书签）经 core 归为 `IMPORT_STRUCTURE_INVALID`，UI 以 Error（零写入、无确认）呈现，非独立“空态”文案。
-6. T29 千条性能（导入预览 ≤3s）归 §12 专项。
+6. T29 千条性能（导入预览 ≤3s）归 §12 专项。7. 导入 sheet 在 Confirming（确认写入中）不可下滑/点遮罩关闭（防止后台无 UI 续写）；`cancelConfirm()/onCleared()` 会中断 confirm 流；仅 Idle/Preview/Result 关闭等价取消（确认前零写入）。
