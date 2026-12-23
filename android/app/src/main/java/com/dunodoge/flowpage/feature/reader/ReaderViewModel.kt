@@ -7,9 +7,17 @@ import com.dunodoge.flowpage.core.contracts.CaptureOutcome
 import com.dunodoge.flowpage.core.contracts.CaptureRejection
 import com.dunodoge.flowpage.core.contracts.ReaderRepository
 import com.dunodoge.flowpage.core.contracts.ReaderState
+import com.dunodoge.flowpage.core.contracts.SettingsRepository
 import com.dunodoge.flowpage.core.contracts.SnapshotUnavailableReason
+import com.dunodoge.flowpage.core.model.ArticleText
 import com.dunodoge.flowpage.core.model.BookmarkId
+import com.dunodoge.flowpage.core.model.LocatorType
+import com.dunodoge.flowpage.core.model.ReadingPosition
+import com.dunodoge.flowpage.core.model.ReadingSettings
 import com.dunodoge.flowpage.core.reader.ArticleFetchUseCase
+import com.dunodoge.flowpage.core.reader.ReadingPositionRecorder
+import com.dunodoge.flowpage.core.reader.ReadingPositionResolver
+import com.dunodoge.flowpage.core.reader.ResolvedPosition
 import com.dunodoge.flowpage.core.ui.theme.FeedbackKind
 import com.dunodoge.flowpage.core.ui.theme.feedbackKindFor
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -18,6 +26,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transform
@@ -27,26 +37,42 @@ import kotlinx.coroutines.launch
 data class ReaderMessage(val kind: FeedbackKind, val text: String)
 
 /**
- * Reader ViewModel (tasks 7.4 / 7.5, design D12 / D14).
+ * Where the article should be positioned the first time its body appears (task 7.6 / design D15 / R08/R09).
+ * A null [blockKey] means "start of the article"; [adjusted] is the single signal the screen uses to show
+ * the "位置已调整" hint.
+ */
+data class ReaderRestore(
+    val blockKey: String?,
+    val textOffset: Int,
+    val adjusted: Boolean,
+)
+
+/**
+ * Reader ViewModel (tasks 7.4 / 7.5 / 7.6, design D12 / D14 / D15).
  *
  * [state] observes [ReaderRepository.observeReader] for one bookmark through `flatMapLatest`, so a new
- * observation (an explicit retry) cancels the previous one. Every emission is additionally checked
- * against the current bookmark id and a monotonic per-view-model generation, so a delayed result for an
- * older object/subscription can never overwrite a newer state (D12 / R05).
+ * observation (an explicit retry) cancels the previous one. Every emission is additionally checked against
+ * the current bookmark id and a monotonic per-view-model generation, so a delayed result for an older
+ * object/subscription can never overwrite a newer state (D12 / R05).
  *
- * [ReaderState.Content.position] is the raw locally stored reading position and is passed through
- * untouched for the reading-position restore of task 7.6; this task does not scroll yet.
+ * Position (R08/R09): the first body of a snapshot is resolved once through [ReadingPositionResolver] into
+ * [restore]; the screen scrolls there and shows the adjusted hint only when the anchor could not be exact.
+ * The first visible block is recorded through a debounced [ReadingPositionRecorder] and written only via
+ * [ReaderRepository.savePosition] — local-only, never synced (R10). Reading appearance [reading] comes from
+ * [SettingsRepository] (R07) and never modifies the snapshot or URL.
  *
- * Fetch/retry are the ONLY ways this ViewModel writes: [fetchArticle] reuses the version-guarded
- * [ArticleFetchUseCase] (R02/R03) and [retrySnapshot] re-reads the local snapshot (R03). Neither fakes a
- * success — a Pending/Failed/Unsupported/Rejected outcome becomes an honest message and the observed
- * state stays what the data really is.
+ * Fetch/retry are the ONLY ways this ViewModel touches the body: [fetchArticle] reuses the version-guarded
+ * [ArticleFetchUseCase] (R02/R03) and [retrySnapshot] re-reads the local snapshot. Neither fakes a success —
+ * a Pending/Failed/Unsupported/Rejected outcome becomes an honest message. The reader NEVER drives snapshot
+ * sync: it only reads local snapshots and no dependency here can enable a remote fetch (R11).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ReaderViewModel(
     val bookmarkId: BookmarkId,
     private val reader: ReaderRepository,
     private val articleFetch: ArticleFetchUseCase,
+    private val settingsRepository: SettingsRepository,
+    private val clock: () -> Long = { System.currentTimeMillis() },
 ) : ViewModel() {
 
     private data class Target(val id: BookmarkId, val generation: Long)
@@ -61,6 +87,26 @@ class ReaderViewModel(
 
     private val _message = MutableStateFlow<ReaderMessage?>(null)
     val message: StateFlow<ReaderMessage?> = _message
+
+    private val _restore = MutableStateFlow<ReaderRestore?>(null)
+
+    /** First-entry position target; null until a body arrives. */
+    val restore: StateFlow<ReaderRestore?> = _restore
+
+    /** Latest body, used to derive a position from the first visible block. */
+    private var latestContent: ReaderState.Content? = null
+
+    /** The document hash already positioned for; a later re-emission of the same body must not re-jump. */
+    private var restoredHash: String? = null
+
+    private val recorder = ReadingPositionRecorder(viewModelScope) { position ->
+        reader.savePosition(position)
+    }
+
+    /** Current reading appearance; every change is persisted locally and reflected here (R07). */
+    val reading: StateFlow<ReadingSettings> = settingsRepository.settings
+        .map { it.reading }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, ReadingSettings())
 
     val state: StateFlow<ReaderState> = target
         .flatMapLatest { current ->
@@ -83,6 +129,7 @@ class ReaderViewModel(
                         ),
                     )
                 }
+                .onEach(::observeBody)
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, ReaderState.Loading(bookmarkId, 0L))
 
@@ -124,6 +171,48 @@ class ReaderViewModel(
         }
     }
 
+    /** Persists a reading-appearance change (R07); the [reading] flow re-emits so the preview updates. */
+    fun updateReading(settings: ReadingSettings) {
+        viewModelScope.launch {
+            when (val result = settingsRepository.updateReading(settings.clamped())) {
+                is AppResult.Failure ->
+                    _message.value = ReaderMessage(feedbackKindFor(result.error.code), result.error.userMessage)
+
+                is AppResult.Success -> Unit
+            }
+        }
+    }
+
+    /**
+     * Records the current first visible block (task 7.6 / R08). Media blocks at the top are skipped in
+     * favour of the first text block at or after [index], because only text blocks are valid anchors.
+     */
+    fun onFirstVisibleIndex(index: Int) {
+        val content = latestContent ?: return
+        val blocks = content.document.blocks
+        if (index !in blocks.indices) return
+        val anchor = blocks.drop(index).firstOrNull { ArticleText.of(it) != null } ?: return
+        val ordinal = blocks.filter { ArticleText.of(it) != null }.indexOfFirst { it.blockKey == anchor.blockKey }
+        if (ordinal < 0) return
+        recorder.record(
+            ReadingPosition(
+                bookmarkId = bookmarkId,
+                locatorType = LocatorType.UNSPECIFIED,
+                locatorValue = "",
+                updatedAt = clock(),
+                snapshotHash = content.document.contentHash,
+                blockKey = anchor.blockKey,
+                blockOrdinal = ordinal,
+                textOffset = 0,
+            ),
+        )
+    }
+
+    /** Writes any pending debounced position immediately (onStop / leaving the reader). */
+    fun flushPosition() {
+        viewModelScope.launch { recorder.flush() }
+    }
+
     /** Reported by the route when no activity can handle the original-page intent (real degradation). */
     fun noteOpenOriginalFailed() {
         _message.value = ReaderMessage(FeedbackKind.ERROR, "无法打开原文，请检查浏览器是否可用")
@@ -131,6 +220,20 @@ class ReaderViewModel(
 
     fun clearMessage() {
         _message.value = null
+    }
+
+    /** Resolves the body's first-entry anchor exactly once per snapshot (R08/R09, no re-jump on media). */
+    private fun observeBody(state: ReaderState) {
+        val content = state as? ReaderState.Content ?: return
+        latestContent = content
+        val hash = content.document.contentHash
+        if (hash == restoredHash) return
+        restoredHash = hash
+        _restore.value = when (val resolved = ReadingPositionResolver.resolve(content.position, content.document)) {
+            is ResolvedPosition.Exact -> ReaderRestore(resolved.blockKey, resolved.textOffset, adjusted = false)
+            is ResolvedPosition.Fallback -> ReaderRestore(resolved.blockKey, resolved.textOffset, adjusted = true)
+            is ResolvedPosition.Start -> ReaderRestore(blockKey = null, textOffset = 0, adjusted = resolved.adjusted)
+        }
     }
 
     private fun refresh() {

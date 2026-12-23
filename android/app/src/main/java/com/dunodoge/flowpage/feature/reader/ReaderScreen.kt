@@ -1,5 +1,6 @@
 package com.dunodoge.flowpage.feature.reader
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -12,6 +13,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -20,25 +28,25 @@ import com.dunodoge.flowpage.core.contracts.ReaderAction
 import com.dunodoge.flowpage.core.contracts.ReaderState
 import com.dunodoge.flowpage.core.contracts.SnapshotUnavailableReason
 import com.dunodoge.flowpage.core.model.ArticleText
-import com.dunodoge.flowpage.core.model.SnapshotDocument
+import com.dunodoge.flowpage.core.model.ReadingSettings
 import com.dunodoge.flowpage.core.ui.component.AppPrimaryButton
 import com.dunodoge.flowpage.core.ui.component.AppSecondaryButton
 import com.dunodoge.flowpage.core.ui.component.AppTextButton
 import com.dunodoge.flowpage.core.ui.component.FeedbackBanner
 import com.dunodoge.flowpage.core.ui.component.LoadingState
 import com.dunodoge.flowpage.core.ui.theme.AppTheme
+import com.dunodoge.flowpage.core.ui.theme.FeedbackKind
 import com.dunodoge.flowpage.feature.reader.components.ReaderBlock
 
 /**
- * Reader screen (tasks 7.4 / 7.5, design D12 / D14, matrix R01–R06 / R17 / R27).
+ * Reader screen (tasks 7.4 / 7.5 / 7.6, design D12 / D14 / D15).
  *
  * Renders the [ReaderState] contract faithfully — no state is faked:
  * - [ReaderState.Content] → a [LazyColumn] over the snapshot blocks with a stable `blockKey` key and a
- *   text/media `contentType`; long articles stay fully reachable and media arrival never moves text. The
- *   document title lives only in the top bar (the body does not repeat it).
- * - [ReaderState.NoSnapshot] → the real empty state with only the actions the state actually offers
- *   (R02/R27): fetch only when [ReaderAction.FETCH_SNAPSHOT] is present, original only when a real URL is
- *   known, and no button at all when neither is available.
+ *   text/media `contentType`; text uses the [reading] font scale / line spacing and the [reading] theme
+ *   palette (R07). The body is scrolled once to the resolved [restore] anchor (R08) and shows the
+ *   "位置已调整" hint when the anchor had to fall back (R09).
+ * - [ReaderState.NoSnapshot] → the real empty state with only the actions the state actually offers.
  * - [ReaderState.Unavailable] → a distinct message per reason plus retry / original (R03).
  * - [ReaderState.Gone] → renders nothing (the route pops); no residue of deleted content (R05).
  * - [ReaderState.Loading] → progress.
@@ -55,47 +63,98 @@ fun ReaderScreen(
     onOpenOriginal: (() -> Unit)?,
     onDismissMessage: () -> Unit,
     modifier: Modifier = Modifier,
+    reading: ReadingSettings = ReadingSettings(),
+    restore: ReaderRestore? = null,
+    onUpdateReading: (ReadingSettings) -> Unit = {},
+    onFirstVisibleIndex: (Int) -> Unit = {},
 ) {
-    Column(modifier = modifier.fillMaxSize().testTag("reader.screen")) {
-        ReaderTopBar(title = titleOf(state, bookmarkTitle), onBack = onBack)
+    val palette = paletteFor(reading.theme)
+    val metrics = ReaderTextMetrics.of(reading)
+    val content = state as? ReaderState.Content
+    val contentHash = content?.document?.contentHash
+    var showSettings by remember { mutableStateOf(false) }
+    var hintDismissed by remember(contentHash) { mutableStateOf(false) }
+    val showAdjustedHint = content != null && restore?.adjusted == true && !hintDismissed
 
-        if (message != null) {
-            FeedbackBanner(
-                kind = message.kind,
-                message = message.text,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = AppTheme.spacing.lg, vertical = AppTheme.spacing.xs)
-                    .testTag("reader.message"),
-                actionLabel = "知道了",
-                onAction = onDismissMessage,
+    CompositionLocalProvider(LocalReaderPalette provides palette) {
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .background(palette.background)
+                .testTag("reader.screen"),
+        ) {
+            ReaderTopBar(
+                title = titleOf(state, bookmarkTitle),
+                onBack = onBack,
+                onOpenSettings = if (content != null) ({ showSettings = true }) else null,
             )
+
+            if (message != null) {
+                FeedbackBanner(
+                    kind = message.kind,
+                    message = message.text,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = AppTheme.spacing.lg, vertical = AppTheme.spacing.xs)
+                        .testTag("reader.message"),
+                    actionLabel = "知道了",
+                    onAction = onDismissMessage,
+                )
+            }
+
+            if (showAdjustedHint) {
+                FeedbackBanner(
+                    kind = FeedbackKind.INFO,
+                    message = "位置已调整到最近可读位置",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = AppTheme.spacing.lg, vertical = AppTheme.spacing.xs)
+                        .testTag("reader.positionAdjusted"),
+                    actionLabel = "知道了",
+                    onAction = { hintDismissed = true },
+                )
+            }
+
+            when (state) {
+                is ReaderState.Loading -> LoadingState(message = "正在打开正文…")
+                is ReaderState.Content -> ReaderContent(
+                    content = state,
+                    metrics = metrics,
+                    restore = restore,
+                    onFirstVisibleIndex = onFirstVisibleIndex,
+                )
+
+                is ReaderState.NoSnapshot -> NoSnapshotView(
+                    state = state,
+                    fetching = fetching,
+                    onFetchArticle = onFetchArticle,
+                    onOpenOriginal = onOpenOriginal,
+                )
+
+                is ReaderState.Unavailable -> UnavailableView(
+                    state = state,
+                    fetching = fetching,
+                    onRetrySnapshot = onRetrySnapshot,
+                    onOpenOriginal = onOpenOriginal,
+                )
+
+                is ReaderState.Gone -> Unit
+            }
         }
+    }
 
-        when (state) {
-            is ReaderState.Loading -> LoadingState(message = "正在打开正文…")
-            is ReaderState.Content -> ReaderContent(document = state.document)
-            is ReaderState.NoSnapshot -> NoSnapshotView(
-                state = state,
-                fetching = fetching,
-                onFetchArticle = onFetchArticle,
-                onOpenOriginal = onOpenOriginal,
-            )
-
-            is ReaderState.Unavailable -> UnavailableView(
-                state = state,
-                fetching = fetching,
-                onRetrySnapshot = onRetrySnapshot,
-                onOpenOriginal = onOpenOriginal,
-            )
-
-            is ReaderState.Gone -> Unit
-        }
+    if (showSettings) {
+        ReaderSettingsSheet(
+            reading = reading,
+            onReadingChange = onUpdateReading,
+            onDismiss = { showSettings = false },
+        )
     }
 }
 
 @Composable
-private fun ReaderTopBar(title: String, onBack: () -> Unit) {
+private fun ReaderTopBar(title: String, onBack: () -> Unit, onOpenSettings: (() -> Unit)?) {
+    val palette = LocalReaderPalette.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -107,17 +166,47 @@ private fun ReaderTopBar(title: String, onBack: () -> Unit) {
         Text(
             text = title,
             style = AppTheme.typography.labelLarge,
-            color = AppTheme.colors.contentSecondary,
+            color = palette.contentSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).testTag("reader.title"),
         )
+        if (onOpenSettings != null) {
+            AppTextButton(
+                text = "阅读设置",
+                onClick = onOpenSettings,
+                modifier = Modifier.testTag("reader.settings"),
+            )
+        }
     }
 }
 
 @Composable
-private fun ReaderContent(document: SnapshotDocument) {
+private fun ReaderContent(
+    content: ReaderState.Content,
+    metrics: ReaderTextMetrics,
+    restore: ReaderRestore?,
+    onFirstVisibleIndex: (Int) -> Unit,
+) {
+    val document = content.document
     val listState = rememberLazyListState()
+    var restored by remember(document.contentHash) { mutableStateOf(false) }
+
+    // Position once per snapshot identity (R08/R09): media arriving later re-emits blocks but never re-jumps.
+    LaunchedEffect(document.contentHash, restore) {
+        if (!restored && restore != null) {
+            val index = restore.blockKey
+                ?.let { key -> document.blocks.indexOfFirst { it.blockKey == key } }
+                ?: -1
+            if (index >= 0) listState.scrollToItem(index)
+            restored = true
+        }
+    }
+
+    LaunchedEffect(listState, document.contentHash, onFirstVisibleIndex) {
+        snapshotFlow { listState.firstVisibleItemIndex }.collect(onFirstVisibleIndex)
+    }
+
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize().testTag("reader.list"),
@@ -134,7 +223,7 @@ private fun ReaderContent(document: SnapshotDocument) {
             key = { block -> block.blockKey },
             contentType = { block -> if (ArticleText.isMedia(block)) "media" else "text" },
         ) { block ->
-            ReaderBlock(block = block)
+            ReaderBlock(block = block, metrics = metrics)
         }
     }
 }
@@ -146,6 +235,7 @@ private fun NoSnapshotView(
     onFetchArticle: () -> Unit,
     onOpenOriginal: (() -> Unit)?,
 ) {
+    val palette = LocalReaderPalette.current
     val canFetch = ReaderAction.FETCH_SNAPSHOT in state.availableActions
     val canOpenOriginal = ReaderAction.OPEN_ORIGINAL in state.availableActions && onOpenOriginal != null
     Column(
@@ -159,12 +249,12 @@ private fun NoSnapshotView(
         Text(
             text = "还没有本地正文",
             style = AppTheme.typography.titleMedium,
-            color = AppTheme.colors.contentPrimary,
+            color = palette.contentPrimary,
         )
         Text(
             text = "这篇收藏目前只保存了链接，尚未获取正文。",
             style = AppTheme.typography.bodyMedium,
-            color = AppTheme.colors.contentSecondary,
+            color = palette.contentSecondary,
         )
         if (canFetch) {
             AppPrimaryButton(
@@ -191,6 +281,7 @@ private fun UnavailableView(
     onRetrySnapshot: () -> Unit,
     onOpenOriginal: (() -> Unit)?,
 ) {
+    val palette = LocalReaderPalette.current
     val (title, detail) = when (state.reason) {
         SnapshotUnavailableReason.CORRUPT ->
             "正文不可用" to "本地正文快照校验失败或已损坏，无法展示完整内容。收藏仍然保留，可重试或打开原文。"
@@ -209,8 +300,8 @@ private fun UnavailableView(
         verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.md, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(title, style = AppTheme.typography.titleMedium, color = AppTheme.colors.contentPrimary)
-        Text(detail, style = AppTheme.typography.bodyMedium, color = AppTheme.colors.contentSecondary)
+        Text(title, style = AppTheme.typography.titleMedium, color = palette.contentPrimary)
+        Text(detail, style = AppTheme.typography.bodyMedium, color = palette.contentSecondary)
         AppPrimaryButton(
             text = if (fetching) "重试中…" else "重试",
             onClick = onRetrySnapshot,

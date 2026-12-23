@@ -2,11 +2,15 @@ package com.dunodoge.flowpage.feature.reader
 
 import android.content.Intent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -30,6 +34,10 @@ import com.dunodoge.flowpage.feature.shell.FeatureDependencies
  * The reader entry is only shown when [FeatureDependencies.readerRepository] and
  * [FeatureDependencies.articleFetch] are wired (see `CollectionRoute`); if this route is somehow reached
  * without them it closes instead of rendering a fake page.
+ *
+ * Reading position (task 7.6 / R08): the debounced recorder is flushed on ON_STOP and when the route
+ * leaves composition, so the last visible block is persisted without per-frame writes. Reading settings
+ * (R07) come from [FeatureDependencies.settingsRepository] and only ever change local display preferences.
  */
 @Composable
 fun ReaderRoute(
@@ -44,21 +52,37 @@ fun ReaderRoute(
         return
     }
 
+    val settingsRepository = dependencies.settingsRepository
     val viewModel: ReaderViewModel = viewModel(
         key = "reader-${bookmarkId.value}",
         factory = viewModelFactory {
-            initializer { ReaderViewModel(bookmarkId, reader, articleFetch) }
+            initializer { ReaderViewModel(bookmarkId, reader, articleFetch, settingsRepository) }
         },
     )
     val state by viewModel.state.collectAsStateWithLifecycle()
     val fetching by viewModel.fetching.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
+    val reading by viewModel.reading.collectAsStateWithLifecycle()
+    val restore by viewModel.restore.collectAsStateWithLifecycle()
 
     val bookmarkFlow = remember(bookmarkId) { dependencies.libraryRepository.observeBookmark(bookmarkId) }
     val bookmark: Bookmark? by bookmarkFlow.collectAsStateWithLifecycle(initialValue = null)
 
     LaunchedEffect(state) {
         if (state is ReaderState.Gone) onBack()
+    }
+
+    // Persist the pending debounced position when the app goes to background or the reader is left (R08).
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) viewModel.flushPosition()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.flushPosition()
+        }
     }
 
     val context = LocalContext.current
@@ -81,5 +105,9 @@ fun ReaderRoute(
         onRetrySnapshot = viewModel::retrySnapshot,
         onOpenOriginal = openOriginal,
         onDismissMessage = viewModel::clearMessage,
+        reading = reading,
+        restore = restore,
+        onUpdateReading = viewModel::updateReading,
+        onFirstVisibleIndex = viewModel::onFirstVisibleIndex,
     )
 }

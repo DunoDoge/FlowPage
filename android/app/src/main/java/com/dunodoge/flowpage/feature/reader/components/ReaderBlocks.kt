@@ -5,8 +5,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,61 +29,70 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dunodoge.flowpage.core.model.ArticleBlock
 import com.dunodoge.flowpage.core.model.ImageContent
 import com.dunodoge.flowpage.core.model.TextContent
 import com.dunodoge.flowpage.core.ui.theme.AppTheme
+import com.dunodoge.flowpage.feature.reader.LocalReaderPalette
+import com.dunodoge.flowpage.feature.reader.ReaderTextMetrics
+import com.dunodoge.flowpage.feature.reader.readerScaled
 
 /**
- * Block renderers for the reader (task 7.4 / design D14 / R01 / R06 / R17).
+ * Block renderers for the reader (tasks 7.4 / 7.6 / design D14, matrix R01 / R06 / R07 / R17).
  *
  * Every block is its own composable rendered inside the caller's `LazyColumn`, so no single oversized
  * `Text` is built and nothing is truncated to a preview length. Text blocks wrap their text in a
  * [SelectionContainer]; media blocks ([ImageBlock] / [VideoBlock]) contain no selectable text and expose
  * NO open/play/viewer action (§8 owns those) — they only show the information already in the snapshot
  * (alt text, platform, title, duration) with a stable placeholder (R17 / R27).
+ *
+ * [metrics] applies the reader's font scale / line spacing on top of the semantic typography tokens, and
+ * the article colour set comes from [LocalReaderPalette] so the reading theme is independent of the app
+ * chrome (R07). Both are display-only and never touch the snapshot content.
  */
 @Composable
 fun ReaderBlock(
     block: ArticleBlock,
+    metrics: ReaderTextMetrics,
     modifier: Modifier = Modifier,
 ) {
     when (block) {
-        is ArticleBlock.Heading -> HeadingBlock(block, modifier)
-        is ArticleBlock.Paragraph -> ParagraphBlock(block, modifier)
-        is ArticleBlock.ListBlock -> ListBlockView(block, modifier)
-        is ArticleBlock.Quote -> QuoteBlock(block, modifier)
+        is ArticleBlock.Heading -> HeadingBlock(block, metrics, modifier)
+        is ArticleBlock.Paragraph -> ParagraphBlock(block, metrics, modifier)
+        is ArticleBlock.ListBlock -> ListBlockView(block, metrics, modifier)
+        is ArticleBlock.Quote -> QuoteBlock(block, metrics, modifier)
         is ArticleBlock.Image -> ImageBlock(block, modifier)
         is ArticleBlock.Video -> VideoBlock(block, modifier)
-        is ArticleBlock.Unknown -> UnknownBlock(block, modifier)
+        is ArticleBlock.Unknown -> UnknownBlock(block, metrics, modifier)
     }
 }
 
 @Composable
-private fun HeadingBlock(block: ArticleBlock.Heading, modifier: Modifier) {
+private fun HeadingBlock(block: ArticleBlock.Heading, metrics: ReaderTextMetrics, modifier: Modifier) {
     SelectableText(
         content = block.content,
-        style = headingStyle(block.level),
-        color = AppTheme.colors.contentPrimary,
+        style = headingStyle(block.level).readerScaled(metrics),
+        color = LocalReaderPalette.current.contentPrimary,
         modifier = modifier.testTag("reader.block.${block.blockKey}"),
     )
 }
 
 @Composable
-private fun ParagraphBlock(block: ArticleBlock.Paragraph, modifier: Modifier) {
+private fun ParagraphBlock(block: ArticleBlock.Paragraph, metrics: ReaderTextMetrics, modifier: Modifier) {
     SelectableText(
         content = block.content,
-        style = AppTheme.typography.bodyLarge,
-        color = AppTheme.colors.contentPrimary,
+        style = AppTheme.typography.bodyLarge.readerScaled(metrics),
+        color = LocalReaderPalette.current.contentPrimary,
         modifier = modifier.testTag("reader.block.${block.blockKey}"),
     )
 }
 
 @Composable
-private fun ListBlockView(block: ArticleBlock.ListBlock, modifier: Modifier) {
+private fun ListBlockView(block: ArticleBlock.ListBlock, metrics: ReaderTextMetrics, modifier: Modifier) {
+    val palette = LocalReaderPalette.current
+    val itemStyle = AppTheme.typography.bodyLarge.readerScaled(metrics)
     SelectionContainer {
         Column(
             modifier = modifier.testTag("reader.block.${block.blockKey}"),
@@ -93,14 +102,14 @@ private fun ListBlockView(block: ArticleBlock.ListBlock, modifier: Modifier) {
                 Row {
                     Text(
                         text = if (block.ordered) "${index + 1}." else "•",
-                        style = AppTheme.typography.bodyLarge,
-                        color = AppTheme.colors.contentSecondary,
+                        style = itemStyle,
+                        color = palette.contentSecondary,
                         modifier = Modifier.width(24.dp),
                     )
                     Text(
-                        text = annotated(item),
-                        style = AppTheme.typography.bodyLarge,
-                        color = AppTheme.colors.contentPrimary,
+                        text = annotated(item, palette.link),
+                        style = itemStyle,
+                        color = palette.contentPrimary,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -110,7 +119,8 @@ private fun ListBlockView(block: ArticleBlock.ListBlock, modifier: Modifier) {
 }
 
 @Composable
-private fun QuoteBlock(block: ArticleBlock.Quote, modifier: Modifier) {
+private fun QuoteBlock(block: ArticleBlock.Quote, metrics: ReaderTextMetrics, modifier: Modifier) {
+    val palette = LocalReaderPalette.current
     Row(
         modifier = modifier.height(IntrinsicSize.Min).testTag("reader.block.${block.blockKey}"),
         horizontalArrangement = Arrangement.spacedBy(AppTheme.spacing.md),
@@ -119,13 +129,13 @@ private fun QuoteBlock(block: ArticleBlock.Quote, modifier: Modifier) {
             modifier = Modifier
                 .width(3.dp)
                 .fillMaxHeight()
-                .background(AppTheme.colors.border),
+                .background(palette.border),
         )
         SelectionContainer {
             Text(
-                text = annotated(block.content),
-                style = AppTheme.typography.bodyLarge.copy(fontStyle = FontStyle.Italic),
-                color = AppTheme.colors.contentSecondary,
+                text = annotated(block.content, palette.link),
+                style = AppTheme.typography.bodyLarge.readerScaled(metrics).copy(fontStyle = FontStyle.Italic),
+                color = palette.contentSecondary,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -134,6 +144,7 @@ private fun QuoteBlock(block: ArticleBlock.Quote, modifier: Modifier) {
 
 @Composable
 private fun ImageBlock(block: ArticleBlock.Image, modifier: Modifier) {
+    val palette = LocalReaderPalette.current
     val image = block.image
     val ratio = aspectRatioOf(image)
     Box(
@@ -141,15 +152,15 @@ private fun ImageBlock(block: ArticleBlock.Image, modifier: Modifier) {
             .fillMaxWidth()
             .aspectRatio(ratio)
             .clip(AppTheme.shapes.medium)
-            .background(AppTheme.colors.surfaceAlt)
-            .border(1.dp, AppTheme.colors.border, AppTheme.shapes.medium)
+            .background(palette.surfaceAlt)
+            .border(1.dp, palette.border, AppTheme.shapes.medium)
             .testTag("reader.image.${block.blockKey}"),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = image.altText?.takeIf { it.isNotBlank() } ?: "图片",
             style = AppTheme.typography.labelSmall,
-            color = AppTheme.colors.contentMuted,
+            color = palette.contentMuted,
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(AppTheme.spacing.md),
         )
@@ -158,25 +169,26 @@ private fun ImageBlock(block: ArticleBlock.Image, modifier: Modifier) {
 
 @Composable
 private fun VideoBlock(block: ArticleBlock.Video, modifier: Modifier) {
+    val palette = LocalReaderPalette.current
     val video = block.video
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(AppTheme.shapes.medium)
-            .background(AppTheme.colors.surfaceAlt)
+            .background(palette.surfaceAlt)
             .testTag("reader.video.${block.blockKey}"),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .background(AppTheme.colors.border),
+                .background(palette.border),
             contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = "视频封面",
                 style = AppTheme.typography.labelSmall,
-                color = AppTheme.colors.contentMuted,
+                color = palette.contentMuted,
             )
         }
         Column(
@@ -184,31 +196,31 @@ private fun VideoBlock(block: ArticleBlock.Video, modifier: Modifier) {
             verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.xs),
         ) {
             video.platform?.takeIf { it.isNotBlank() }?.let {
-                Text(it, style = AppTheme.typography.labelSmall, color = AppTheme.colors.contentSecondary)
+                Text(it, style = AppTheme.typography.labelSmall, color = palette.contentSecondary)
             }
             video.title?.takeIf { it.isNotBlank() }?.let {
                 Text(
                     text = it,
                     style = AppTheme.typography.bodyMedium,
-                    color = AppTheme.colors.contentPrimary,
+                    color = palette.contentPrimary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
             video.durationText?.takeIf { it.isNotBlank() }?.let {
-                Text(it, style = AppTheme.typography.labelSmall, color = AppTheme.colors.contentMuted)
+                Text(it, style = AppTheme.typography.labelSmall, color = palette.contentMuted)
             }
         }
     }
 }
 
 @Composable
-private fun UnknownBlock(block: ArticleBlock.Unknown, modifier: Modifier) {
+private fun UnknownBlock(block: ArticleBlock.Unknown, metrics: ReaderTextMetrics, modifier: Modifier) {
     val fallback = block.fallbackText?.takeIf { it.isNotBlank() } ?: return
     SelectableText(
         content = TextContent(fallback),
-        style = AppTheme.typography.bodyMedium,
-        color = AppTheme.colors.contentSecondary,
+        style = AppTheme.typography.bodyMedium.readerScaled(metrics),
+        color = LocalReaderPalette.current.contentSecondary,
         modifier = modifier.testTag("reader.block.${block.blockKey}"),
     )
 }
@@ -220,9 +232,10 @@ private fun SelectableText(
     color: Color,
     modifier: Modifier = Modifier,
 ) {
+    val linkColor = LocalReaderPalette.current.link
     SelectionContainer {
         Text(
-            text = annotated(content),
+            text = annotated(content, linkColor),
             style = style,
             color = color,
             modifier = modifier,
@@ -236,27 +249,19 @@ private fun SelectableText(
  * never shows a fake link button (R27).
  */
 @Composable
-private fun annotated(content: TextContent): AnnotatedString {
-    val linkColor = AppTheme.colors.actionPrimary
-    return remember(content, linkColor) {
-        buildAnnotatedString {
-            append(content.text)
-            content.validLinks().forEach { link ->
-                addStyle(
-                    // Colour only, no underline: the open action is wired in §8, so no affordance that
-                    // implies a tappable link is shown yet (R27). The `reader-link` annotation carries the
-                    // target for that later wiring.
-                    SpanStyle(color = linkColor),
-                    link.start,
-                    link.endExclusive,
-                )
-                addStringAnnotation(
-                    tag = "reader-link",
-                    annotation = link.target,
-                    start = link.start,
-                    end = link.endExclusive,
-                )
-            }
+private fun annotated(content: TextContent, linkColor: Color): AnnotatedString = remember(content, linkColor) {
+    buildAnnotatedString {
+        append(content.text)
+        content.validLinks().forEach { link ->
+            // Colour only, no underline: the open action is wired in §8, so no affordance that implies a
+            // tappable link is shown yet (R27). The `reader-link` annotation carries the target.
+            addStyle(SpanStyle(color = linkColor), link.start, link.endExclusive)
+            addStringAnnotation(
+                tag = "reader-link",
+                annotation = link.target,
+                start = link.start,
+                end = link.endExclusive,
+            )
         }
     }
 }
