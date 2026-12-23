@@ -55,3 +55,23 @@ fake 不伪造生产结果为成功：`failBookmark`/`failNext` 失败原样返�
 ## 6. 验证
 
 `./gradlew :app:testDebugUnitTest :app:assembleDebug :app:lintDebug`。
+## 7. 导入页多态状态（9.5/9.6）
+
+导入页（`feature/transfer/ImportScreen.kt` + `ImportViewModel.kt`）用一个封闭的 `ImportUiState`
+（`feature/transfer/ImportUiState.kt`）表达各阶段，UDF 单一状态源：
+
+| 状态 | 触发条件 | 展示 / 可执行动作 |
+|---|---|---|
+| `Idle` | 未选择文件（应用内入口初始态） | 选择文件（SAF `OpenDocument`）；返回 |
+| `Loading` | 读取并解析私有副本中 | 加载指示（无假进度） |
+| `Preview(ImportPreview, options)` | 解析成功且有可导入条目 | 只读计数（格式/版本/总数/有效/无效/新增/已存在/跳过/文件夹/标签）+ 被忽略语义标记说明 + 悬空 folder 引用明细（itemKey/externalFolderId/将跳过）+ 合并选项（归属/TITLE/NOTE/保留创建时间）；确认导入/重新选择/取消 |
+| `Confirming(progress)` | 逐项提交中（真实 `ImportProgress` 流） | 进度条 + 已处理/总数；失败项按 itemKey 定位 |
+| `Result(ImportResult)` | 流 `done` 后 | 分项计数（守恒，按 itemKey 汇总，retry 不虚高）+ 失败清单（itemKey·错误类别）+ 重试失败项/完成/重新选择 |
+| `Empty(failure)` | 空文件/未识别到条目（`IMPORT_EMPTY`） | 空态文案 + 重新选择/返回（零写入） |
+| `Error(failure)` | 超限/不支持/坏结构/未来版本/权限拒绝/未知 | 标题 + 可读文案 + 重新选择/返回（零写入，无确认入口） |
+
+要点：
+- **确认前零写入**：`Idle/Loading/Preview/Empty/Error` 均不写库；只有 `Confirming` 的逐项事务落库。
+- **计数守恒**：`Result` 的分项由 per-itemKey 状态 map 汇总（NEW+MERGED+EXISTING+SKIPPED+INVALID+FAILED == total）；retry 仅更新失败项状态，成功项 replay 原状态，不重复计数。
+- **文案不泄露**：仅按封闭 `ImportFailure`/`AppErrorCode` 派生可读文案，不含异常/URL。
+- **主线程不做 IO**：`ContentResolver` 查询与文件解析在 IO/work dispatcher，`ImportSourceHolder` 一次性消费后 clear。
