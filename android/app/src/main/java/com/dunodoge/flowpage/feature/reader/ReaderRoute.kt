@@ -60,6 +60,7 @@ fun ReaderRoute(
     dependencies: FeatureDependencies,
     bookmarkId: BookmarkId,
     onBack: () -> Unit,
+    onShare: ((BookmarkId) -> Unit)? = null,
 ) {
     val reader = dependencies.readerRepository
     val articleFetch = dependencies.articleFetch
@@ -161,6 +162,7 @@ fun ReaderRoute(
             onOpenImage = { imageId -> viewerImageId = imageId },
             onOpenVideo = externalViewModel::openVideo,
             onOpenLink = externalViewModel::openLink,
+            onShare = onShare?.let { share -> { share(bookmarkId) } },
         )
 
         val startImageId = viewerImageId

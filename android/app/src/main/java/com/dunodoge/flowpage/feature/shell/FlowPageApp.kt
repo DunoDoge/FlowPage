@@ -18,6 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -115,6 +116,7 @@ fun FlowPageApp(
         var pendingLaunch by remember { mutableStateOf(initialLaunch) }
         var pendingImport by remember { mutableStateOf(initialImport) }
         var shareIds by remember { mutableStateOf<Set<BookmarkId>?>(null) }
+        var shareToken by remember { mutableIntStateOf(0) }
 
         LaunchedEffect(initialLaunch?.token) {
             if (initialLaunch != null) {
@@ -156,7 +158,7 @@ fun FlowPageApp(
             ShareSheetHost(
                 dependencies = dependencies,
                 bookmarkIds = ids,
-                sessionKey = ids.hashCode(),
+                sessionKey = shareToken,
                 onDismiss = { shareIds = null },
             )
         }
@@ -185,7 +187,8 @@ fun FlowPageApp(
                             navController.navigate(Routes.INTAKE)
                         },
                         onOpenReader = readerEntry,
-                        onShareBookmark = { id -> shareIds = setOf(id) },
+                        onShareBookmark = { id -> shareIds = setOf(id); shareToken += 1 },
+                        onShareSelected = { ids -> shareIds = ids; shareToken += 1 },
                     )
                 }
                 composable(Routes.TAGS) {
@@ -219,6 +222,7 @@ fun FlowPageApp(
                             dependencies = dependencies,
                             bookmarkId = BookmarkId(bookmarkId),
                             onBack = { navController.popBackStack() },
+                            onShare = { id -> shareIds = setOf(id); shareToken += 1 },
                         )
                     }
                 }

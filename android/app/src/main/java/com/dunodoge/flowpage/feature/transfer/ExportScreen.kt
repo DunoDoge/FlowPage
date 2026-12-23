@@ -181,7 +181,7 @@ fun ExportScreen(
 private fun ExportPreview(state: ExportUiState.Preview, onGenerate: () -> Unit) {
     val manifest = state.manifest
     if (state.notice == ExportNotice.RANGE_CHANGED) {
-        FeedbackBanner(kind = FeedbackKind.WARNING, message = "范围已变化，已刷新预览，请再次确认。", modifier = Modifier.testTag("export.rangeChanged"))
+        FeedbackBanner(kind = FeedbackKind.WARNING, message = "范围已变化，已刷新预览，请重新选择保存目标并再次确认。", modifier = Modifier.testTag("export.rangeChanged"))
     }
     if (state.notice == ExportNotice.CANCELLED) {
         FeedbackBanner(kind = FeedbackKind.INFO, message = "已取消保存，未写入任何内容。", modifier = Modifier.testTag("export.cancelled"))

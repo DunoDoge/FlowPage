@@ -105,6 +105,7 @@ fun CollectionRoute(
     onOpenIntake: () -> Unit,
     onOpenReader: ((BookmarkId) -> Unit)? = null,
     onShareBookmark: ((BookmarkId) -> Unit)? = null,
+    onShareSelected: ((Set<BookmarkId>) -> Unit)? = null,
 ) {
     val viewModel: CollectionViewModel = viewModel(
         factory = viewModelFactory {
@@ -303,6 +304,7 @@ fun CollectionRoute(
                         viewModel.retry()
                     },
                     onOpenIntake = onOpenIntake,
+                    onShareSelected = onShareSelected,
                     onSelect = viewModel::selectBookmark,
                     onJumpToTitleGroup = viewModel::onJumpToTitleGroup,
                     onLoadMoreRetry = { items.retry() },
@@ -455,6 +457,7 @@ fun CollectionScreen(
     onSelectAllVisible: () -> Unit = {},
     onExitSelection: () -> Unit = {},
     onBatchActionRequested: (BatchActionSpec) -> Unit = {},
+    onShareSelected: ((Set<BookmarkId>) -> Unit)? = null,
     onDismissMovePicker: () -> Unit = {},
     onDismissDeleteConfirm: () -> Unit = {},
     onMoveToFolder: (FolderId?) -> Unit = {},
@@ -512,6 +515,7 @@ fun CollectionScreen(
                 onSelectAll = onSelectAllVisible,
                 onExit = onExitSelection,
                 onAction = onBatchActionRequested,
+                onShare = onShareSelected?.let { share -> { share(active.selectedIds) } },
             )
         }
 
@@ -667,6 +671,7 @@ private fun BatchSelectionBar(
     onSelectAll: () -> Unit,
     onExit: () -> Unit,
     onAction: (BatchActionSpec) -> Unit,
+    onShare: (() -> Unit)? = null,
 ) {
     Column(
         modifier = Modifier
@@ -688,6 +693,13 @@ private fun BatchSelectionBar(
                 modifier = Modifier.testTag("collection.selectionCount"),
             )
             Row(horizontalArrangement = Arrangement.spacedBy(AppTheme.spacing.sm)) {
+                if (onShare != null) {
+                    AppTextButton(
+                        text = "分享",
+                        onClick = onShare,
+                        modifier = Modifier.testTag("collection.batch.share"),
+                    )
+                }
                 AppTextButton(
                     text = "全选",
                     onClick = onSelectAll,

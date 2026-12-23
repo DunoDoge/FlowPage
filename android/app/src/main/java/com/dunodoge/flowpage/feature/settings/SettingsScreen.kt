@@ -35,6 +35,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.dunodoge.flowpage.core.model.BookmarkId
 import com.dunodoge.flowpage.core.model.LocalSettings
 import com.dunodoge.flowpage.core.model.SortOrder
+import com.dunodoge.flowpage.core.ui.component.AppPrimaryButton
 import com.dunodoge.flowpage.core.ui.component.FeedbackBanner
 import com.dunodoge.flowpage.core.ui.theme.AppTheme
 import com.dunodoge.flowpage.core.ui.theme.FeedbackKind
@@ -161,9 +162,7 @@ fun SettingsScreen(
         )
 
         if (onOpenImport != null) {
-            Button(onClick = onOpenImport) {
-                Text("导入书签文件（HTML/JSON）")
-            }
+            AppPrimaryButton(onClick = onOpenImport, text = "导入书签文件（HTML/JSON）")
             Text(
                 text = "从浏览器导出的书签 HTML 或流笺 JSON 文件导入；确认前不会写入任何内容。",
                 style = AppTheme.typography.labelSmall,
@@ -172,9 +171,7 @@ fun SettingsScreen(
         }
 
         if (onOpenExport != null) {
-            Button(onClick = onOpenExport) {
-                Text("导出书签（HTML/JSON）")
-            }
+            AppPrimaryButton(onClick = onOpenExport, text = "导出书签（HTML/JSON）")
             Text(
                 text = "导出当前收藏到浏览器书签 HTML 或流笺 JSON；仅在你选择的文件写入。",
                 style = AppTheme.typography.labelSmall,

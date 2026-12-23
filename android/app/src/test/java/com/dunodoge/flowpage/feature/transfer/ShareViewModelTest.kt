@@ -35,7 +35,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
-/** JVM tests for [ShareViewModel] (task 10.6): single/batch preview, blank-title fallback, truthful outcome. */
+/** JVM tests for [ShareViewModel] (task 10.6): single (title/summary/url)/batch, blank-title fallback,
+ *  confirm-time re-read, and truthful outcome. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ShareViewModelTest {
 
@@ -70,9 +71,9 @@ class ShareViewModelTest {
     private val id = BookmarkId("b1")
 
     @Test
-    fun singlePreviewThenShareBuildsTitleNewlineUrl() = runTest(dispatcher) {
+    fun singlePreviewSharesTitleSummaryAndUrl() = runTest(dispatcher) {
         val transfer = FakeTransfer(
-            AppResult.Success(SharePreview.Single(id, "Title", "sum", url("https://example.com/x"))),
+            AppResult.Success(SharePreview.Single(id, "Title", "My summary", url("https://example.com/x"))),
         )
         val launcher = FakeLauncher()
         val vm = ShareViewModel(transfer, launcher, workDispatcher = dispatcher)
@@ -81,14 +82,28 @@ class ShareViewModelTest {
         assertTrue(vm.uiState.value is ShareUiState.Preview)
 
         vm.confirm()
+        advanceUntilIdle()
         val result = vm.uiState.value as ShareUiState.Result
         assertTrue(result.outcome.started)
+        assertEquals("Title\nMy summary\nhttps://example.com/x", launcher.lastPayload!!.text)
+    }
+
+    @Test
+    fun blankSummarySharesTitleThenUrlOnly() = runTest(dispatcher) {
+        val transfer = FakeTransfer(
+            AppResult.Success(SharePreview.Single(id, "Title", null, url("https://example.com/x"))),
+        )
+        val launcher = FakeLauncher()
+        val vm = ShareViewModel(transfer, launcher, workDispatcher = dispatcher)
+        vm.load(setOf(id))
+        advanceUntilIdle()
+        vm.confirm()
+        advanceUntilIdle()
         assertEquals("Title\nhttps://example.com/x", launcher.lastPayload!!.text)
     }
 
     @Test
     fun blankTitleFallbackShowsUrlAsTitle() = runTest(dispatcher) {
-        // Core prepareShare already resolves blank title to the URL; the VM must carry that through.
         val transfer = FakeTransfer(
             AppResult.Success(SharePreview.Single(id, "https://example.com/x", null, url("https://example.com/x"))),
         )
@@ -109,6 +124,7 @@ class ShareViewModelTest {
         vm.load(setOf(id))
         advanceUntilIdle()
         vm.confirm()
+        advanceUntilIdle()
         val text = launcher.lastPayload!!.text
         assertEquals("https://example.com/a https://example.com/b", text)
         assertFalse(text.contains("\n"))
@@ -123,7 +139,25 @@ class ShareViewModelTest {
         advanceUntilIdle()
         assertTrue(vm.uiState.value is ShareUiState.Empty)
         vm.confirm()
+        advanceUntilIdle()
         assertTrue(launcher.lastPayload == null)
+    }
+
+    @Test
+    fun deletedBeforeConfirmIsNotShared() = runTest(dispatcher) {
+        // Preview loads fine, but by confirm-time prepareShare reports the object is gone -> no launcher call.
+        val transfer = FakeTransfer(
+            AppResult.Success(SharePreview.Single(id, "T", null, url("https://example.com/x"))),
+        )
+        val launcher = FakeLauncher()
+        val vm = ShareViewModel(transfer, launcher, workDispatcher = dispatcher)
+        vm.load(setOf(id))
+        advanceUntilIdle()
+        transfer.shareResult = AppResult.Failure(AppError(AppErrorCode.CANCELLED))
+        vm.confirm()
+        advanceUntilIdle()
+        assertTrue(launcher.lastPayload == null)
+        assertTrue(vm.uiState.value is ShareUiState.Result)
     }
 
     @Test
@@ -136,6 +170,7 @@ class ShareViewModelTest {
         vm.load(setOf(id))
         advanceUntilIdle()
         vm.confirm()
+        advanceUntilIdle()
         val outcome = (vm.uiState.value as ShareUiState.Result).outcome
         assertFalse(outcome.started)
         assertEquals(AppErrorCode.EXTERNAL_APP_MISSING, outcome.error?.code)

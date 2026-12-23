@@ -81,6 +81,7 @@ fun ReaderScreen(
     onOpenImage: (ImageId) -> Unit = {},
     onOpenVideo: (VideoContent) -> Unit = {},
     onOpenLink: (String) -> Unit = {},
+    onShare: (() -> Unit)? = null,
 ) {
     val palette = paletteFor(reading.theme)
     val metrics = ReaderTextMetrics.of(reading)
@@ -102,6 +103,7 @@ fun ReaderScreen(
                 title = titleOf(state, bookmarkTitle),
                 onBack = onBack,
                 onOpenSettings = if (content != null) ({ showSettings = true }) else null,
+                onShare = onShare,
             )
 
             if (message != null) {
@@ -182,7 +184,7 @@ fun ReaderScreen(
 }
 
 @Composable
-private fun ReaderTopBar(title: String, onBack: () -> Unit, onOpenSettings: (() -> Unit)?) {
+private fun ReaderTopBar(title: String, onBack: () -> Unit, onOpenSettings: (() -> Unit)?, onShare: (() -> Unit)?) {
     // The top bar sits on the app chrome (not the reading surface), so it uses the app colours — not the
     // reading palette — to stay readable when a dark reading theme runs inside a light app shell (R07).
     Row(
@@ -207,6 +209,13 @@ private fun ReaderTopBar(title: String, onBack: () -> Unit, onOpenSettings: (() 
                 text = "阅读设置",
                 onClick = onOpenSettings,
                 modifier = Modifier.testTag("reader.settings"),
+            )
+        }
+        if (onShare != null) {
+            AppTextButton(
+                text = "分享",
+                onClick = onShare,
+                modifier = Modifier.testTag("reader.share"),
             )
         }
     }
