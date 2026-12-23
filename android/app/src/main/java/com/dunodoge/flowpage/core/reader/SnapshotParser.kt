@@ -134,14 +134,13 @@ class FileSnapshotParser(
  * - an ordered `blocks` array; each block carries `type` + a stable `blockKey` plus per-type fields
  *   (`text`/`links` for text blocks, `items` for lists, and media fields for image/video).
  *
- * ## Current capture reality (7.2 prerequisite)
+ * ## Capture writer
  *
- * Production capture (`DefaultCaptureUseCase.captureArticle`) currently writes the raw
- * `article.plainText` bytes as the snapshot body — no `format` header and no blocks. Such a legacy
- * plain-text body is NOT a valid wire document and this parser rejects it as
- * [AppErrorCode.SNAPSHOT_CORRUPT]; a reader must never surface it as a complete article. Teaching the
- * capture path to emit this structured wire is a prerequisite for structured snapshot writing (7.2);
- * that writer must target [FORMAT_MARKER] + this codec.
+ * Production capture (`DefaultCaptureUseCase.captureArticle`) emits this structured wire via
+ * [com.dunodoge.flowpage.core.reader.SnapshotWireWriter] (task 7.2) — a `format` header plus ordered
+ * `paragraph` blocks — so the body it writes round-trips through this codec. A legacy plain-text body
+ * (no header/blocks) is still NOT a valid wire document and is rejected as
+ * [AppErrorCode.SNAPSHOT_CORRUPT]; a reader must never surface it as a complete article.
  *
  * Media block fields are decoded into [ImageContent]/[VideoContent] only — they never become text
  * semantics. An unknown block type degrades to its [ArticleBlock.Unknown.fallbackText] only when that
