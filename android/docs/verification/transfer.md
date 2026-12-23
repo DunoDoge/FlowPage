@@ -63,10 +63,58 @@
 - **无 Room schema/表/列变更**；`TransferFileFormat/ImportRequest/ImportPreview/ImportMergePolicy/ImportProgress/TransferUseCases` 等契约语义未改。
 - `FeatureDependencies` 增可选字段 `transferUseCases`/`importSourceHolder`（默认 null 兼容，release 不链 fake）。
 
+## §10 流式导出与真实系统分享验收（transfer §10）
+
+> §10.1–10.7 已完成：核心层（`prepareExport`/`writeExport`/`SafExportTarget`/`prepareShare` + HTML/JSON 流式 writer）两轴评审 PASS；UI（`ExportScreen` 设置页内 Modal Sheet、`ShareSheet` + 系统 Sharesheet、详情/批量栏/Reader 分享入口）评审修复 Major 后设备验收。
+
+### 子能力证据
+- 10.1 prepareExport（manifest 计数/expectedVersions/rootFallback/空范围）→ `DefaultTransferUseCases` + `ShareAndManifestTest`。
+- 10.2 HTML/JSON 流式 writer（分批读、往返保真、悬空落根、无 secrets/位置/诊断）→ `HtmlExportWriter`/`JsonExportWriter`/`ExportWriter` + `ExportWriterTest`。
+- 10.3 ACTION_CREATE_DOCUMENT 写（flush/close 才成功、取消/失败可重试）→ `SafExportTarget`；设备实测保存成功。
+- 10.4 prepareShare（单条空标题回退/批量单空格单行/确认前复核）→ `DefaultTransferUseCases.prepareShare` + 测试。
+- 10.5 导出 UI（设置页内 Modal Sheet、格式/范围/includeTrash、预览、SAF 保存、RangeChanged 重预览、空范围禁用）→ `ExportViewModel`/`ExportScreen` + `ExportViewModelTest`/`ExportScreenTest`。
+- 10.6 分享 UI（单条/批量预览、详情/批量栏/Reader 入口、真实 Sharesheet 如实）→ `ShareViewModel`/`ShareSheet` + `ShareViewModelTest`/`ShareSheetTest`。
+
+### 矩阵（§10）
+| ID | 能力 | 证据 | 状态 |
+|---|---|---|---|
+| T09 | HTML/JSON 导出离线可用、不依赖账号/网络/同步 | 本地 Room 读 + 临时文件 + SAF 写，无网络前提 | ✅ |
+| T10 | 导出预览明确格式/Bookmark·Folder·Tag/回收站/根级回退；悬空计入不丢弃 | 设备 sheet：书签4·文件夹3·标签0·文件名；VM/测试计数+回退 | ✅ |
+| T11 | HTML 含树/根级/时间/无标签偏好/无占位 H3/无 toolbar | 设备导出 4 书签/3 文件夹/层级/ADD_DATE 保真 | ✅ |
+| T12 | JSON 元数据/树/标签/状态/悬空 folderId=null/无 secrets·位置·诊断 | `JsonExportWriter` + `ExportWriterTest` | ✅ |
+| T13 | 确认时范围复核，计数/版本/Folder 到达消失变化→RangeChanged 零写 | `exportMatchesManifest` + instrumented（folder 到达/删除） | ✅ |
+| T14 | SAF 目标完整 flush/close 才成功，取消/失败不报成功、可重试 | `SafExportTarget`；设备 SAVE→Written 621B；失败如实 | ✅ |
+| T15 | 长文本/非 ASCII/转义往返保真 | `ExportWriterTest` 往返 | ✅ |
+| T16 | 单条分享含链接+标题/摘要，空标题回退 | 设备 sheet：Issue Tracker+链接；VM 测试 title/summary/url | ✅ |
+| T17 | 批量非回收站单空格单行聚合 | 批量栏分享入口；`ShareText.compose` + 测试 | ✅ |
+| T18 | 分享不可用/失败/取消不显示成功、可重试、本地不变 | 设备系统面板如实「分享启动失败」（不误报成功） | ✅（实机弹窗待真机） |
+| T19 | 无全量存储权限，仅交付 URI | 无新增存储权限 | ✅ |
+| T28 | 导出/分享确认前对象变化复核 | manifest/expectedVersions/文件夹集合比对；share 确认前重 prepareShare | ✅ |
+| T29 | 1000 条导出 ≤5s、关系/回退守恒 | 分批读插桩；千条性能归 §12 | ◑ §12 专项 |
+| T30 | 未支持格式/无目标/清理无入口 | 导出仅 HTML/JSON；分享无目标时如实失败 | ✅ |
+
+### 门禁与设备证据（§10）
+| 项 | 结果 |
+|---|---|
+| JVM 单测 | **689 tests / 0 failures / 0 skipped**（ExportViewModelTest 7、ShareViewModelTest 7、ExportWriterTest 4、ShareAndManifestTest 4 等） |
+| lintDebug | **0 error / 18 warning** |
+| assembleDebug / assembleAndroidTest | **BUILD SUCCESSFUL** |
+| 平台中立 grep | CLEAN |
+
+设备端到端（Pixel_Tablet，真实数据 4 书签/3 文件夹）：
+- **导出**：设置页「导出书签」→ 设置页内底部 Modal Sheet（格式 HTML/JSON、含回收站、`书签4·文件夹3·标签0`、文件名 `flowpage-bookmarks-20261223.html`）→ 生成 → SAF `CreateDocument`（Downloads、文件名预填）→ SAVE → 结果「已写入 flowpage-bookmarks-20261223.html（621 字节）」→ 拉取校验 HTML `4 <A HREF> / 3 <H3>`、层级 Bookmarks bar→Dev→Deep→Compose Guide 最深归属、ADD_DATE 保留、无 toolbar 属性。截图：`export_sheet.png` / `export_saf.png` / `export_written.png` / `exported.html`。
+- **分享单条**：详情「分享」→ 分享 sheet（`Issue Tracker` + 链接，无标签/归属/诊断）→「分享」→ 系统 Sharesheet 在本模拟器无目标时**如实报「分享启动失败」不误报成功**。截图：`share_sheet.png` / `share_chooser.png`。
+- **批量/Reader 入口**：批量选择栏含「分享」；Reader 阅读顶栏含「分享」。截图：`batch_bar.png` / `reader_share.png`。
+
+### §10 契约 / schema 影响
+- 未改 core 契约/Room schema/错误码（复用 `CANCELLED`/`PERMISSION_DENIED`/`LOCAL_WRITE_FAILED`）；`DefaultTransferUseCases` 新增带默认值的 `exportTempDir` 注入；`FeatureDependencies` 新增可空 `createExportTarget`/`shareLauncher`（默认 null 兼容，release 不链假实现；AppContainer 注入 `applicationContext.cacheDir` 与真实 SAF/Sharesheet）。
+
 ## 遗留 / 未实现（N，不伪装完成）
-1. 导出与真实系统分享（§10，T10–T14/T16–T18）：未实现，入口不出现。
+1. 系统 Sharesheet 实机弹窗待真机：本模拟器 AVD 无 ACTION_SEND 目标应用，单条分享已确认「如实失败、不误报成功」(T18)；真实设备有分享目标时会弹出 chooser。导出 SAF 保存已设备实测成功（621B 落盘）。
 2. 设置/同步页/诊断导出/数据清理（§11，T20–T27）：未实现，无入口。
 3. JSON 导入线格式（`version/folders/tags/bookmarks`）为本变更范围内 envelope，B-06 若冻结不同线格式需联动 parser/规格修订。
 4. `PreparedImport` 为进程内 LRU 缓存（上限 16），confirm 依赖“预览→确认同进程”；跨进程重启不恢复（已注释声明）。
 5. 普通网页（含 `<dl>` 但无书签）经 core 归为 `IMPORT_STRUCTURE_INVALID`，UI 以 Error（零写入、无确认）呈现，非独立“空态”文案。
-6. T29 千条性能（导入预览 ≤3s）归 §12 专项。7. 导入 sheet 在 Confirming（确认写入中）不可下滑/点遮罩关闭（防止后台无 UI 续写）；`cancelConfirm()/onCleared()` 会中断 confirm 流；仅 Idle/Preview/Result 关闭等价取消（确认前零写入）。
+6. T29 千条性能（导入预览 ≤3s、HTML/JSON 导出 ≤5s）归 §12 专项。
+7. 导入 sheet 在 Confirming（确认写入中）不可下滑/点遮罩关闭（防止后台无 UI 续写）；`cancelConfirm()/onCleared()` 会中断 confirm 流；仅 Idle/Preview/Result 关闭等价取消（确认前零写入）。
+8. 导出临时文件以 `ByteArray` 经 `SafTarget.write` 写入（≤1000 条量级内存可接受；超大数据集可后续改流式到 SAF）；`rangeGeneration` 仅透传，范围复核以计数/版本/文件夹集合/回退数全量比对覆盖（T13/T28）。
