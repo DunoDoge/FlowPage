@@ -55,7 +55,7 @@
 
 结论：三入口（设置页按钮 / 系统打开方式 VIEW / 文件分享 SEND）一致进入同一设置页内 Modal Sheet 预览管线；内容嗅探识别真实格式；预览计数守恒、语义标记仅忽略并披露；确认前零写入；确认后分项统计守恒并正确落库多级文件夹与书签；深层书签（Compose Guide 位于 3 层 Deep）归属最深文件夹。
 
-> **UI/IA 对齐（PREFERENCE_16）**：按鸿蒙 IA 将导入由"独立全屏页"重构为"设置页上下文内底部 Modal Sheet"（Material3 `ModalBottomSheet`，`skipPartiallyExpanded=true` 全屏可滚动；`ImportScreen/ImportViewModel/ImportUiState` 业务逻辑冻结未改，仅换宿主）。系统打开方式/文件分享：冷启动 `startDestination=SETTINGS`、热启动 `navigateTopLevel(SETTINGS)` 后由 SettingsRoute 打开同一 sheet（token 一次性消费）。
+> **UI/IA 对齐（PREFERENCE_16）**：按参考产品 IA 将导入由"独立全屏页"重构为"设置页上下文内底部 Modal Sheet"（Material3 `ModalBottomSheet`，`skipPartiallyExpanded=true` 全屏可滚动；`ImportScreen/ImportViewModel/ImportUiState` 业务逻辑冻结未改，仅换宿主）。系统打开方式/文件分享：冷启动 `startDestination=SETTINGS`、热启动 `navigateTopLevel(SETTINGS)` 后由 SettingsRoute 打开同一 sheet（token 一次性消费）。
 > **Major-1 回归修复**：sheet 常驻 SETTINGS entry store，确认写入中关闭会导致"后台无 UI 续写"；已修——Confirming 时 `confirmValueChange` 阻止 Hidden、`onDismissRequest` 忽略关闭（`rememberUpdatedState` 读最新态）；`ImportViewModel` 持 `confirmJob`，`cancelConfirm()/onCleared()` 取消 confirm 流；仅 Idle/Preview/Result 关闭等价取消（确认前零写入）；新增单测 `cancelConfirmStopsFurtherWrites` 覆盖。
 
 ## 契约 / schema 影响面
