@@ -1,5 +1,7 @@
 package com.dunodoge.flowpage.feature.transfer
 
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
@@ -25,6 +27,7 @@ import org.junit.runner.RunWith
  * counts + merge options, empty/error states with an executable return, result counts + failure
  * localisation + retry, and the 200% font core-action guard.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @RunWith(AndroidJUnit4::class)
 class ImportScreenTest {
 
@@ -135,5 +138,27 @@ class ImportScreenTest {
         render(ImportUiState.Preview(preview, ImportMergeOptions(), "bookmarks.html"))
         composeTestRule.onNodeWithTag("import.danglingRefs").assertExists()
         composeTestRule.onNodeWithTag("import.danglingRef.k2").assertExists()
+    }
+
+    @Test
+    fun rendersInsideBottomSheetSheetContext() {
+        composeTestRule.setContent {
+            FlowPageTheme {
+                ModalBottomSheet(onDismissRequest = {}) {
+                    ImportScreen(
+                        state = ImportUiState.Preview(preview(), ImportMergeOptions(), "bookmarks.html"),
+                        onConfirm = {},
+                        onToggleMergeFolder = {},
+                        onToggleMetadata = { _, _ -> },
+                        onTogglePreserveCreatedAt = {},
+                        onRetryFailed = {},
+                        onPickFile = {},
+                        onCancel = {},
+                    )
+                }
+            }
+        }
+        composeTestRule.onNodeWithTag("import.preview").assertExists()
+        composeTestRule.onNodeWithTag("import.confirm").assertExists()
     }
 }
