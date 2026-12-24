@@ -52,7 +52,7 @@ class SettingsScreenTest {
 
     @Test
     fun readingControlsAndPerConnectionSwitchesInvokeCallbacksIndependently() {
-        var fontScale: Float? = null
+        var fontIncreases = 0
         var theme: ReaderTheme? = null
         var metadataEnabled: Boolean? = null
         var snapshotEnabled: Boolean? = null
@@ -64,7 +64,7 @@ class SettingsScreenTest {
                     settings = LocalSettings(
                         reading = ReadingSettings(
                             fontScale = 1.0f,
-                            lineSpacing = 1.0f,
+                            lineSpacing = 1.4f,
                             theme = ReaderTheme.LIGHT,
                         ),
                     ),
@@ -78,7 +78,7 @@ class SettingsScreenTest {
                     connectionConfigs = listOf(
                         ConnectionSyncConfig(connection, "示例连接", false, false),
                     ),
-                    onFontScaleChange = { fontScale = it },
+                    onIncreaseFontScale = { fontIncreases++ },
                     onReaderThemeChange = { theme = it },
                     onMetadataSyncAuthorizedChange = { _, enabled -> metadataEnabled = enabled },
                     onSnapshotSyncEnabledChange = { _, enabled -> snapshotEnabled = enabled },
@@ -86,14 +86,15 @@ class SettingsScreenTest {
             }
         }
 
-        // Current values are shown; the stepper container carries a stable test tag with a 48dp target.
+        // Font and line spacing both use the reader panel's percent wording; the stepper container keeps a
+        // stable test tag on a >=48dp determinate container.
         composeRule.onNodeWithTag("settings_font_scale").assertIsDisplayed()
         composeRule.onNodeWithText("100%").assertIsDisplayed()
-        composeRule.onNodeWithText("1.0 倍").assertIsDisplayed()
+        composeRule.onNodeWithText("140%").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("字体大小 增大").assertIsDisplayed()
 
         composeRule.onNodeWithTag("settings_font_scale_increase").performClick()
-        assertEquals(1.1f, fontScale!!, 0.001f)
+        assertEquals(1, fontIncreases)
 
         composeRule.onNodeWithTag("settings_reader_theme_SEPIA").performClick()
         assertEquals(ReaderTheme.SEPIA, theme)
