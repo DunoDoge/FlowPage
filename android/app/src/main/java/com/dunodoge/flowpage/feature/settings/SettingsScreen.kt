@@ -344,7 +344,8 @@ fun SettingsScreen(
             Text("清理缓存")
         }
         Text(
-            text = "清理缓存只删除未被引用的临时/孤儿快照文件；收藏、设置、快照、阅读位置与墓碑都会保留。",
+            text = "清理缓存只删除可重建的图片缓存与临时导出文件；收藏、正文快照、阅读位置与设置都会保留，" +
+                "未保留的图片需联网重新获取。",
             style = AppTheme.typography.labelSmall,
             color = AppTheme.colors.contentMuted,
         )
@@ -361,7 +362,10 @@ fun SettingsScreen(
             onDismissRequest = { showClearCacheConfirm = false },
             title = { Text("清理缓存") },
             text = {
-                Text("将删除未被引用的临时/孤儿快照文件。收藏、设置、快照、阅读位置与墓碑都会保留。")
+                Text(
+                    "将删除可重建的图片缓存与临时导出文件。收藏、正文快照、阅读位置与设置都会保留，" +
+                        "未保留的图片需联网重新获取。",
+                )
             },
             confirmButton = {
                 TextButton(onClick = {

@@ -171,7 +171,8 @@ class SettingsViewModel(
         val service = localData ?: return
         messageState.value = when (val result = service.maintenance.clearCache()) {
             is AppResult.Success ->
-                "缓存已清理（移除 ${result.value.removedOrphanFiles} 个孤儿文件）；收藏、设置、快照、位置与墓碑均保留"
+                "已清理图片缓存 ${result.value.removedImages} 项、临时文件 ${result.value.removedTempFiles} 项；" +
+                    "收藏、正文快照、阅读位置与设置均保留，未保留的图片需联网重新获取"
             is AppResult.Failure -> result.error.userMessage
         }
     }

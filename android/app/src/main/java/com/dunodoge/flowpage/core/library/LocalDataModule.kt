@@ -119,7 +119,7 @@ class LocalDataModule private constructor(
                 positionReader = PositionReader { id -> readingPositions.get(id) },
                 positionWriter = PositionWriter { position -> readingPositions.savePosition(position) },
             )
-            val maintenance = LocalDataMaintenance(database, snapshotStore)
+            val maintenance = LocalDataMaintenance(database, snapshotStore, applicationContext.cacheDir)
             return LocalDataModule(
                 database = database,
                 libraryRepository = repository,

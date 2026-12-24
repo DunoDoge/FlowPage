@@ -11,6 +11,7 @@ import com.dunodoge.flowpage.core.model.SnapshotStatus
 import com.dunodoge.flowpage.core.model.SyncEntityType
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import java.io.File
 
 /** A bookmark whose snapshot is missing or corrupt, for the settings re-fetch entry. */
 data class SnapshotProblem(
@@ -20,21 +21,101 @@ data class SnapshotProblem(
     val url: String,
 )
 
-/** Result of a cache cleanup: only orphan snapshot files are removed. */
-data class ClearCacheResult(val removedOrphanFiles: Int)
+/**
+ * Result of an allowlist cache cleanup (task 11.3 / T25). The two counts are reported separately so the
+ * UI can honestly say how much rebuildable media was dropped and that it must be re-fetched online.
+ */
+data class ClearCacheResult(
+    val removedImages: Int,
+    val removedTempFiles: Int,
+) {
+    val removedTotal: Int get() = removedImages + removedTempFiles
+}
 
 /**
- * Local data lifecycle maintenance (task 8.1/8.2/8.4):
+ * Allowlist for cache cleanup (task 11.3 / T25). Only rebuildable media inside the reader-image cache
+ * directory and rebuildable export/fetch temp files directly under the cache dir are ever matched.
+ * Snapshot bodies (`*.txt` under `filesDir/snapshots`), the database, DataStore settings and reading
+ * positions are never inside these paths, so cleanup can never touch committed or synced data.
+ */
+object CacheCleanupPolicy {
+
+    /** Subdirectory of the app cache holding re-downloadable reader images (`core/media`). */
+    const val IMAGES_CACHE_DIR: String = "reader_images"
+
+    /** Prefix of the streaming export temp file created under the app cache dir by the transfer use case. */
+    const val EXPORT_TEMP_PREFIX: String = "flowpage-export-"
+
+    fun imagesCacheDir(cacheDir: File): File = File(cacheDir, IMAGES_CACHE_DIR)
+
+    /** True only for a file inside the rebuildable reader-image cache directory. */
+    fun isCachedMedia(cacheDir: File, file: File): Boolean = isUnder(imagesCacheDir(cacheDir), file)
+
+    /** True only for an export/fetch temp file directly under [cacheDir] (never a nested/support file). */
+    fun isCacheTempFile(cacheDir: File, file: File): Boolean =
+        file.isFile &&
+            file.parentFile?.absolutePath == cacheDir.absolutePath &&
+            file.name.startsWith(EXPORT_TEMP_PREFIX)
+
+    private fun isUnder(base: File, file: File): Boolean {
+        val basePath = base.absolutePath.trimEnd(File.separatorChar)
+        val path = file.absolutePath
+        return path == basePath || path.startsWith(basePath + File.separator)
+    }
+}
+
+/**
+ * Pure, file-system-only cleaner used by [LocalDataMaintenance.clearCache]. It deletes ONLY what
+ * [CacheCleanupPolicy] allowlists and reports the real counts; it never touches the database, settings
+ * or snapshot bodies. Kept dependency-free so the allowlist behaviour is unit-testable on the JVM.
+ */
+object CacheCleaner {
+
+    fun clear(cacheDir: File): ClearCacheResult {
+        val removedImages = deleteMedia(CacheCleanupPolicy.imagesCacheDir(cacheDir), cacheDir)
+        val removedTemp = deleteTempFiles(cacheDir)
+        return ClearCacheResult(removedImages = removedImages, removedTempFiles = removedTemp)
+    }
+
+    private fun deleteMedia(imagesDir: File, cacheDir: File): Int {
+        if (!imagesDir.exists()) return 0
+        var deleted = 0
+        imagesDir.listFiles()?.forEach { child ->
+            if (child.isDirectory) {
+                deleted += deleteMedia(child, cacheDir)
+                child.delete() // prune the now-empty media sub-directory (not counted)
+            } else if (CacheCleanupPolicy.isCachedMedia(cacheDir, child) && child.delete()) {
+                deleted++
+            }
+        }
+        return deleted
+    }
+
+    private fun deleteTempFiles(cacheDir: File): Int {
+        val files = cacheDir.listFiles() ?: return 0
+        var deleted = 0
+        for (file in files) {
+            if (CacheCleanupPolicy.isCacheTempFile(cacheDir, file) && file.delete()) deleted++
+        }
+        return deleted
+    }
+}
+
+/**
+ * Local data lifecycle maintenance (task 8.1/8.2/8.4/11.3):
  * - [observeSnapshotProblems] surfaces snapshots that are missing/corrupt (graceful, no bookmark loss).
  * - [recheckSnapshot] re-opens a snapshot, updating its status (available/missing/corrupt).
- * - [clearCache] deletes ONLY orphan snapshot files + stale temp files; bookmarks, settings, snapshots
- *   with committed metadata, reading positions and tombstones are all preserved.
+ * - [clearCache] runs the T25 allowlist cleanup: ONLY the rebuildable reader-image cache and export/fetch
+ *   temp files under [cacheDir] are removed. Bookmarks, folders, tags, snapshot bodies, reading positions,
+ *   settings, outbox and tombstones are never touched, so offline reading keeps working with the existing
+ *   `.txt` bodies; only the dropped images need to be re-fetched online. This is NOT the full wipe (§11.4).
  * - [reconcilePurgeJournal] compensates interrupted permanent purges (deletes leftover snapshot file,
  *   marks the journal row DONE).
  */
 class LocalDataMaintenance(
     private val database: FlowPageDatabase,
     private val snapshotStore: RoomSnapshotStore,
+    private val cacheDir: File,
 ) {
 
     fun observeSnapshotProblems(): Flow<List<SnapshotProblem>> =
@@ -56,7 +137,7 @@ class LocalDataMaintenance(
         }
 
     suspend fun clearCache(): AppResult<ClearCacheResult> = try {
-        AppResult.Success(ClearCacheResult(removedOrphanFiles = snapshotStore.removeOrphanFiles()))
+        AppResult.Success(CacheCleaner.clear(cacheDir))
     } catch (failure: Exception) {
         AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.UNKNOWN))
     }
