@@ -6,6 +6,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.dunodoge.flowpage.core.model.BookmarkId
 import com.dunodoge.flowpage.core.model.ConnectionId
 import com.dunodoge.flowpage.core.model.LocalSettings
@@ -41,11 +42,11 @@ class SettingsScreenTest {
         }
 
         composeRule.onNodeWithText("设置").assertIsDisplayed()
-        composeRule.onNodeWithText("示例文章").assertIsDisplayed()
-        composeRule.onNodeWithText("快照缺失").assertIsDisplayed()
-        composeRule.onNodeWithText("重新获取").assertIsDisplayed()
+        composeRule.onNodeWithText("示例文章").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("快照缺失").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("重新获取").performScrollTo().assertIsDisplayed()
 
-        composeRule.onNodeWithText("清理缓存").performClick()
+        composeRule.onNodeWithText("清理缓存").performScrollTo().performClick()
         composeRule.onNodeWithText("将删除未被引用的临时/孤儿快照文件。收藏、设置、快照、阅读位置与墓碑都会保留。")
             .assertIsDisplayed()
     }
@@ -93,18 +94,18 @@ class SettingsScreenTest {
         composeRule.onNodeWithText("140%").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("字体大小 增大").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("settings_font_scale_increase").performClick()
+        composeRule.onNodeWithTag("settings_font_scale_increase").performScrollTo().performClick()
         assertEquals(1, fontIncreases)
 
-        composeRule.onNodeWithTag("settings_reader_theme_SEPIA").performClick()
+        composeRule.onNodeWithTag("settings_reader_theme_SEPIA").performScrollTo().performClick()
         assertEquals(ReaderTheme.SEPIA, theme)
 
         // Two independent switches per connection: toggling one never echoes the other.
-        composeRule.onNodeWithTag("settings_conn_c1_metadata").performClick()
+        composeRule.onNodeWithTag("settings_conn_c1_metadata").performScrollTo().performClick()
         assertTrue(metadataEnabled == true)
         assertEquals(null, snapshotEnabled)
 
-        composeRule.onNodeWithTag("settings_conn_c1_snapshot").performClick()
+        composeRule.onNodeWithTag("settings_conn_c1_snapshot").performScrollTo().performClick()
         assertTrue(snapshotEnabled == true)
     }
 }
