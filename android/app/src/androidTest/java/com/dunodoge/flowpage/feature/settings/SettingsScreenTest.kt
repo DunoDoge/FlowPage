@@ -47,8 +47,10 @@ class SettingsScreenTest {
         composeRule.onNodeWithText("重新获取").performScrollTo().assertIsDisplayed()
 
         composeRule.onNodeWithText("清理缓存").performScrollTo().performClick()
-        composeRule.onNodeWithText("将删除未被引用的临时/孤儿快照文件。收藏、设置、快照、阅读位置与墓碑都会保留。")
-            .assertIsDisplayed()
+        composeRule.onNodeWithText(
+            "将删除可重建的图片缓存与临时导出文件。收藏、正文快照、阅读位置与设置都会保留，" +
+                "未保留的图片需联网重新获取。",
+        ).assertIsDisplayed()
     }
 
     @Test

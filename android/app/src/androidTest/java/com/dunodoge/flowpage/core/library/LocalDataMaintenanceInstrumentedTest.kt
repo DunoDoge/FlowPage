@@ -63,7 +63,7 @@ class LocalDataMaintenanceInstrumentedTest {
         )
         repository = RoomLibraryRepository(database, coordinator)
         reading = ReadingPositionRepository(database.readingPositionDao(), { now++ })
-        maintenance = LocalDataMaintenance(database, store)
+        maintenance = LocalDataMaintenance(database, store, root)
     }
 
     @After
@@ -90,7 +90,7 @@ class LocalDataMaintenanceInstrumentedTest {
     }
 
     @Test
-    fun clearCacheRemovesOnlyOrphansAndPreservesUserData() = runBlocking {
+    fun clearCacheRemovesOnlyMediaAndTempPreservingUserData() = runBlocking {
         val rawId = saveBookmark("https://example.com/a")
         val bookmarkId = BookmarkId(rawId)
         store.write(SnapshotWrite(bookmarkId, 4, "body".toByteArray()))
@@ -98,18 +98,29 @@ class LocalDataMaintenanceInstrumentedTest {
         database.tombstoneDao().insert(
             TombstoneEntity("BOOKMARK", "tomb-1", 1, 1, "w", now),
         )
+        // Rebuildable media cache under the maintenance cacheDir (== root in this test).
+        val nested = File(root, "reader_images/sub").apply { mkdirs() }
+        val image1 = File(root, "reader_images/a.img").apply { writeText("img") }
+        val image2 = File(nested, "b.img").apply { writeText("img") }
+        // Rebuildable export temp directly under the cache dir.
+        val exportTemp = File.createTempFile("flowpage-export-", ".html", root)
+        // Snapshot bodies (*.txt) are never cache: a valid body and even an orphan .txt must survive.
         File(root, "snapshots").mkdirs()
         val orphan = File(root, "snapshots/orphan.txt").apply { writeText("orphan") }
 
         val result = maintenance.clearCache().getOrNull()!!
 
-        assertTrue(result.removedOrphanFiles >= 1)
-        assertFalse(orphan.exists())
+        assertTrue(result.removedImages >= 2)
+        assertTrue(result.removedTempFiles >= 1)
+        assertFalse(image1.exists())
+        assertFalse(image2.exists())
+        assertFalse(exportTemp.exists())
+        assertTrue(snapshotFile(rawId).exists())
+        assertTrue("snapshot body must never be treated as cache", orphan.exists())
         assertNotNull(database.bookmarkDao().findById(rawId))
         assertNotNull(database.articleSnapshotMetaDao().findById(rawId))
         assertNotNull(database.readingPositionDao().findById(rawId))
         assertEquals(1, database.tombstoneDao().countOf("BOOKMARK", "tomb-1"))
-        assertTrue(snapshotFile(rawId).exists())
     }
 
     @Test
