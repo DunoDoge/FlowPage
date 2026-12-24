@@ -12,6 +12,8 @@ import com.dunodoge.flowpage.core.model.AppErrorCode
 import com.dunodoge.flowpage.core.model.ConnectionId
 import com.dunodoge.flowpage.core.model.SyncConnection
 import com.dunodoge.flowpage.core.model.SyncProvider
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import java.util.UUID
 
 /** Classified result of an endpoint/credential verification (task 9.3 presentation categories). */
@@ -47,6 +49,14 @@ class SyncConnectionStore(
         private set
 
     suspend fun list(): List<SyncConnection> = database.syncConnectionDao().all().map { it.toModel() }
+
+    /**
+     * Observable connection registry: re-emits whenever a connection is added, updated or removed, so
+     * reactive surfaces (e.g. the settings page's per-connection switches) reflect live add/remove
+     * instead of a one-shot snapshot. Callers that only want verified connections filter on [verifiedAt].
+     */
+    fun observeConnections(): Flow<List<SyncConnection>> =
+        database.syncConnectionDao().observeAll().map { rows -> rows.map { it.toModel() } }
 
     suspend fun get(id: ConnectionId): SyncConnection? =
         database.syncConnectionDao().findById(id.value)?.toModel()

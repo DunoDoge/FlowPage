@@ -16,6 +16,9 @@ internal interface SyncConnectionDao {
     @Query("SELECT * FROM sync_connections ORDER BY id ASC")
     suspend fun all(): List<SyncConnectionEntity>
 
+    @Query("SELECT * FROM sync_connections ORDER BY id ASC")
+    fun observeAll(): Flow<List<SyncConnectionEntity>>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: SyncConnectionEntity)
 

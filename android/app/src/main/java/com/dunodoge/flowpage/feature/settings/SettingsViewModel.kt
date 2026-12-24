@@ -17,7 +17,7 @@ import com.dunodoge.flowpage.core.model.SnapshotStatus
 import com.dunodoge.flowpage.core.model.SortOrder
 import com.dunodoge.flowpage.core.model.SortSettings
 import com.dunodoge.flowpage.core.model.SyncConnection
-import com.dunodoge.flowpage.core.sync.SyncConnectionStore
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -27,7 +27,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
 
 /** A bookmark whose snapshot is missing/corrupt, prepared for display in the settings list. */
 data class SnapshotIssue(
@@ -54,14 +53,18 @@ data class ConnectionSyncConfig(
  * (font scale / line spacing / theme / load-images) and per-connection sync switches all apply
  * immediately and survive restarts, and none of them is ever placed on the wire. Snapshot status and
  * cache maintenance are optional: when [localData] is null (in-memory UI tests) those actions are hidden.
- * [syncConnectionStore] is likewise optional: when it is null (or there is no verified connection) the
- * per-connection sync section is hidden instead of showing placeholder controls.
+ *
+ * [connectionSource] is an OBSERVABLE registry of connections (production: `SyncConnectionStore
+ * .observeConnections()`), so the per-connection sync section follows live add/remove instead of a
+ * one-shot snapshot. Only verified connections are surfaced; when [connectionSource] is null (in-memory
+ * UI tests) or there is no verified connection the section is hidden (no placeholder). Per-connection
+ * writes are guarded against orphan ids so a switch for a removed connection can never persist.
  */
 class SettingsViewModel(
     @Suppress("UNUSED_PARAMETER") savedStateHandle: SavedStateHandle,
     private val repository: SettingsRepository,
     private val localData: LocalDataModule?,
-    private val syncConnectionStore: SyncConnectionStore? = null,
+    private val connectionSource: Flow<List<SyncConnection>>? = null,
 ) : ViewModel() {
 
     val settings: StateFlow<LocalSettings?> = repository.settings
@@ -71,15 +74,19 @@ class SettingsViewModel(
     private val messageState = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = messageState.asStateFlow()
 
-    private val connections = MutableStateFlow<List<SyncConnection>>(emptyList())
+    /** Live verified connections (filtered from [connectionSource]); null source yields an empty flow. */
+    private val verifiedConnections: Flow<List<SyncConnection>> =
+        (connectionSource ?: flowOf(emptyList()))
+            .map { connections -> connections.filter { it.verifiedAt != null } }
 
     /**
      * Verified connections with their per-connection sync switches, combined with the persisted local
-     * settings so a change re-emits. Empty when [syncConnectionStore] is null or no connection exists.
+     * settings so either a connection change or a setting change re-emits. Empty when there is no
+     * verified connection (or no source), so the screen hides the whole section.
      */
     val connectionConfigs: StateFlow<List<ConnectionSyncConfig>> =
-        combine(connections, repository.settings) { conns, current ->
-            conns.map { connection ->
+        combine(verifiedConnections, repository.settings) { connections, current ->
+            connections.map { connection ->
                 val perConnection = current.connections[connection.id] ?: ConnectionSyncSettings()
                 ConnectionSyncConfig(
                     connectionId = connection.id,
@@ -88,7 +95,7 @@ class SettingsViewModel(
                     snapshotSyncEnabled = perConnection.snapshotSyncEnabled,
                 )
             }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val snapshotIssues: StateFlow<List<SnapshotIssue>> =
         (localData?.maintenance?.observeSnapshotProblems() ?: flowOf(emptyList()))
@@ -102,14 +109,6 @@ class SettingsViewModel(
                 }
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-
-    init {
-        syncConnectionStore?.let { store ->
-            viewModelScope.launch {
-                connections.value = runCatching { store.list() }.getOrDefault(emptyList())
-            }
-        }
-    }
 
     suspend fun setDarkTheme(dark: Boolean?) {
         apply(repository.updateDisplay(DisplaySettings(darkTheme = dark)))
@@ -125,6 +124,23 @@ class SettingsViewModel(
     /** Reading line spacing (clamped to the supported range) with every other reading field preserved. */
     suspend fun setLineSpacing(spacing: Float) = updateReading { it.copy(lineSpacing = spacing) }
 
+    /**
+     * Step the font size by one notch from the LATEST persisted value (absolute, not a value captured at
+     * composition time), so rapid consecutive taps accumulate instead of collapsing onto one step.
+     */
+    suspend fun increaseFontScale() =
+        updateReading { it.copy(fontScale = it.fontScale + ReadingSettings.FONT_SCALE_STEP) }
+
+    suspend fun decreaseFontScale() =
+        updateReading { it.copy(fontScale = it.fontScale - ReadingSettings.FONT_SCALE_STEP) }
+
+    /** Step the line spacing from the latest persisted value so rapid taps do not lose a step. */
+    suspend fun increaseLineSpacing() =
+        updateReading { it.copy(lineSpacing = it.lineSpacing + ReadingSettings.LINE_SPACING_STEP) }
+
+    suspend fun decreaseLineSpacing() =
+        updateReading { it.copy(lineSpacing = it.lineSpacing - ReadingSettings.LINE_SPACING_STEP) }
+
     /** In-article reading theme; independent of the app display theme. */
     suspend fun setReaderTheme(theme: ReaderTheme) = updateReading { it.copy(theme = theme) }
 
@@ -133,11 +149,13 @@ class SettingsViewModel(
 
     /** Per-connection metadata sync authorization (local-only, never synced). */
     suspend fun setMetadataSyncAuthorized(connectionId: ConnectionId, enabled: Boolean) {
+        if (!isKnownConnection(connectionId)) return
         apply(repository.setMetadataSyncAuthorized(connectionId, enabled))
     }
 
     /** Per-connection snapshot sync opt-in; independent of the load-images reader switch. */
     suspend fun setSnapshotSyncEnabled(connectionId: ConnectionId, enabled: Boolean) {
+        if (!isKnownConnection(connectionId)) return
         apply(repository.setSnapshotSyncEnabled(connectionId, enabled))
     }
 
@@ -160,12 +178,22 @@ class SettingsViewModel(
 
     /**
      * Reads the latest persisted reading settings before applying [transform] so changing one field
-     * never resets the others (a partial [ReadingSettings] would fall back to defaults). A fresh read
-     * also avoids depending on the UI having subscribed to [settings] yet.
+     * never resets the others (a partial [ReadingSettings] would fall back to defaults) and stepping is
+     * computed from the persisted value, not a stale composition snapshot.
      */
     private suspend fun updateReading(transform: (ReadingSettings) -> ReadingSettings) {
         val current = repository.settings.first().reading
         apply(repository.updateReading(transform(current).clamped()))
+    }
+
+    /**
+     * Whether [connectionId] may be written. When no observable source is wired (in-memory tests) the
+     * guard is skipped; otherwise the id must still be a verified connection, so a switch left over from
+     * a removed connection can never persist an orphan entry.
+     */
+    private suspend fun isKnownConnection(connectionId: ConnectionId): Boolean {
+        if (connectionSource == null) return true
+        return verifiedConnections.first().any { it.id == connectionId }
     }
 
     private fun apply(result: AppResult<Unit>) {

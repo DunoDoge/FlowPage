@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -54,7 +55,7 @@ import com.dunodoge.flowpage.feature.shell.FeatureDependencies
 import com.dunodoge.flowpage.feature.transfer.ImportLaunch
 import com.dunodoge.flowpage.feature.transfer.ImportSheetHost
 import com.dunodoge.flowpage.feature.transfer.ExportSheetHost
-import java.util.Locale
+
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
@@ -71,7 +72,7 @@ fun SettingsRoute(
                     createSavedStateHandle(),
                     dependencies.settingsRepository,
                     dependencies.localData,
-                    dependencies.syncConnectionStore,
+                    dependencies.syncConnectionStore?.observeConnections(),
                 )
             }
         },
@@ -106,8 +107,10 @@ fun SettingsRoute(
         onDarkThemeChange = { enabled -> scope.launch { viewModel.setDarkTheme(enabled) } },
         onSortChange = { order -> scope.launch { viewModel.setSort(order) } },
         onLoadImagesChange = { enabled -> scope.launch { viewModel.setLoadImages(enabled) } },
-        onFontScaleChange = { scale -> scope.launch { viewModel.setFontScale(scale) } },
-        onLineSpacingChange = { spacing -> scope.launch { viewModel.setLineSpacing(spacing) } },
+        onIncreaseFontScale = { scope.launch { viewModel.increaseFontScale() } },
+        onDecreaseFontScale = { scope.launch { viewModel.decreaseFontScale() } },
+        onIncreaseLineSpacing = { scope.launch { viewModel.increaseLineSpacing() } },
+        onDecreaseLineSpacing = { scope.launch { viewModel.decreaseLineSpacing() } },
         onReaderThemeChange = { theme -> scope.launch { viewModel.setReaderTheme(theme) } },
         onMetadataSyncAuthorizedChange = { id, enabled ->
             scope.launch { viewModel.setMetadataSyncAuthorized(id, enabled) }
@@ -164,8 +167,10 @@ fun SettingsScreen(
     onOpenImport: (() -> Unit)? = null,
     onOpenExport: (() -> Unit)? = null,
     connectionConfigs: List<ConnectionSyncConfig> = emptyList(),
-    onFontScaleChange: (Float) -> Unit = {},
-    onLineSpacingChange: (Float) -> Unit = {},
+    onIncreaseFontScale: () -> Unit = {},
+    onDecreaseFontScale: () -> Unit = {},
+    onIncreaseLineSpacing: () -> Unit = {},
+    onDecreaseLineSpacing: () -> Unit = {},
     onReaderThemeChange: (ReaderTheme) -> Unit = {},
     onMetadataSyncAuthorizedChange: (ConnectionId, Boolean) -> Unit = { _, _ -> },
     onSnapshotSyncEnabledChange: (ConnectionId, Boolean) -> Unit = { _, _ -> },
@@ -242,40 +247,20 @@ fun SettingsScreen(
         )
         StepperRow(
             label = "字体大小",
-            valueText = fontScaleLabel(reading.fontScale),
+            valueText = percentLabel(reading.fontScale),
             decreaseEnabled = reading.fontScale > ReadingSettings.MIN_FONT_SCALE + EPSILON,
             increaseEnabled = reading.fontScale < ReadingSettings.MAX_FONT_SCALE - EPSILON,
-            onDecrease = {
-                onFontScaleChange(
-                    (reading.fontScale - ReadingSettings.FONT_SCALE_STEP)
-                        .coerceIn(ReadingSettings.MIN_FONT_SCALE, ReadingSettings.MAX_FONT_SCALE),
-                )
-            },
-            onIncrease = {
-                onFontScaleChange(
-                    (reading.fontScale + ReadingSettings.FONT_SCALE_STEP)
-                        .coerceIn(ReadingSettings.MIN_FONT_SCALE, ReadingSettings.MAX_FONT_SCALE),
-                )
-            },
+            onDecrease = onDecreaseFontScale,
+            onIncrease = onIncreaseFontScale,
             testTag = "settings_font_scale",
         )
         StepperRow(
             label = "行距",
-            valueText = lineSpacingLabel(reading.lineSpacing),
+            valueText = percentLabel(reading.lineSpacing),
             decreaseEnabled = reading.lineSpacing > ReadingSettings.MIN_LINE_SPACING + EPSILON,
             increaseEnabled = reading.lineSpacing < ReadingSettings.MAX_LINE_SPACING - EPSILON,
-            onDecrease = {
-                onLineSpacingChange(
-                    (reading.lineSpacing - ReadingSettings.LINE_SPACING_STEP)
-                        .coerceIn(ReadingSettings.MIN_LINE_SPACING, ReadingSettings.MAX_LINE_SPACING),
-                )
-            },
-            onIncrease = {
-                onLineSpacingChange(
-                    (reading.lineSpacing + ReadingSettings.LINE_SPACING_STEP)
-                        .coerceIn(ReadingSettings.MIN_LINE_SPACING, ReadingSettings.MAX_LINE_SPACING),
-                )
-            },
+            onDecrease = onDecreaseLineSpacing,
+            onIncrease = onIncreaseLineSpacing,
             testTag = "settings_line_spacing",
         )
 
@@ -364,11 +349,7 @@ fun SettingsScreen(
             color = AppTheme.colors.contentMuted,
         )
         Text(
-            text = "正文快照同步默认关闭，需在连接设置中逐项授权。",
-            style = AppTheme.typography.labelSmall,
-            color = AppTheme.colors.contentMuted,
-        )
-        Text(
+
             text = "v1.0.0 · 本地优先",
             style = AppTheme.typography.labelSmall,
             color = AppTheme.colors.contentMuted,
@@ -427,8 +408,8 @@ private fun SwitchRow(
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // The whole row is the toggle target so it keeps a >=48dp touch area and screen readers announce one
-    // switch per label; the visual Switch itself is non-interactive (onCheckedChange = null).
+    // The whole row owns the single toggle semantics (role / state / label). The visual Switch is
+    // non-interactive AND its own semantics are cleared, so screen readers announce it once, not twice.
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -444,7 +425,11 @@ private fun SwitchRow(
             color = AppTheme.colors.contentPrimary,
             modifier = Modifier.weight(1f),
         )
-        Switch(checked = checked, onCheckedChange = null)
+        Switch(
+            checked = checked,
+            onCheckedChange = null,
+            modifier = Modifier.clearAndSetSemantics {},
+        )
     }
 }
 
@@ -531,9 +516,7 @@ private fun SelectableRow(
     }
 }
 
-private fun fontScaleLabel(scale: Float): String = "${(scale * 100).roundToInt()}%"
-
-private fun lineSpacingLabel(spacing: Float): String = String.format(Locale.US, "%.1f 倍", spacing)
+private fun percentLabel(scale: Float): String = "${(scale * 100).roundToInt()}%"
 
 private fun readerThemeLabel(theme: ReaderTheme): String = when (theme) {
     ReaderTheme.LIGHT -> "浅色"
