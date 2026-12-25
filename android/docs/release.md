@@ -111,10 +111,12 @@ applicationId、版本号均为固定值，不填假定占位；发布门禁会�
 
 | 产物 | 路径 | 大小 | SHA-256 |
 |---|---|---|---|
-| 签名 APK | `app/build/outputs/apk/release/app-release.apk` | 1,688,520 B | `6dcf7b307f28726c3f127bdc55f4f45360276b58fd14bec29cc92ba74f717c87` |
-| AAB | `app/build/outputs/bundle/release/app-release.aab` | 3,957,357 B | `c62b8d1d59446088c7a21dab572a16179ed50c6d128a53d7ec405457b0cdece6` |
+| 签名 APK | `app/build/outputs/apk/release/app-release.apk` | **14,641,000 B** | `931bd165a38eae9c7731cc8539153721e71eb62156cdec23ce9a9cadbe468425` |
+| AAB | `app/build/outputs/bundle/release/app-release.aab` | **18,831,209 B** | `72601f32f70c3ac122078c67e5ddd01063c85c7559edbc0e4155e3e6aaedf8d6` |
 
 > 哈希随每次构建/依赖变更而不同；发布时以当次 `sha256sum` 输出为准并登记到发布记录。
+> **注**：以上为 §12.7 的权威产物；§5.1 早前冒烟使用的是**更早的构建**（APK `6dcf7b30…` / 1,688,520 B，
+> AAB `c62b8d1d…` / 3,957,357 B），与本次 `931bd165…` 为**不同产物**，不可混作同一产物证据。
 
 ## 7. 依赖许可清单（15.2 / B-09）
 
