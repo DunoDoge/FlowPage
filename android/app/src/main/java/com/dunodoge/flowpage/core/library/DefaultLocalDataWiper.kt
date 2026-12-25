@@ -25,6 +25,7 @@ import com.dunodoge.flowpage.core.sync.SyncStatusStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 
 /** One persisted wipe-journal row as the orchestrator sees it (Room-backed in production). */
@@ -59,8 +60,9 @@ interface WipeScopeStore {
  * Full local-data wipe (task 11.4 / design D21). Order is fixed and enforced here:
  * 1. persist a STARTED journal row BEFORE any destructive step;
  * 2. disconnect + disable sync first (SYNC_CONNECTIONS then CREDENTIALS) so the engine is UNCONFIGURED;
- * 3. await a safe boundary (no in-flight sync) before deleting data — on timeout return Incomplete and
- *    touch nothing destructive;
+ * 3. after disconnecting sync and clearing credentials, await a safe boundary (no in-flight sync)
+ *    before deleting user data — on timeout return Incomplete without touching user data (resume skips
+ *    the boundary wait because sync is already disconnected);
  * 4. clear the remaining scopes one by one, shrinking the journal after each;
  * 5. complete only once every scope is empty (COMPLETED row, then the row is removed).
  *
@@ -320,7 +322,13 @@ internal class RoomWipeScopeStore(
                 dao.deleteSnapshotSyncRecords()
             }
             WipeScope.SNAPSHOTS -> snapshotStore.clearAll().requireSuccess()
-            WipeScope.MEDIA -> CacheCleanupPolicy.imagesCacheDir(cacheDir).deleteRecursively()
+            WipeScope.MEDIA -> {
+                val mediaDir = CacheCleanupPolicy.imagesCacheDir(cacheDir)
+                // deleteRecursively 返回 false 表示有残留未删掉，必须抛错让上层记 FAILED 与剩余范围。
+                if (mediaDir.exists() && (!mediaDir.deleteRecursively() || mediaDir.exists())) {
+                    throw IOException("media cache directory not fully removed")
+                }
+            }
             WipeScope.READING_POSITIONS -> database.wipeDao().clearReadingPositions()
             WipeScope.OUTBOX -> database.wipeDao().clearOutbox()
             WipeScope.DIAGNOSTICS -> diagnosticsRepository.clear().requireSuccess()
