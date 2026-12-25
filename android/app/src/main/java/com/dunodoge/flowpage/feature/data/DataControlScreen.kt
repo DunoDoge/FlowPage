@@ -243,7 +243,7 @@ private fun WipeSection(
             color = AppTheme.colors.statusError,
         )
         Text(
-            text = "此操作不可恢复；远端数据默认不删除。先预览受影响数量，再输入确认词清空本机数据。",
+            text = "此操作不可恢复。先预览受影响数量，再输入确认词清空本机数据。",
             style = AppTheme.typography.labelSmall,
             color = AppTheme.colors.contentMuted,
         )
@@ -256,8 +256,11 @@ private fun WipeSection(
             is WipeUiState.Previewing -> LoadingState(message = "正在统计…")
             is WipeUiState.Confirming -> {
                 ScopeCountList(state.preview.scopeCounts)
+                // Remote-deletion copy is DATA-DRIVEN from the preview, never asserted unconditionally.
+                val remoteNotice =
+                    if (state.preview.remoteDeleted) "远端数据可能同时被删除。" else "远端数据默认不删除。"
                 Text(
-                    text = "不可恢复；远端数据默认不删除。请输入「$WIPE_CONFIRM_WORD」以确认。",
+                    text = "不可恢复；${remoteNotice}请输入「$WIPE_CONFIRM_WORD」以确认。",
                     style = AppTheme.typography.labelSmall,
                     color = AppTheme.colors.statusError,
                 )
@@ -278,7 +281,7 @@ private fun WipeSection(
             }
             is WipeUiState.Executing -> LoadingState(message = "正在清理…")
             is WipeUiState.Done -> {
-                FeedbackBanner(kind = FeedbackKind.SUCCESS, message = "已完成，应用已回到初始空态。")
+                FeedbackBanner(kind = FeedbackKind.SUCCESS, message = "本地数据已清空。")
                 AppSecondaryButton(text = "完成", onClick = onReset)
             }
             is WipeUiState.Incomplete -> {

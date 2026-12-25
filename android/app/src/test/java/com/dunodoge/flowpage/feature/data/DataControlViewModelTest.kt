@@ -160,4 +160,16 @@ class DataControlViewModelTest {
         assertTrue(viewModel.wipe.value is WipeUiState.Error)
         assertEquals(0, wiper.executeCalls)
     }
+
+    @Test
+    fun wrongNonBlankConfirmTokenIsRejectedWithoutExecuting() = runTest {
+        val wiper = FakeLocalDataWiper()
+        val viewModel = DataControlViewModel(SavedStateHandle(), wiper = wiper)
+
+        viewModel.startWipePreview()
+        viewModel.confirmWipe("确认")
+
+        assertTrue(viewModel.wipe.value is WipeUiState.Error)
+        assertEquals(0, wiper.executeCalls)
+    }
 }

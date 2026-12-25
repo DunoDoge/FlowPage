@@ -167,15 +167,6 @@ class SettingsViewModel(
         }
     }
 
-    suspend fun clearCache() {
-        val service = localData ?: return
-        messageState.value = when (val result = service.maintenance.clearCache()) {
-            is AppResult.Success ->
-                "已清理图片缓存 ${result.value.removedImages} 项、临时文件 ${result.value.removedTempFiles} 项；" +
-                    "收藏、正文快照、阅读位置与设置均保留，未保留的图片需联网重新获取"
-            is AppResult.Failure -> result.error.userMessage
-        }
-    }
 
     /**
      * Reads the latest persisted reading settings before applying [transform] so changing one field

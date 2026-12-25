@@ -12,8 +12,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
@@ -120,7 +119,7 @@ fun SettingsRoute(
             scope.launch { viewModel.setSnapshotSyncEnabled(id, enabled) }
         },
         onRecheckSnapshot = { id -> scope.launch { viewModel.recheckSnapshot(id) } },
-        onClearCache = { scope.launch { viewModel.clearCache() } },
+
         connectionConfigs = connectionConfigs,
         onOpenImport = {
             importSession += 1
@@ -164,7 +163,7 @@ fun SettingsScreen(
     onSortChange: (SortOrder) -> Unit,
     onLoadImagesChange: (Boolean) -> Unit,
     onRecheckSnapshot: (BookmarkId) -> Unit,
-    onClearCache: () -> Unit,
+
     modifier: Modifier = Modifier,
     onOpenImport: (() -> Unit)? = null,
     onOpenExport: (() -> Unit)? = null,
@@ -178,7 +177,7 @@ fun SettingsScreen(
     onMetadataSyncAuthorizedChange: (ConnectionId, Boolean) -> Unit = { _, _ -> },
     onSnapshotSyncEnabledChange: (ConnectionId, Boolean) -> Unit = { _, _ -> },
 ) {
-    var showClearCacheConfirm by remember { mutableStateOf(false) }
+
     val reading = settings?.reading ?: ReadingSettings()
 
     Column(
@@ -356,15 +355,7 @@ fun SettingsScreen(
             )
         }
 
-        Button(onClick = { showClearCacheConfirm = true }) {
-            Text("清理缓存")
-        }
-        Text(
-            text = "清理缓存只删除可重建的图片缓存与临时导出文件；收藏、正文快照、阅读位置与设置都会保留，" +
-                "未保留的图片需联网重新获取。",
-            style = AppTheme.typography.labelSmall,
-            color = AppTheme.colors.contentMuted,
-        )
+
         Text(
 
             text = "v1.0.0 · 本地优先",
@@ -373,27 +364,6 @@ fun SettingsScreen(
         )
     }
 
-    if (showClearCacheConfirm) {
-        AlertDialog(
-            onDismissRequest = { showClearCacheConfirm = false },
-            title = { Text("清理缓存") },
-            text = {
-                Text(
-                    "将删除可重建的图片缓存与临时导出文件。收藏、正文快照、阅读位置与设置都会保留，" +
-                        "未保留的图片需联网重新获取。",
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    showClearCacheConfirm = false
-                    onClearCache()
-                }) { Text("清理") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearCacheConfirm = false }) { Text("取消") }
-            },
-        )
-    }
 }
 
 @Composable

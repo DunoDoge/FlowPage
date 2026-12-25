@@ -101,8 +101,10 @@ class DataControlViewModel(
     suspend fun confirmWipe(token: String) {
         val activeWiper = wiper ?: return
         if (wipeState.value !is WipeUiState.Confirming) return
-        if (token.isBlank()) {
-            wipeState.value = WipeUiState.Error("请输入确认词以继续")
+        if (token != WIPE_CONFIRM_WORD) {
+            // Defence in depth: the VM rejects any token that is not the exact confirm word, so a wrong
+            // token can never reach the destructive execute even if the UI's enabled gate were bypassed.
+            wipeState.value = WipeUiState.Error("请输入确认词「$WIPE_CONFIRM_WORD」以继续")
             return
         }
         wipeState.value = WipeUiState.Executing

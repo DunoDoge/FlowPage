@@ -21,6 +21,12 @@ import java.io.FileOutputStream
  * Renders the data-control screen in its key states on a real device and writes PNGs to the app's
  * external files dir (`.../files/verify/`) for human visual inspection (task 11.7 evidence). Not part of
  * the assertion gate; it only captures pixels.
+ *
+ * NOTE (m5): `getExternalFilesDir` is under the app package and is removed when the app is uninstalled,
+ * so it is NOT reliable when run via `connectedDebugAndroidTest` (which uninstalls afterwards). To pull the
+ * images, install the APKs manually and run `adb shell am instrument ...` so the app stays installed, then
+ * pull from `/sdcard/Android/data/com.dunodoge.flowpage/files/verify/`. Treat this as a manual/device-only
+ * evidence step, not a CI artifact.
  */
 @RunWith(AndroidJUnit4::class)
 class DataControlScreenshotTest {

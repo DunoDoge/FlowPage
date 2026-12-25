@@ -51,6 +51,27 @@ class DataControlScreenTest {
     }
 
     @Test
+    fun hidesCacheBranchWhenCacheUnavailable() {
+        composeRule.setContent { Harness(cacheAvailable = false) }
+
+        composeRule.onNodeWithText("清空全部本机数据").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("清理缓存（可重建）").assertDoesNotExist()
+    }
+
+    @Test
+    fun wipePreviewRemoteCopyFollowsPreviewFlag() {
+        val preview = DataWipePreview(
+            scopeCounts = WipeScope.values().associateWith { 0 },
+            irrecoverable = true,
+            remoteDeleted = true,
+        )
+        composeRule.setContent { Harness(wipeState = WipeUiState.Confirming(preview)) }
+
+        // Data-driven from preview.remoteDeleted: if the wiper claims remote deletion, say so truthfully.
+        composeRule.onNodeWithText("远端数据可能同时被删除。", substring = true).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
     fun cacheConfirmShowsDialogAndInvokesCallback() {
         var confirmed = 0
         composeRule.setContent {
