@@ -32,19 +32,32 @@ usage() {
   sed -n '2,20p' "${BASH_SOURCE[0]}"
 }
 
+need_value() { if [ "$1" -lt 2 ]; then echo "ERROR: option $2 requires a value" >&2; exit 2; fi; }
+
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --serial) SERIAL="$2"; shift 2 ;;
-    --runs) RUNS="$2"; shift 2 ;;
-    --apk) APK="$2"; shift 2 ;;
-    --out) OUT="$2"; shift 2 ;;
-    --label) LABEL="$2"; shift 2 ;;
+    --serial) need_value "$#" "--serial"; SERIAL="$2"; shift 2 ;;
+    --runs) need_value "$#" "--runs"; RUNS="$2"; shift 2 ;;
+    --apk) need_value "$#" "--apk"; APK="$2"; shift 2 ;;
+    --out) need_value "$#" "--out"; OUT="$2"; shift 2 ;;
+    --label) need_value "$#" "--label"; LABEL="$2"; shift 2 ;;
     --perfetto) PERFETTO=1; shift ;;
-    --perfetto-secs) PERFETTO_SECS="$2"; shift 2 ;;
+    --perfetto-secs) need_value "$#" "--perfetto-secs"; PERFETTO_SECS="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown argument: $1" >&2; usage; exit 2 ;;
   esac
 done
+
+case "$RUNS" in
+  ''|*[!0-9]*) echo "ERROR: --runs must be a positive integer (got '$RUNS')" >&2; exit 2 ;;
+esac
+if [ "$RUNS" -lt 1 ] || [ "$RUNS" -gt 100 ]; then
+  echo "ERROR: --runs must be within 1..100 (got $RUNS)" >&2
+  exit 2
+fi
+case "$PERFETTO_SECS" in
+  ''|*[!0-9]*) echo "ERROR: --perfetto-secs must be a positive integer (got '$PERFETTO_SECS')" >&2; exit 2 ;;
+esac
 
 if [ -z "$SERIAL" ]; then
   SERIAL="$(adb devices | awk 'NR>1 && $2=="device"{print $1; exit}')"
@@ -86,7 +99,14 @@ BUILD_HASH="$(hash_of "$APK")"
 } | tee "$OUT/environment.txt"
 
 echo "== install $APK =="
-$ADB install -r "$APK" 2>&1 | tail -1
+INSTALL_OUT="$($ADB install -r "$APK" 2>&1)"
+INSTALL_RC=$?
+printf '%s\n' "$INSTALL_OUT" | tail -1
+if [ "$INSTALL_RC" -ne 0 ] || ! printf '%s\n' "$INSTALL_OUT" | grep -q "Success"; then
+  echo "ERROR: adb install failed (rc=$INSTALL_RC); aborting to avoid measuring a stale installed " >&2
+  echo "       build against the new APK hash." >&2
+  exit 1
+fi
 
 # ---------------------------------------------------------------------------------------------
 # 1) External cold start, one row per run (no averaging).
@@ -115,9 +135,22 @@ $ADB shell am force-stop "$PKG" >/dev/null 2>&1
 $ADB shell am start -n "$ACTIVITY" >/dev/null 2>&1
 sleep 4
 $ADB shell dumpsys gfxinfo "$PKG" reset >/dev/null 2>&1
-# Three swipe-up scrolls across the vertical centre; tuned for phones/tablets in portrait.
+# Three swipe-up scrolls across the vertical centre. Coordinates derive from the device screen size
+# (not hard-coded); override with PERF_SWIPE_X / PERF_SWIPE_FROM_Y / PERF_SWIPE_TO_Y for a specific
+# scroll region. Reviewers may also drive the scroll by hand before the dump.
+SCREEN_SIZE="$($ADB shell wm size 2>/dev/null | tr -d '\r' | awk -F': ' '{print $2}')"
+if printf '%s' "$SCREEN_SIZE" | grep -qE '^[0-9]+x[0-9]+$'; then
+  SCREEN_W="${SCREEN_SIZE%x*}"
+  SCREEN_H="${SCREEN_SIZE#*x}"
+else
+  SCREEN_W=1080
+  SCREEN_H=2400
+fi
+SWIPE_X="${PERF_SWIPE_X:-$(( SCREEN_W / 2 ))}"
+SWIPE_FROM_Y="${PERF_SWIPE_FROM_Y:-$(( SCREEN_H * 3 / 4 ))}"
+SWIPE_TO_Y="${PERF_SWIPE_TO_Y:-$(( SCREEN_H / 6 ))}"
 for _ in 1 2 3; do
-  $ADB shell input swipe 540 1800 540 400 300 >/dev/null 2>&1
+  $ADB shell input swipe "$SWIPE_X" "$SWIPE_FROM_Y" "$SWIPE_X" "$SWIPE_TO_Y" 300 >/dev/null 2>&1
   sleep 1
 done
 $ADB shell dumpsys gfxinfo "$PKG" framestats > "$OUT/framestats.txt" 2>&1
