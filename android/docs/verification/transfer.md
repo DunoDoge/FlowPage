@@ -119,6 +119,8 @@
 - §11.3 缓存清理：`CacheCleanupPolicy`/`CacheCleaner` allowlist 仅 reader_images 与 flowpage-export-* 及快照 *.tmp，clearCache 走 IO（`LocalDataMaintenance`）。
 - §11.4 全量清理：`DefaultLocalDataWiper`（persist STARTED journal→SYNC_CONNECTIONS+CREDENTIALS 断开→awaitSafeBoundary（5s，超时不破坏删除）→ROOM_USER_DATA→SNAPSHOTS→MEDIA→READING_POSITIONS→OUTBOX→DIAGNOSTICS→PREFERENCES→COMPLETED），WipeDao 逐表删保留 wipe_journal、远端零删除、残留=Incomplete+remainingScopes+journal 存活、resume 续清且 AppContainer wipeSettled gate 不自动重连拉回、SyncStatusStore 纳入清理；测试 DefaultLocalDataWiperTest(8)+设备 LocalDataWiperInstrumentedTest(2，故障注入/resume)。
 - §11.5 同步页：`SyncViewModel` 只读 engine.state+`SyncStatusStore`（持久化最近时间+四类计数+hasLocalError，重启一致），`SyncScreen` 展示连接/最近同步/进行中禁用/四类计数/本地写错误单独 FeedbackBanner；手动入口走真实 `engine.requestSync` 无假进度。
+- §11.6 诊断页：`DiagnosticsSection`/`DiagnosticsViewModel`（离线四字段列表/空态禁导出/SAF 导出/清除）挂同步页；收尾补 200% 字体与读屏 contentDescription、空态禁导出设备测试；无未验证报告类型/上传入口。
+- §11.7 数据控制页：`DataControlViewModel`/`DataControlScreen`（设置页「本地数据管理」入口）——清缓存（§11.3 allowlist，独立确认+真实 removedImages/removedTempFiles）与全量清理（LocalDataWiper preview 9 scope 数量+不可恢复+远端默认不删+确认词→execute，Incomplete 列 remainingScopes+重试 resumeIncomplete，有残留永不报完成）两独立入口不混淆；wiper/localData null 时对应区块隐藏（T30）；移除设置页旧内联清缓存入口（单一入口）。
 
 ### 矩阵（§11 已完成部分）
 | ID | 能力 | 证据 | 状态 |
@@ -131,15 +133,18 @@
 | T25 | 清除缓存保护收藏/关系/快照/位置/设置/outbox | CacheCleaner allowlist + 设备测试 | ✅ |
 | T26 | 全量清理明示数量/不可恢复/远端默认不删并断开同步 | DefaultLocalDataWiper + preview 计数 + 设备测试 | ✅ |
 | T27 | 清理失败保留未完成+可重试范围、同步保持断开、重启续清不拉回 | WipeJournal/remainingScopes/resume + wipeSettled gate + 故障注入设备测试 | ✅ |
+| T30 | 未支持格式/无目标/清理能力无入口 | 数据控制页 wiper/localData 空隐藏对应区块；诊断空态禁导出；导出仅 HTML/JSON | ✅ |
 
-### 门禁与设备证据（§11 批B/批C）
+### 门禁与设备证据（§11 批B/批C/批D）
 | 项 | 结果 |
 |---|---|
-| JVM 单测 | **744 tests / 0 failures / 0 skipped** |
+| JVM 单测 | **754 tests / 0 failures / 0 skipped** |
 | lintDebug | **0 error / 18 warning** |
 | assembleDebug / assembleAndroidTest | **BUILD SUCCESSFUL** |
 | connected SyncScreenTest | **9/9 通过（Pixel_Tablet AVD）** |
 | connected LocalDataWiperInstrumentedTest | **2/2 通过（Pixel_Tablet AVD，故障注入+resume）** |
+| connected DataControlScreenTest | **10/10 通过（Pixel_Tablet AVD）** |
+| connected SettingsScreenTest | **2/2 通过（Pixel_Tablet AVD）** |
 
 设备（Pixel_Tablet，cold start）：首页正常；同步页真实显示「连接：未连接 / 最近同步：尚未同步 / 最近结果：无 / 未配置同步 / 立即同步」，诊断区「暂无诊断记录 / 导出诊断 / 清除诊断」。截图：`android/build/verify/groupB/home.png`、`sync.png`、`sync_diag.png`。
 
@@ -148,7 +153,7 @@
 
 ## 遗留 / 未实现（N，不伪装完成）
 1. 系统 Sharesheet 实机弹窗待真机：本模拟器 AVD 无 ACTION_SEND 目标应用，单条分享已确认「如实失败、不误报成功」(T18)；真实设备有分享目标时会弹出 chooser。导出 SAF 保存已设备实测成功（621B 落盘）。
-2. §11.6 诊断页大字体/读屏与 SAF 真机专项、§11.7 数据控制 UI（清空确认/进度/残留展示/重试）、§11.8 集成矩阵签字：进行中（§11.1/§11.2/§11.3/§11.4/§11.5 已完成并过评审，见上节）。诊断导出真实 SAF 保存交互、失败轮 requestCount 低估、同会话手动成功→失败内存计数陈旧、MEDIA 设备故障注入为注入式非 OS 级，均为已知 Minor，留 §11.8 收口。
+2. §11.8 集成与 30 项矩阵签字：进行中（§11.1–§11.7 已完成并过评审，见上节）。诊断导出真实 SAF 系统面板拉起为真机手动专项（未 UiAutomator 自动化）；失败轮 requestCount 低估、同会话手动成功→失败内存计数陈旧、MEDIA 设备故障注入为注入式非 OS 级，均为已知 Minor，留 §11.8 收口。
 3. JSON 导入线格式（`version/folders/tags/bookmarks`）为本变更范围内 envelope，B-06 若冻结不同线格式需联动 parser/规格修订。
 4. `PreparedImport` 为进程内 LRU 缓存（上限 16），confirm 依赖“预览→确认同进程”；跨进程重启不恢复（已注释声明）。
 5. 普通网页（含 `<dl>` 但无书签）经 core 归为 `IMPORT_STRUCTURE_INVALID`，UI 以 Error（零写入、无确认）呈现，非独立“空态”文案。
