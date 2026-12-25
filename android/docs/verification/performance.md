@@ -12,13 +12,13 @@
 
 | 项 | 值 |
 |---|---|
-| 设备型号 | 未运行（待填：B-02 基准设备型号，如 `Pixel 8`） |
-| Android 版本 / API | 未运行（如 `Android 15 / API 35`） |
-| 屏幕分辨率 / 密度 / ABI | 未运行（如 `1080x2400 / 420dpi / arm64-v8a`） |
-| 构建类型 | release-like（`./gradlew :app:assembleRelease`）；若退化为 debug 必须显式注明读数偏保守 |
-| 构建哈希（APK sha256） | 未运行（由 `perf_release_measure.sh` 写入 `environment.txt` 后回填） |
-| 网络条件 | 未运行（离线 / 受控本地服务 / 飞行模式；按场景填写） |
-| 电量 / 温度 / 后台清理 | 未运行（实跑前记录，避免省电与热降频干扰） |
+| 设备型号 | `Pixel Tablet`（AVD，emulator-5554） |
+| Android 版本 / API | Android 16 / **API 36** |
+| 屏幕分辨率 / 密度 / ABI | 1080x2340（override；物理 2560x1600）/ x86_64 |
+| 构建类型 | **debug**（`assembleDebug` 产物，connected 安装；读数偏保守，非 release-like） |
+| 构建哈希（APK sha256） | `ce0b99bbcb69fddb70ba415ae28886b3d3013148b447eaf59cea13766c2f0693`（app-debug.apk，30063218 bytes） |
+| 网络条件 | 数据层/预览测量不依赖网络（离线等价） |
+| 电量 / 温度 / 后台清理 | 无头模拟器；未做热降频/省电约束采集 |
 
 > 说明：设备、系统、网络、构建哈希是判定达标的前提；缺任一字段的读数不作为验收证据。
 
@@ -149,8 +149,8 @@ Android SDK 自带 `adb` / `emulator` / `perfetto` 下可运行。另保留底�
 
 | ID | 阈值与守恒条件 | 数据集 | 测量 | 证据落点 | 状态 |
 |---|---|---|---|---|---|
-| I17 | 1000 项预览 ≤ 2s；新增+已存在+无效+失败 = 1000 | intake-batch-1000 | 设备计时 + 计数求和 | §5 I17 行 / 12.2 收笺预览设备套件日志（INTAKE-PERF） | 未验收 |
-| L30 | 1000 条筛选/排序/搜索首屏 ≤ 1s；滚动冻结 ≤ 500ms | library-management-1000 | 设备计时 + framestats | §5 L30 行 / `framestats.txt` | 未验收 |
+| I17 | 1000 项预览 ≤ 2s；新增+已存在+无效+失败 = 1000 | intake-batch-1000 | 设备计时 + 计数求和 | §10.1 逐次表 / `build/perf_logcat_12_2.txt` | **未达标**（debug 模拟器 3058/3584/3306ms > 2s；守恒=1000，见 §10.1） |
+| L30 | 1000 条筛选/排序/搜索首屏 ≤ 1s；滚动冻结 ≤ 500ms | library-management-1000 | 设备计时 + framestats | §10.2/§10.3 表 / `build/perf_logcat_12_2.txt` | 首屏/分页**达标**（96/68/99、157/89/94、101/110/110ms；分页无重漏）；滚动冻结**未验收**（§10.4） |
 | R26 | 1000 文字块及混合媒体首屏 ≤ 1s；冻结 ≤ 500ms | reader-blocks-1000 | 设备计时 + 网络计数 | §5 R26 行 / `*.perfetto-trace` | 未验收 |
 | T29 | 1000 条导入预览 ≤ 3s；HTML/JSON 导出 ≤ 5s；关系与回退计数守恒 | transfer-bookmarks-1000 | 设备计时 + 往返 diff | §5 T29 行 / `transfer_perf_note.txt` | 未验收 |
 
@@ -176,6 +176,75 @@ Android SDK 自带 `adb` / `emulator` / `perfetto` 下可运行。另保留底�
 ## 9. 已运行 / 未运行与限制
 
 - **本次交付（§12.1）范围**：四组版本化数据集 + 故障注入 helper + 外部测量脚本 + 本验收骨架。
-- **未运行项**：§1 环境、§5 全部设备性能行、§7 全部矩阵行当前均为“未运行 → 未验收”，待 12.2–12.4 于
-  B-02 基准设备实跑后逐行回填；**不以平均值或估算替代**。
+- **未运行项**：§12.2（I17/L30）已在 Pixel Tablet API36 debug 模拟器实跑，逐次结果见 §10（I17 未达标、L30 首屏/分页达标、滚动冻结未验收）；§12.3（R26）/§12.4（T29）待后续实跑后回填；**不以平均值或估算替代**。
 - **平台中立**：本文与全部实现仅涉及 Android 技术栈。
+---
+
+## 10. §12.2 千条收笺/管理性能实测（本次真机 connected 运行）
+
+> 环境：`Pixel Tablet`（emulator-5554）/ Android 16 / API 36 / **debug** / app-debug.apk sha256
+> `ce0b99bbcb69fddb70ba415ae28886b3d3013148b447eaf59cea13766c2f0693` / 屏幕 override 1080x2340，
+> 详见 §1。测量载体：真实 Room/SQLite（内存库）上的设备测试
+> `com.dunodoge.flowpage.perf.IntakeLibraryPerfInstrumentedTest`，逐次 `System.nanoTime`，不取平均；
+> 连接命令 `./gradlew :app:connectedDebugAndroidTest
+> -Pandroid.testInstrumentationRunnerArguments.class=com.dunodoge.flowpage.perf.IntakeLibraryPerfInstrumentedTest`。
+
+### 10.1 I17 收笺 1000 项预览（阈值 ≤2s/次；守恒 NEW+EXISTING+INVALID=1000）
+
+| run# | 实测(ms) | 阈值(ms) | NEW | EXISTING | INVALID | FAILED | 合计 | 结果 |
+|---|---|---|---|---|---|---|---|---|
+| warmup（不计入达标） | 3995 | — | 750 | 150 | 100 | 0 | 1000 | 预热（JIT/DB），仅供透明 |
+| 1 | 3058 | ≤2000 | 750 | 150 | 100 | 0 | 1000 | **未达标** |
+| 2 | 3584 | ≤2000 | 750 | 150 | 100 | 0 | 1000 | **未达标** |
+| 3 | 3306 | ≤2000 | 750 | 150 | 100 | 0 | 1000 | **未达标** |
+| 批量预取诊断（非生产路径） | ≈0 | — | 750 | 150 | 100 | — | 1000 | 仅供优化参考 |
+
+结论：计数守恒每轮均=1000（NEW 750 = 700 新 + 50 批内待合并；EXISTING 150 = 库内已存在；INVALID 100）；
+但逐项预览分类 **3.06–3.58s 均 > 2000ms → I17 未达标（未验收）**。根因：生产 `IntakePreviewUseCase`
+对每个 OK 项执行一次 `locateBookmark`（每项含 URL 归一化 + SQLite 查询 + 文件夹路径），1000 项≈900 次独立查询；
+本测量用更省的 `findExistingBookmark`（单查、无 folderPath）仍已是**下界**。批量预取 URL 集合后内存判重≈0ms，
+说明改为“一次批量查重 + 内存比对”即可达标——列为优化建议（本次不改生产代码，属范围外）。
+
+### 10.2 L30 管理 1000 条首屏（阈值 ≤1s/次）
+
+| 场景 | run1(ms) | run2(ms) | run3(ms) | 阈值(ms) | 结果 |
+|---|---|---|---|---|---|
+| activeList（全量 1000 行） | 96 | 68 | 99 | ≤1000 | ✅ 达标 |
+| titleSort（标题排序 1000） | 157 | 89 | 94 | ≤1000 | ✅ 达标 |
+| search "Bookmark 05"（100 命中） | 101 | 110 | 110 | ≤1000 | ✅ 达标 |
+
+### 10.3 L30 连续分页 / 保存去重 / SQL 计划
+
+- 连续分页：keyset 20 页 × 50 = 1000 行，`dup=false gap=false`，分页序列==全量有序快照 → ✅ 无重漏。
+- 保存 operationId 去重：首次 Created（rows 1000→1001，rev=1）；同 operationId 重放 `replayNoWrite=true`
+  （不再加行、rev 不变）；不同 operationId 同 URL `urlDedup=true`（返回 Existing，不再加行）→ ✅。
+- SQL 计划（EXPLAIN QUERY PLAN）：
+  - activeList / activePage：`SEARCH bookmarks USING INDEX index_bookmarks_deletedAt_purgeAfter (deletedAt=?)`
+    + `USE TEMP B-TREE FOR ORDER BY`
+  - trashList：`SCAN bookmarks USING INDEX index_bookmarks_modifiedAt` + `USE TEMP B-TREE FOR RIGHT PART OF ORDER BY`
+  - keysetLatest：`SEARCH bookmarks USING INDEX index_bookmarks_deletedAt_purgeAfter (deletedAt=?)` + `USE TEMP B-TREE FOR ORDER BY`
+
+### 10.4 滚动冻结 ≤500ms（L30 子项）——**未验收**
+
+`dumpsys gfxinfo com.dunodoge.flowpage framestats` 需运行中的 app 铺满 1000 行；本 emulator 无“把 1000 行灌入运行中
+app”的自动化路径（instrumented 用内存库、运行 app 为独立持久库），实测空库滚动 `Total frames rendered: 0`（无滚动内容）。
+故 **1000 行滚动冻结 = 未验收**，不以上述空库读数充当通过。采集命令与原始读数：`build/verify/perf/gfxinfo.txt`、
+`build/verify/perf/gfxinfo_framestats.txt`。达标判定待 release-like/真机 + 可注入 1000 行的滚动用例补齐。
+
+### 10.5 connected 结果
+
+`connectedDebugAndroidTest`（class=IntakeLibraryPerfInstrumentedTest）→ Pixel_Tablet(AVD)-16 上 **5 用例：4 通过 / 1 失败**
+（失败 = `intakePreview1000Under2sAndConserves`，I17 预览真实超 2s，见 §10.1；其余 管理首屏/连续分页/保存去重/SQL 计划 全通过）。
+原始 logcat：`build/perf_logcat_12_2.txt`；结果 XML：`app/build/outputs/androidTest-results/connected/debug/TEST-Pixel_Tablet(AVD) - 16-_app-.xml`。
+
+### 10.6 Debug 门禁真实结果
+
+`./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleAndroidTest` → **BUILD SUCCESSFUL**；
+单测 779 / 0 失败 / 0 错误 / 0 跳过（读 `app/build/test-results/testDebugUnitTest/*.xml`）；lint **0 errors, 18 warnings**。
+
+### 10.7 I17/L30 证据落点
+
+- 设备测试：`app/src/androidTest/java/com/dunodoge/flowpage/perf/IntakeLibraryPerfInstrumentedTest.kt`
+- 逐次 logcat：`build/perf_logcat_12_2.txt`（PERF_I17 warmup/run1-3/batched、PERF_L30 各场景 run1-3、PERF_PLAN）
+- 滚动采集：`build/verify/perf/gfxinfo.txt`、`gfxinfo_framestats.txt`（空库，见 §10.4）
+- connected 结果 XML：`app/build/outputs/androidTest-results/connected/debug/TEST-Pixel_Tablet(AVD) - 16-_app-.xml`
