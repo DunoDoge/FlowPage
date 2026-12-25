@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.dunodoge.flowpage.core.contracts.ImportItemStatus
 import com.dunodoge.flowpage.core.contracts.ImportMergePolicy
+import com.dunodoge.flowpage.core.contracts.ImportMetadataField
 import com.dunodoge.flowpage.core.contracts.ImportPreview
 import com.dunodoge.flowpage.core.contracts.TransferFileFormat
 import com.dunodoge.flowpage.core.database.BookmarkEntity
@@ -227,6 +228,91 @@ class ImportCommitCoordinatorInstrumentedTest {
         assertNull(findByUrl("https://example.com/n"))
         assertNull(findByUrl("https://example.com/e")!!.folderId)
         assertTrue(database.folderDao().allFolders().isEmpty())
+        assertEquals(0, outboxCount())
+    }
+
+    @Test
+    fun mergeMetadataFieldsChangesOnlySelectedFields() = runBlocking {
+        seedWithId("seed-meta", "https://example.com/meta", "库内原标题", null)
+        database.bookmarkDao().updateNote("seed-meta", "库内原备注")
+        val coordinator = coordinator()
+        val fileNote = "文件新备注-不应随TITLE合并覆盖"
+        val fileItem = bm("bookmark-0", "https://example.com/meta").copy(
+            title = "文件新标题",
+            note = fileNote,
+        )
+        // 正控：文件标题/备注均与库内原值不同，确保观察到的保留不是值本来相同。
+        assertNotEquals("库内原标题", fileItem.title)
+        assertNotEquals("库内原备注", fileItem.note)
+
+        val policy = ImportMergePolicy(
+            mergeFolderAssignment = false,
+            metadataFields = setOf(ImportMetadataField.TITLE),
+            preserveFileCreatedAt = true,
+        )
+        val result = coordinator.confirm(preview("p-meta-title", 1), parsed(listOf(fileItem)), policy).toList()
+
+        assertEquals(ImportItemStatus.MERGED, result.single().item.status)
+        val row = findByUrl("https://example.com/meta")!!
+        assertEquals("文件新标题", row.title)
+        assertEquals("只选 TITLE 时未选中的 note 必须保持库内原值", "库内原备注", row.note)
+
+        // 反向验证 NOTE 单选合并：标题保持库内原值（第一次已改为文件标题，第二轮换用新 previewId）。
+        val policyNote = ImportMergePolicy(
+            mergeFolderAssignment = false,
+            metadataFields = setOf(ImportMetadataField.NOTE),
+            preserveFileCreatedAt = true,
+        )
+        val noteFileItem = fileItem.copy(title = "另一个未选中标题", note = "第二轮新备注")
+        val noteResult = coordinator.confirm(
+            preview("p-meta-note", 1),
+            parsed(listOf(noteFileItem)),
+            policyNote,
+        ).toList()
+
+        assertEquals(ImportItemStatus.MERGED, noteResult.single().item.status)
+        val rowAfterNote = findByUrl("https://example.com/meta")!!
+        assertEquals("文件新标题", rowAfterNote.title)
+        assertEquals("第二轮新备注", rowAfterNote.note)
+    }
+
+    @Test
+    fun mergeFolderAssignmentWithDanglingTargetDoesNotMoveExisting() = runBlocking {
+        // 已有书签先归入真实本地目录，确保验证的是「非空 folderId 不被移动」而非 null == null。
+        database.folderDao().insert(
+            FolderEntity(
+                id = "keep-folder",
+                parentKey = ROOT_PARENT_KEY,
+                name = "保留目录",
+                nameKey = NameKey.of("保留目录"),
+                rev = 1,
+                modifiedAt = now,
+                writerId = "w",
+                deletedAt = null,
+                purgeAfter = null,
+            ),
+        )
+        seedWithId("seed-dangle-e", "https://example.com/dangle-existing", "E2", "keep-folder")
+        val folderCountBefore = database.folderDao().allFolders().size
+        val coordinator = coordinator()
+
+        // 文件内完全不存在 externalId = "missing-target" 的文件夹记录 -> 悬空引用。
+        val data = parsed(listOf(bm("bookmark-0", "https://example.com/dangle-existing", "missing-target")))
+        val policy = ImportMergePolicy(
+            mergeFolderAssignment = true,
+            metadataFields = emptySet(),
+            preserveFileCreatedAt = true,
+        )
+        val result = coordinator.confirm(preview("p-dangle-folder", 1), data, policy).toList()
+
+        // ImportCommitCoordinator.applyBookmark 契约：mergeFolderAssignment && danglingFolder -> SKIPPED（非错误、非 MERGED）。
+        assertEquals(ImportItemStatus.SKIPPED, result.single().item.status)
+        assertNull(result.single().item.error)
+        val row = findByUrl("https://example.com/dangle-existing")!!
+        assertEquals("keep-folder", row.folderId)
+        // 不建占位 Folder、不产生任何 outbox 写入。
+        assertEquals(folderCountBefore, database.folderDao().allFolders().size)
+        assertTrue(database.folderDao().allFolders().none { it.name == "missing-target" })
         assertEquals(0, outboxCount())
     }
 

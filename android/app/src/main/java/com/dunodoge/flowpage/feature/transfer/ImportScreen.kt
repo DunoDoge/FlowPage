@@ -38,7 +38,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.dunodoge.flowpage.core.contracts.ImportMetadataField
-import com.dunodoge.flowpage.core.contracts.ImportPreview
 import com.dunodoge.flowpage.core.model.AppErrorCode
 import com.dunodoge.flowpage.core.ui.component.AppPrimaryButton
 import com.dunodoge.flowpage.core.ui.component.AppSecondaryButton
@@ -239,7 +238,7 @@ private fun PreviewContent(
                 Text(name, style = AppTheme.typography.labelSmall, color = AppTheme.colors.contentMuted)
             }
             Text(
-                previewSummary(preview),
+                importPreviewCountsText(preview, state.options),
                 style = AppTheme.typography.bodyMedium,
                 color = AppTheme.colors.contentPrimary,
                 modifier = Modifier.testTag("import.counts"),
@@ -431,13 +430,6 @@ private fun ErrorContent(state: ImportUiState.Error, onPickFile: () -> Unit, onC
         AppSecondaryButton(text = "重新选择文件", onClick = onPickFile, modifier = Modifier.testTag("import.repick"))
         AppTextButton(text = "返回", onClick = onCancel, modifier = Modifier.testTag("import.cancel"))
     }
-}
-
-private fun previewSummary(preview: ImportPreview): String = buildString {
-    append("格式 ${preview.format.name} · 版本 ${preview.fileVersion}\n")
-    append("总数 ${preview.totalCount} · 有效 ${preview.validCount} · 无效 ${preview.invalidCount}\n")
-    append("新增 ${preview.newCount} · 合并 ${preview.mergedCount} · 已存在 ${preview.existingCount} · 跳过 ${preview.skippedCount}\n")
-    append("文件夹 ${preview.folderCount} · 标签 ${preview.tagCount}")
 }
 
 private fun resultSummary(result: ImportResult): String =
