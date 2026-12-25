@@ -515,7 +515,8 @@ fun CollectionScreen(
                 onSelectAll = onSelectAllVisible,
                 onExit = onExitSelection,
                 onAction = onBatchActionRequested,
-                onShare = onShareSelected?.let { share -> { share(active.selectedIds) } },
+                // 回收站视图不提供批量分享动作（T17/T30）。
+                onShare = onShareSelected?.takeIf { query.filter != LibraryFilter.TRASH }?.let { share -> { share(active.selectedIds) } },
             )
         }
 

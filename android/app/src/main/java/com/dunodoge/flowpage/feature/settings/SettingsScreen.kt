@@ -386,7 +386,7 @@ private fun SnapshotIssueRow(issue: SnapshotIssue, onRecheck: () -> Unit) {
             )
         }
         TextButton(onClick = onRecheck) {
-            Text("重新获取")
+            Text("重新检查快照")
         }
     }
 }

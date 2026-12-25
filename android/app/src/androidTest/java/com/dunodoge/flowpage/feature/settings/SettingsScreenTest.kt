@@ -43,7 +43,7 @@ class SettingsScreenTest {
         composeRule.onNodeWithText("设置").assertIsDisplayed()
         composeRule.onNodeWithText("示例文章").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("快照缺失").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("重新获取").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("重新检查快照").performScrollTo().assertIsDisplayed()
     }
 
     @Test

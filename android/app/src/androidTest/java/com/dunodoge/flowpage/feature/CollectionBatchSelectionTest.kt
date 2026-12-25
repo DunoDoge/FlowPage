@@ -20,6 +20,7 @@ import androidx.paging.PagingData
 import androidx.paging.compose.collectAsLazyPagingItems
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.dunodoge.flowpage.core.contracts.BookmarkSummary
+import com.dunodoge.flowpage.core.contracts.LibraryFilter
 import com.dunodoge.flowpage.core.model.BookmarkId
 import com.dunodoge.flowpage.core.model.NormalizedUrl
 import com.dunodoge.flowpage.core.ui.theme.FeedbackKind
@@ -125,6 +126,53 @@ class CollectionBatchSelectionTest {
         composeTestRule.waitUntil(5_000L) {
             composeTestRule.onAllNodesWithText("第一条收藏").fetchSemanticsNodes().isNotEmpty()
         }
+    }
+
+    private fun renderActiveShareBar(filter: LibraryFilter) {
+        composeTestRule.setContent {
+            FlowPageTheme {
+                val data = remember { rows() }
+                val pagingItems = remember { flowOf(PagingData.from(data)) }.collectAsLazyPagingItems()
+                CollectionScreen(
+                    listState = LibraryListState.Content(),
+                    items = pagingItems,
+                    listScrollState = rememberLazyListState(),
+                    query = CollectionQueryState(filter = filter),
+                    counts = null,
+                    viewCounts = null,
+                    folders = emptyList(),
+                    feedbackMessage = null,
+                    feedbackKind = FeedbackKind.INFO,
+                    onSearchChange = {},
+                    onSortChange = {},
+                    onClearSearch = {},
+                    onClearFolder = {},
+                    onClearTag = {},
+                    onClearAllConditions = {},
+                    onRetry = {},
+                    onOpenIntake = {},
+                    onSelect = {},
+                    onJumpToTitleGroup = {},
+                    onLoadMoreRetry = {},
+                    batchAvailable = true,
+                    selection = BatchSelectionState.Active(setOf(BookmarkId("b1"))),
+                    onShareSelected = {},
+                )
+            }
+        }
+    }
+
+    @Test
+    fun trashFilterHidesBatchShareAction() {
+        renderActiveShareBar(LibraryFilter.TRASH)
+        composeTestRule.onNodeWithTag("collection.selectionBar").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("collection.batch.share").assertDoesNotExist()
+    }
+
+    @Test
+    fun allFilterShowsBatchShareAction() {
+        renderActiveShareBar(LibraryFilter.ALL)
+        composeTestRule.onNodeWithTag("collection.batch.share").assertIsDisplayed()
     }
 
     @Test
