@@ -4,6 +4,7 @@ import com.dunodoge.flowpage.core.contracts.CaptureUseCase
 import com.dunodoge.flowpage.core.contracts.BatchWriteRepository
 import com.dunodoge.flowpage.core.contracts.Connectivity
 import com.dunodoge.flowpage.core.contracts.DetailWriteRepository
+import com.dunodoge.flowpage.core.contracts.DiagnosticsRepository
 import com.dunodoge.flowpage.core.contracts.ExternalContentNavigator
 import com.dunodoge.flowpage.core.contracts.ImageRepository
 import com.dunodoge.flowpage.core.media.MediaSessionController
@@ -23,6 +24,7 @@ import com.dunodoge.flowpage.core.library.LibraryPagingFeed
 import com.dunodoge.flowpage.core.library.LocalDataModule
 import com.dunodoge.flowpage.core.reader.ArticleFetchUseCase
 import com.dunodoge.flowpage.core.sync.SyncConnectionStore
+import com.dunodoge.flowpage.core.sync.SyncStatusStore
 import com.dunodoge.flowpage.feature.common.MutableConnectivitySource
 import com.dunodoge.flowpage.feature.permission.PermissionGateway
 
@@ -125,6 +127,17 @@ class FeatureDependencies(
     val createExportTarget: ((String) -> SafTarget)? = null,
     /** System sharesheet launcher (task 10.6); production wires AndroidShareLauncher. Null in UI tests. */
     val shareLauncher: ShareLauncher? = null,
+    /**
+     * Local, bounded sync diagnostics store (task 11.2 / T23). Null in pure UI tests; the production
+     * composition root always supplies the real file-backed repository. Read-only here: the recording
+     * writer lives in the sync round wiring.
+     */
+    val diagnosticsRepository: DiagnosticsRepository? = null,
+    /**
+     * Last-completed sync timestamp store shared with the sync page (task 11.5 / T21). Null in pure UI
+     * tests where the sync page shows "尚未同步"; production supplies the real DataStore-backed store.
+     */
+    val syncStatusStore: SyncStatusStore? = null,
 ) {
     companion object {
         /** Real assembly: real repositories + the caller-supplied real sync engine. */
@@ -151,6 +164,8 @@ class FeatureDependencies(
             importSourceHolder: ImportSourceHolder? = null,
             createExportTarget: ((String) -> SafTarget)? = null,
             shareLauncher: ShareLauncher? = null,
+            diagnosticsRepository: DiagnosticsRepository? = null,
+            syncStatusStore: SyncStatusStore? = null,
         ): FeatureDependencies = FeatureDependencies(
             libraryRepository = libraryRepository,
             settingsRepository = settingsRepository,
@@ -180,6 +195,8 @@ class FeatureDependencies(
             importSourceHolder = importSourceHolder,
             createExportTarget = createExportTarget,
             shareLauncher = shareLauncher,
+            diagnosticsRepository = diagnosticsRepository,
+            syncStatusStore = syncStatusStore,
         )
     }
 }

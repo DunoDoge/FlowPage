@@ -9,6 +9,7 @@ import com.dunodoge.flowpage.core.contracts.AppResult
 import com.dunodoge.flowpage.core.contracts.BatchWriteRepository
 import com.dunodoge.flowpage.core.contracts.CaptureUseCase
 import com.dunodoge.flowpage.core.contracts.DetailWriteRepository
+import com.dunodoge.flowpage.core.contracts.DiagnosticsRepository
 import com.dunodoge.flowpage.core.contracts.DraftStore
 import com.dunodoge.flowpage.core.contracts.ExternalContentNavigator
 import com.dunodoge.flowpage.core.contracts.ImageRepository
@@ -19,6 +20,7 @@ import com.dunodoge.flowpage.core.contracts.OrganizerRepository
 import com.dunodoge.flowpage.core.contracts.ReaderRepository
 import com.dunodoge.flowpage.core.contracts.SettingsRepository
 import com.dunodoge.flowpage.core.contracts.SyncEngine
+import com.dunodoge.flowpage.core.contracts.SyncRunResult
 import com.dunodoge.flowpage.core.contracts.TransferUseCases
 import com.dunodoge.flowpage.core.transfer.AndroidSafImportGateway
 import com.dunodoge.flowpage.core.transfer.DefaultTransferUseCases
@@ -26,6 +28,7 @@ import com.dunodoge.flowpage.core.transfer.ImportSourceHolder
 import com.dunodoge.flowpage.core.transfer.SafExportTarget
 import com.dunodoge.flowpage.feature.transfer.AndroidShareLauncher
 import com.dunodoge.flowpage.core.datastore.PreferencesSettingsRepository
+import com.dunodoge.flowpage.core.diagnostics.FileDiagnosticsRepository
 import com.dunodoge.flowpage.core.files.FileDraftStore
 import com.dunodoge.flowpage.core.intake.ConfirmIntakeUseCase
 import com.dunodoge.flowpage.core.intake.DefaultCaptureUseCase
@@ -47,6 +50,7 @@ import com.dunodoge.flowpage.core.media.DefaultExternalContentNavigator
 import com.dunodoge.flowpage.core.media.MediaSessionController
 import com.dunodoge.flowpage.core.media.createReaderImageLoader
 import com.dunodoge.flowpage.core.model.AppErrorCode
+import com.dunodoge.flowpage.core.model.ConnectionId
 import com.dunodoge.flowpage.core.model.NormalizedUrl
 import com.dunodoge.flowpage.core.model.WriterId
 import com.dunodoge.flowpage.core.network.HttpTransport
@@ -59,6 +63,8 @@ import com.dunodoge.flowpage.core.sync.DefaultSyncEngine
 import com.dunodoge.flowpage.core.sync.RoomSyncLocalSource
 import com.dunodoge.flowpage.core.sync.RoomSyncLocalStore
 import com.dunodoge.flowpage.core.sync.SyncConnectionStore
+import com.dunodoge.flowpage.core.sync.SyncDiagnosticRecorder
+import com.dunodoge.flowpage.core.sync.SyncStatusStore
 import com.dunodoge.flowpage.core.sync.WebDavClientFactory
 import com.dunodoge.flowpage.core.sync.WebDavSyncRoundExecutor
 import com.dunodoge.flowpage.feature.shell.FeatureDependencies
@@ -273,28 +279,55 @@ class AppContainer(application: Application) {
         SyncConnectionStore(localData.database, credentialStore)
     }
 
+    /**
+     * Bounded, local-only sync diagnostics store (task 11.2 / T23). The composition root records one
+     * four-field [com.dunodoge.flowpage.core.model.SyncDiagnostic] per dispatched sync round here; there
+     * is no upload channel. The sync page reads it through [FeatureDependencies].
+     */
+    val diagnosticsRepository: DiagnosticsRepository by lazy {
+        FileDiagnosticsRepository.create(applicationContext)
+    }
+
+    /**
+     * Last-completed sync timestamp store (task 11.5 / T21). Separate from the settings contract because
+     * "when did sync last finish" is operational state, not a user preference.
+     */
+    val syncStatusStore: SyncStatusStore by lazy { SyncStatusStore.create(applicationContext) }
+
     /** Foreground sync coordinator with a real reconciliation round for the active connection. */
     val syncEngine: SyncEngine by lazy {
         DefaultSyncEngine(
             configuredConnection = { syncConnectionStore.cachedActiveId },
             online = { true },
             round = { connectionId ->
-                val connection = syncConnectionStore.get(connectionId)
-                if (connection == null) {
-                    AppResult.Failure(AppError(AppErrorCode.CREDENTIAL_UNAVAILABLE, OperationKind.SYNC))
-                } else {
-                    val client = WebDavClientFactory.create(connection, credentialStore)
-                    WebDavSyncRoundExecutor(
-                        client = client,
-                        store = RoomSyncLocalStore(localData.database),
-                        source = RoomSyncLocalSource(localData.database),
-                        snapshotSyncEnabled = { false },
-                        clock = { System.currentTimeMillis() },
-                        writerId = WriterId("app-writer"),
-                    ).run(connectionId)
-                }
+                val startedAt = System.currentTimeMillis()
+                val result = runSyncRound(connectionId)
+                val durationMillis = System.currentTimeMillis() - startedAt
+                // Record one diagnostic per REAL dispatched round off the critical path; a recording
+                // failure must never change the sync outcome (fire-and-forget, result ignored).
+                val diagnostic = SyncDiagnosticRecorder.record(result, durationMillis)
+                appScope.launch { runCatching { diagnosticsRepository.record(diagnostic) } }
+                result
             },
         )
+    }
+
+    /**
+     * Runs the actual WebDAV reconciliation for [connectionId]. Returns a credential-unavailable failure
+     * when the configured id no longer resolves to a saved connection (never silently "succeeds").
+     */
+    private suspend fun runSyncRound(connectionId: ConnectionId): AppResult<SyncRunResult> {
+        val connection = syncConnectionStore.get(connectionId)
+            ?: return AppResult.Failure(AppError(AppErrorCode.CREDENTIAL_UNAVAILABLE, OperationKind.SYNC))
+        val client = WebDavClientFactory.create(connection, credentialStore)
+        return WebDavSyncRoundExecutor(
+            client = client,
+            store = RoomSyncLocalStore(localData.database),
+            source = RoomSyncLocalSource(localData.database),
+            snapshotSyncEnabled = { false },
+            clock = { System.currentTimeMillis() },
+            writerId = WriterId("app-writer"),
+        ).run(connectionId)
     }
 
     /** UI shell dependencies wired to the real repositories and the foreground sync coordinator. */
@@ -322,6 +355,8 @@ class AppContainer(application: Application) {
             importSourceHolder = importSourceHolder,
             createExportTarget = { uriString -> SafExportTarget(applicationContext, uriString.toUri()) },
             shareLauncher = AndroidShareLauncher(applicationContext),
+            diagnosticsRepository = diagnosticsRepository,
+            syncStatusStore = syncStatusStore,
         )
     }
 

@@ -1,0 +1,148 @@
+package com.dunodoge.flowpage.core.diagnostics
+
+import com.dunodoge.flowpage.core.contracts.AppError
+import com.dunodoge.flowpage.core.contracts.AppResult
+import com.dunodoge.flowpage.core.contracts.DiagnosticReport
+import com.dunodoge.flowpage.core.contracts.ExportOutcome
+import com.dunodoge.flowpage.core.contracts.SafTarget
+import com.dunodoge.flowpage.core.model.AppErrorCode
+import com.dunodoge.flowpage.core.model.SyncDiagnostic
+import com.dunodoge.flowpage.core.model.SyncResultKind
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Diagnostic report envelope/export (T23/T24): empty records never build a report, the exported JSON is
+ * only the envelope plus the four-field records (no URL/body/credential/query channel), and SAF outcomes
+ * map truthfully (cancel is not success, failure is not success, records survive).
+ */
+class DiagnosticReportTest {
+
+    private val sampleRecords = listOf(
+        SyncDiagnostic(SyncResultKind.SUCCESS, 42L, null, 3),
+        SyncDiagnostic(SyncResultKind.PARTIAL, 88L, AppErrorCode.RATE_LIMITED, 1),
+    )
+
+    @Test
+    fun emptyRecordsProduceNoReport() {
+        assertNull(DiagnosticReportBuilder.build(emptyList(), appVersion = "1.0.0", exportedAt = 10L))
+    }
+
+    @Test
+    fun envelopeCarriesVersionAndExportTimeButRecordsAreUnchanged() {
+        val report = DiagnosticReportBuilder.build(sampleRecords, appVersion = "1.0.0", exportedAt = 123L)
+
+        requireNotNull(report)
+        assertEquals(DiagnosticReportBuilder.FORMAT_VERSION, report.formatVersion)
+        assertEquals("1.0.0", report.appVersion)
+        assertEquals(123L, report.exportedAt)
+        assertEquals(sampleRecords, report.records)
+    }
+
+    @Test
+    fun exportedJsonHasOnlyEnvelopeAndFourFieldRecords() = runTest {
+        val target = RecordingTarget()
+        val report = requireNotNull(DiagnosticReportBuilder.build(sampleRecords, "1.0.0", 7L))
+
+        val outcome = DiagnosticReportExporter().export(report, target)
+
+        assertTrue(outcome is AppResult.Success)
+        assertTrue((outcome as AppResult.Success).value is ExportOutcome.Written)
+        val json = Json.parseToJsonElement(requireNotNull(target.written).toString(Charsets.UTF_8)).jsonObject
+        assertEquals(setOf("formatVersion", "appVersion", "exportedAt", "records"), json.keys)
+        val records = json["records"]!!.jsonArray
+        assertEquals(2, records.size)
+        records.forEach { element ->
+            assertEquals(
+                setOf("result", "durationMillis", "errorCategory", "requestCount"),
+                element.jsonObject.keys,
+            )
+        }
+    }
+
+    @Test
+    fun exportedJsonContainsNoUrlBodyCredentialOrQuery() = runTest {
+        val canarySecret = "CANARY-SECRET-1a2b3c"
+        val target = RecordingTarget()
+        val report = requireNotNull(DiagnosticReportBuilder.build(sampleRecords, "1.0.0", 7L))
+
+        DiagnosticReportExporter().export(report, target)
+
+        val jsonText = requireNotNull(target.written).toString(Charsets.UTF_8)
+        assertTrue(!jsonText.contains(canarySecret))
+        assertTrue(!jsonText.contains("http"))
+        assertTrue(!jsonText.contains("://"))
+        assertTrue(!jsonText.contains("token"))
+        assertTrue(!jsonText.contains("query"))
+    }
+
+    @Test
+    fun cancellationMapsToCancelledAndIsNotSuccess() = runTest {
+        val target = RecordingTarget(result = AppResult.Failure(AppError(AppErrorCode.CANCELLED)))
+
+        val outcome = DiagnosticReportExporter().export(sampleReport(), target)
+
+        assertEquals(
+            ExportOutcome.Cancelled,
+            (outcome as AppResult.Success).value,
+        )
+    }
+
+    @Test
+    fun writeFailureMapsToFailed() = runTest {
+        val target = RecordingTarget(result = AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED)))
+
+        val outcome = DiagnosticReportExporter().export(sampleReport(), target)
+
+        val value = (outcome as AppResult.Success).value
+        assertTrue(value is ExportOutcome.Failed)
+        assertEquals(AppErrorCode.LOCAL_WRITE_FAILED, (value as ExportOutcome.Failed).error.code)
+    }
+
+    @Test
+    fun successMapsToWrittenWithByteCountAndDisplayName() = runTest {
+        val target = RecordingTarget(displayName = "diagnostics.json")
+
+        val outcome = DiagnosticReportExporter().export(sampleReport(), target)
+
+        val written = (outcome as AppResult.Success).value as ExportOutcome.Written
+        assertEquals(requireNotNull(target.written).size.toLong(), written.bytesWritten)
+        assertEquals("diagnostics.json", written.displayName)
+    }
+
+    @Test
+    fun emptyReportCannotBeExported() = runTest {
+        val empty = DiagnosticReport(
+            formatVersion = DiagnosticReportBuilder.FORMAT_VERSION,
+            appVersion = "1.0.0",
+            exportedAt = 1L,
+            records = emptyList(),
+        )
+
+        val thrown = runCatching { DiagnosticReportExporter().export(empty, RecordingTarget()) }.exceptionOrNull()
+
+        assertTrue(thrown is IllegalArgumentException)
+    }
+
+    private fun sampleReport(): DiagnosticReport =
+        requireNotNull(DiagnosticReportBuilder.build(sampleRecords, "1.0.0", 7L))
+
+    private class RecordingTarget(
+        override val displayName: String? = "report.json",
+        private val result: AppResult<Unit> = AppResult.Success(Unit),
+    ) : SafTarget {
+        var written: ByteArray? = null
+            private set
+
+        override suspend fun write(content: ByteArray): AppResult<Unit> {
+            written = content
+            return result
+        }
+    }
+}
