@@ -10,7 +10,8 @@ import com.dunodoge.flowpage.core.contracts.SyncUiState
 import com.dunodoge.flowpage.core.contracts.fake.FakeSyncEngine
 import com.dunodoge.flowpage.core.model.AppErrorCode
 import com.dunodoge.flowpage.core.model.SyncResultKind
-import com.dunodoge.flowpage.core.sync.DefaultSyncEngine
+import com.dunodoge.flowpage.core.sync.SyncStatus
+import com.dunodoge.flowpage.core.sync.SyncStatusFactory
 import com.dunodoge.flowpage.core.sync.SyncStatusStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -35,10 +36,10 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 
 /**
- * [SyncViewModel] truthful-state behavior (T21/T22): a real completion persists its time + result kind,
- * a fresh ViewModel reads the persisted value ("restart"), failures surface a stable message and kind,
- * an in-flight run reports [SyncViewModel.running] without writing a premature completion, and the
- * unconfigured engine never records a phantom completed sync.
+ * Sync page + persisted-status semantics (T21/T22 / M1/M2). The last-sync summary is now written by the
+ * composition-root round wrapper (single writer); the ViewModel only READS it, so a restart shows the
+ * stored attempt instead of a contradictory "尚未同步". Covers the pure [SyncStatusFactory] mapping
+ * (counts + local-error flag) and the [SyncStatusStore] persistence of those fields.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class SyncViewModelTest {
@@ -66,93 +67,80 @@ class SyncViewModelTest {
     }
 
     @Test
-    fun successfulCompletionPersistsTimeAndResultKind() = runTest {
-        val store = newStore()
-        val engine = FakeSyncEngine {
-            AppResult.Success(SyncRunResult(succeeded = 2, pending = 0, conflicts = 0, failed = 0))
-        }
-        val viewModel = SyncViewModel(SavedStateHandle(), engine, statusStore = store, clock = { 1_000L })
-
-        viewModel.sync()
-
-        val status = store.status.first()
-        assertEquals(1_000L, status.lastCompletedAtEpochMillis)
-        assertEquals(SyncResultKind.SUCCESS, status.lastResultKind)
-    }
-
-    @Test
-    fun failedCompletionSurfacesMessageAndFailureKind() = runTest {
-        val store = newStore()
-        val engine = FakeSyncEngine {
-            AppResult.Failure(AppError(AppErrorCode.AUTHENTICATION_FAILED, OperationKind.SYNC))
-        }
-        val viewModel = SyncViewModel(SavedStateHandle(), engine, statusStore = store, clock = { 2_000L })
-
-        viewModel.sync()
-
-        assertEquals(SyncUiState.AUTH_FAILED, viewModel.engineState.value)
-        assertEquals("认证失败，请检查服务地址与账号。", viewModel.message.value)
-        val status = store.status.first()
-        assertEquals(2_000L, status.lastCompletedAtEpochMillis)
-        assertEquals(SyncResultKind.AUTH_FAILED, status.lastResultKind)
-    }
-
-    @Test
-    fun freshViewModelReadsPersistedTimeAfterRestart() = runTest {
+    fun viewModelReadsPersistedStatusAfterRestart() = runTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
         val store = newStore()
-        val engine = FakeSyncEngine { AppResult.Success(SyncRunResult(1, 0, 0, 0)) }
-        SyncViewModel(SavedStateHandle(), engine, statusStore = store, clock = { 5_000L }).sync()
+        store.recordCompleted(
+            SyncStatus(
+                lastCompletedAtEpochMillis = 5_000L,
+                lastResultKind = SyncResultKind.PARTIAL,
+                succeeded = 3,
+                pending = 2,
+                conflicts = 1,
+                failed = 4,
+            ),
+        )
+        val engine = FakeSyncEngine { AppResult.Success(SyncRunResult(0, 0, 0, 0)) }
 
-        val restarted = SyncViewModel(SavedStateHandle(), engine, statusStore = store, clock = { 0L })
+        val viewModel = SyncViewModel(SavedStateHandle(), engine, statusStore = store)
         runCurrent()
 
-        assertEquals(5_000L, restarted.syncStatus.value.lastCompletedAtEpochMillis)
-        assertEquals(SyncResultKind.SUCCESS, restarted.syncStatus.value.lastResultKind)
+        val status = viewModel.syncStatus.value
+        assertEquals(5_000L, status.lastCompletedAtEpochMillis)
+        assertEquals(SyncResultKind.PARTIAL, status.lastResultKind)
+        assertEquals(3, status.succeeded)
+        assertEquals(2, status.pending)
+        assertEquals(1, status.conflicts)
+        assertEquals(4, status.failed)
     }
 
     @Test
-    fun inFlightRunShowsRunningWithoutWritingPrematureCompletion() = runTest {
+    fun manualSyncDoesNotWriteTheStoreItself() = runTest {
+        // Persistence is owned by the round wrapper (single writer), not the ViewModel.
+        val store = newStore()
+        store.recordCompleted(SyncStatus(lastCompletedAtEpochMillis = 111L, lastResultKind = SyncResultKind.SUCCESS))
+        val engine = FakeSyncEngine { AppResult.Success(SyncRunResult(2, 0, 0, 0)) }
+        val viewModel = SyncViewModel(SavedStateHandle(), engine, statusStore = store)
+
+        viewModel.sync()
+
+        assertEquals("2 records reconciled in-memory", 2, viewModel.lastResult.value?.succeeded)
+        assertEquals("ViewModel must not overwrite the persisted status", 111L, store.status.first().lastCompletedAtEpochMillis)
+    }
+
+    @Test
+    fun inFlightRunShowsRunningWithoutPrematureStatusChange() = runTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
         val store = newStore()
+        store.recordCompleted(SyncStatus(lastCompletedAtEpochMillis = 500L, lastResultKind = SyncResultKind.SUCCESS))
         val gate = CompletableDeferred<Unit>()
         val engine = FakeSyncEngine {
             gate.await()
             AppResult.Success(SyncRunResult(1, 0, 0, 0))
         }
-        val viewModel = SyncViewModel(SavedStateHandle(), engine, statusStore = store, clock = { 9_000L })
+        val viewModel = SyncViewModel(SavedStateHandle(), engine, statusStore = store)
 
         val job = launch { viewModel.sync() }
         runCurrent()
         assertTrue("running must reflect the in-flight call", viewModel.running.value)
-        assertNull(
-            "no completion may be written before the round finishes",
-            store.status.first().lastCompletedAtEpochMillis,
-        )
+        assertEquals(500L, store.status.first().lastCompletedAtEpochMillis)
 
         gate.complete(Unit)
         job.join()
         assertFalse(viewModel.running.value)
-        assertEquals(9_000L, store.status.first().lastCompletedAtEpochMillis)
     }
 
     @Test
-    fun unconfiguredEngineNeverRecordsAPhantomSync() = runTest {
-        val store = newStore()
-        val engine = DefaultSyncEngine(
-            configuredConnection = { null },
-            online = { true },
-            round = { AppResult.Success(SyncRunResult(0, 0, 0, 0)) },
-        )
-        val viewModel = SyncViewModel(SavedStateHandle(), engine, statusStore = store, clock = { 3_000L })
+    fun failedRunSurfacesStableMessage() = runTest {
+        val engine = FakeSyncEngine {
+            AppResult.Failure(AppError(AppErrorCode.AUTHENTICATION_FAILED, OperationKind.SYNC))
+        }
+        val viewModel = SyncViewModel(SavedStateHandle(), engine, statusStore = newStore())
 
         viewModel.sync()
 
-        assertEquals(SyncUiState.UNCONFIGURED, viewModel.engineState.value)
-        assertNull(
-            "an unconfigured run dispatches nothing and must not be shown as a completed sync",
-            store.status.first().lastCompletedAtEpochMillis,
-        )
+        assertEquals(SyncUiState.AUTH_FAILED, viewModel.engineState.value)
+        assertEquals("认证失败，请检查服务地址与账号。", viewModel.message.value)
     }
 
     @Test
@@ -165,5 +153,68 @@ class SyncViewModelTest {
         assertNull(viewModel.connectionLabel.value)
         assertNull(viewModel.syncStatus.value.lastCompletedAtEpochMillis)
         assertFalse(viewModel.running.value)
+    }
+
+    @Test
+    fun statusFactoryCarriesCountsAndLocalErrorFlag() {
+        val run = SyncRunResult(
+            succeeded = 4,
+            pending = 1,
+            conflicts = 0,
+            failed = 1,
+            errors = mapOf(AppErrorCode.LOCAL_WRITE_FAILED to 1),
+        )
+
+        val status = SyncStatusFactory.fromCompletion(1_000L, AppResult.Success(run))
+
+        assertEquals(1_000L, status.lastCompletedAtEpochMillis)
+        assertEquals(SyncResultKind.PARTIAL, status.lastResultKind)
+        assertEquals(4, status.succeeded)
+        assertEquals(1, status.pending)
+        assertEquals(1, status.failed)
+        assertTrue("a local write error must be flagged", status.hasLocalError)
+    }
+
+    @Test
+    fun statusFactoryFlagsLocalFailureButNotRemoteFailure() {
+        val local = SyncStatusFactory.fromCompletion(
+            1_000L,
+            AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.SYNC)),
+        )
+        val remote = SyncStatusFactory.fromCompletion(
+            1_000L,
+            AppResult.Failure(AppError(AppErrorCode.OFFLINE, OperationKind.SYNC)),
+        )
+
+        assertTrue(local.hasLocalError)
+        assertEquals(SyncResultKind.FAILED, local.lastResultKind)
+        assertFalse(remote.hasLocalError)
+        assertEquals(SyncResultKind.OFFLINE, remote.lastResultKind)
+    }
+
+    @Test
+    fun storePersistsCountsAndLocalErrorFlag() = runTest {
+        val store = newStore()
+
+        store.recordCompleted(
+            SyncStatus(
+                lastCompletedAtEpochMillis = 2_000L,
+                lastResultKind = SyncResultKind.PARTIAL,
+                succeeded = 3,
+                pending = 2,
+                conflicts = 1,
+                failed = 4,
+                hasLocalError = true,
+            ),
+        )
+
+        val persisted = store.status.first()
+        assertEquals(2_000L, persisted.lastCompletedAtEpochMillis)
+        assertEquals(SyncResultKind.PARTIAL, persisted.lastResultKind)
+        assertEquals(3, persisted.succeeded)
+        assertEquals(2, persisted.pending)
+        assertEquals(1, persisted.conflicts)
+        assertEquals(4, persisted.failed)
+        assertTrue(persisted.hasLocalError)
     }
 }

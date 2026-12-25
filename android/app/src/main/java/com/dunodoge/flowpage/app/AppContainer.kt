@@ -64,6 +64,7 @@ import com.dunodoge.flowpage.core.sync.RoomSyncLocalSource
 import com.dunodoge.flowpage.core.sync.RoomSyncLocalStore
 import com.dunodoge.flowpage.core.sync.SyncConnectionStore
 import com.dunodoge.flowpage.core.sync.SyncDiagnosticRecorder
+import com.dunodoge.flowpage.core.sync.SyncStatusFactory
 import com.dunodoge.flowpage.core.sync.SyncStatusStore
 import com.dunodoge.flowpage.core.sync.WebDavClientFactory
 import com.dunodoge.flowpage.core.sync.WebDavSyncRoundExecutor
@@ -302,11 +303,18 @@ class AppContainer(application: Application) {
             round = { connectionId ->
                 val startedAt = System.currentTimeMillis()
                 val result = runSyncRound(connectionId)
-                val durationMillis = System.currentTimeMillis() - startedAt
-                // Record one diagnostic per REAL dispatched round off the critical path; a recording
-                // failure must never change the sync outcome (fire-and-forget, result ignored).
+                val completedAt = System.currentTimeMillis()
+                val durationMillis = completedAt - startedAt
+                // Record one diagnostic per REAL dispatched round off the critical path; recording
+                // failures must never change the sync outcome (fire-and-forget, results ignored).
                 val diagnostic = SyncDiagnosticRecorder.record(result, durationMillis)
-                appScope.launch { runCatching { diagnosticsRepository.record(diagnostic) } }
+                // SINGLE writer for the persisted last-sync summary (manual + automatic share this path):
+                // time, result kind, truthful four-bucket counts and the local-write-error flag (M1/M2).
+                val status = SyncStatusFactory.fromCompletion(completedAt, result)
+                appScope.launch {
+                    runCatching { diagnosticsRepository.record(diagnostic) }
+                    runCatching { syncStatusStore.recordCompleted(status) }
+                }
                 result
             },
         )

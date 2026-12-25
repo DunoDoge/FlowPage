@@ -7,9 +7,7 @@ import com.dunodoge.flowpage.core.contracts.AppResult
 import com.dunodoge.flowpage.core.contracts.SyncEngine
 import com.dunodoge.flowpage.core.contracts.SyncRunResult
 import com.dunodoge.flowpage.core.contracts.SyncTrigger
-import com.dunodoge.flowpage.core.contracts.SyncUiState
 import com.dunodoge.flowpage.core.sync.SyncConnectionStore
-import com.dunodoge.flowpage.core.sync.SyncDiagnosticRecorder
 import com.dunodoge.flowpage.core.sync.SyncStatus
 import com.dunodoge.flowpage.core.sync.SyncStatusStore
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,19 +18,19 @@ import kotlinx.coroutines.launch
 
 /**
  * UDF ViewModel for the sync destination (design D02/D13/D21). It observes the real engine state,
- * exposes a manual [sync] trigger, and persists the last completed attempt to [SyncStatusStore] so the
- * page shows a truthful "last synced" time after a restart. The engine owns single-flight and truthful
- * counts; [running] only mirrors an actual in-flight call, so no progress is ever faked.
+ * exposes a manual [sync] trigger, and READS the persisted last-sync summary from [SyncStatusStore]
+ * (the composition-root round wrapper is the sole writer). Because the time/result/counts come from the
+ * store, a restart shows the last attempt instead of a contradictory "尚未同步". [running] mirrors an
+ * actual in-flight call, so no progress is ever faked.
  */
 class SyncViewModel(
     @Suppress("UNUSED_PARAMETER") savedStateHandle: SavedStateHandle,
     private val engine: SyncEngine,
     private val statusStore: SyncStatusStore? = null,
     private val connectionStore: SyncConnectionStore? = null,
-    private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
 
-    val engineState: StateFlow<SyncUiState> = engine.state
+    val engineState: StateFlow<com.dunodoge.flowpage.core.contracts.SyncUiState> = engine.state
 
     private val resultState = MutableStateFlow<SyncRunResult?>(null)
     val lastResult: StateFlow<SyncRunResult?> = resultState.asStateFlow()
@@ -69,8 +67,9 @@ class SyncViewModel(
         if (runningState.value) return
         runningState.value = true
         try {
-            val result = engine.requestSync(SyncTrigger.MANUAL)
-            when (result) {
+            // Only the in-memory result/message are updated here; the persisted last-sync summary is
+            // written by the sync round wrapper (single writer) and observed back through [syncStatus].
+            when (val result = engine.requestSync(SyncTrigger.MANUAL)) {
                 is AppResult.Success -> {
                     resultState.value = result.value
                     messageState.value = null
@@ -80,20 +79,8 @@ class SyncViewModel(
                     messageState.value = result.error.userMessage
                 }
             }
-            recordCompletion(result)
         } finally {
             runningState.value = false
         }
-    }
-
-    /**
-     * Persists the completion of a real attempt. An unconfigured engine answers with an all-zero success
-     * without dispatching anything, so that path is skipped rather than being shown as a completed sync.
-     */
-    private suspend fun recordCompletion(result: AppResult<SyncRunResult>) {
-        val store = statusStore ?: return
-        if (engine.state.value == SyncUiState.UNCONFIGURED) return
-        val kind = SyncDiagnosticRecorder.record(result, durationMillis = 0L).result
-        store.recordCompleted(clock(), kind)
     }
 }
