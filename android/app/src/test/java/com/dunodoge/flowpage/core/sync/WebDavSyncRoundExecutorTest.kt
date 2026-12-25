@@ -3,6 +3,8 @@ package com.dunodoge.flowpage.core.sync
 import com.dunodoge.flowpage.core.contracts.AppResult
 import com.dunodoge.flowpage.core.contracts.CredentialMaterial
 import com.dunodoge.flowpage.core.contracts.SyncRunResult
+import com.dunodoge.flowpage.core.contracts.SyncTrigger
+import com.dunodoge.flowpage.core.contracts.SyncUiState
 import com.dunodoge.flowpage.core.contracts.fake.FakeCredentialStore
 import com.dunodoge.flowpage.core.contracts.fake.FakeSyncLocalStore
 import com.dunodoge.flowpage.core.model.AppErrorCode
@@ -14,18 +16,24 @@ import com.dunodoge.flowpage.core.model.Outbox
 import com.dunodoge.flowpage.core.model.OutboxKind
 import com.dunodoge.flowpage.core.model.OutboxStatus
 import com.dunodoge.flowpage.core.model.SyncEntityType
+import com.dunodoge.flowpage.core.model.SyncResultKind
 import com.dunodoge.flowpage.core.model.VersionStamp
 import com.dunodoge.flowpage.core.model.WriterId
 import com.dunodoge.flowpage.core.network.HttpTransportConfig
 import com.dunodoge.flowpage.core.network.OkHttpTransport
 import kotlinx.coroutines.test.runTest
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.net.ServerSocket
+import java.util.concurrent.TimeUnit
 
 /**
  * Integration tests for [WebDavSyncRoundExecutor] against MockWebServer using the real
@@ -189,6 +197,117 @@ class WebDavSyncRoundExecutorTest {
         assertTrue(result is AppResult.Failure)
         assertEquals(AppErrorCode.AUTHENTICATION_FAILED, (result as AppResult.Failure).error.code)
         assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun persistentRateLimitOnListFailsTruthfullyAndStopsRound() = runTest {
+        // 所有请求恒返回 429：必须重试 3 次后如实失败，绝不返回假成功继续后续集合或上传。
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                MockResponse().setResponseCode(429).setHeader("Retry-After", "0")
+        }
+        val exec = executor(RetryPolicy(maxAttempts = 3, baseDelayMillis = 1L))
+        // 与生产 AppContainer 装配一致：online={true} 由引擎内部 round 返回真实结果。
+        val engine = DefaultSyncEngine(
+            configuredConnection = { connectionId },
+            online = { true },
+            round = exec::run,
+        )
+
+        val result = engine.requestSync(SyncTrigger.MANUAL)
+
+        assertTrue(result is AppResult.Failure)
+        assertEquals(AppErrorCode.RATE_LIMITED, (result as AppResult.Failure).error.code)
+        assertEquals(SyncUiState.RATE_LIMITED, engine.state.value)
+        assertEquals(
+            SyncResultKind.RATE_LIMITED,
+            SyncStatusFactory.fromCompletion(1_000L, result).lastResultKind,
+        )
+        assertEquals(3, server.requestCount)
+        repeat(3) {
+            val recorded = server.takeRequest(1, TimeUnit.SECONDS)
+            assertTrue("expected PROPFIND within timeout", recorded != null)
+            assertEquals("PROPFIND", recorded!!.method)
+        }
+        assertEquals(0, store.outboxCount())
+    }
+
+    @Test
+    fun persistentServiceUnavailableOnListMapsToServiceErrorNotIdle() = runTest {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                MockResponse().setResponseCode(503)
+        }
+        val exec = executor(RetryPolicy(maxAttempts = 3, baseDelayMillis = 1L))
+        val engine = DefaultSyncEngine(
+            configuredConnection = { connectionId },
+            online = { true },
+            round = exec::run,
+        )
+
+        val result = engine.requestSync(SyncTrigger.MANUAL)
+
+        assertTrue(result is AppResult.Failure)
+        assertEquals(AppErrorCode.SERVICE_UNAVAILABLE, (result as AppResult.Failure).error.code)
+        assertEquals(SyncUiState.SERVICE_ERROR, engine.state.value)
+        assertEquals(
+            SyncResultKind.SERVICE_ERROR,
+            SyncStatusFactory.fromCompletion(1_000L, result).lastResultKind,
+        )
+        assertEquals(3, server.requestCount)
+        repeat(3) {
+            val recorded = server.takeRequest(1, TimeUnit.SECONDS)
+            assertTrue("expected PROPFIND within timeout", recorded != null)
+            assertEquals("PROPFIND", recorded!!.method)
+        }
+    }
+
+    @Test
+    fun connectionRefusedOnRoundMapsToOfflineThroughRealTransport() = runTest {
+        // 取一个本地空闲端口立即关闭，loopback 连接立即抛 ConnectException（不访问外网、确定性高）。
+        val closedPort = ServerSocket(0).use { socket -> socket.localPort }
+
+        val closedBaseUrl = "http://127.0.0.1:$closedPort/dav/".toHttpUrl()
+        val closedClient = OkHttpWebDavClient(
+            config = WebDavConfig(closedBaseUrl, "alice", connectionId),
+            credentialStore = credentials,
+            transport = OkHttpTransport.create(
+                HttpTransportConfig(1_000L, 1_000L, 1_000_000L),
+                "http://127.0.0.1:$closedPort".toHttpUrl(),
+            ),
+            multistatusParser = { bytes ->
+                parseWithDom(bytes.toString(Charsets.UTF_8), DavOrigin(closedBaseUrl.scheme, closedBaseUrl.host, closedBaseUrl.port))
+            },
+        )
+        val closedExecutor = WebDavSyncRoundExecutor(
+            client = closedClient,
+            store = store,
+            source = source,
+            snapshotSyncEnabled = { false },
+            clock = { 1_000L },
+            writerId = writer,
+            retry = RetryPolicy(maxAttempts = 3, baseDelayMillis = 1L),
+        )
+
+        val directResult = closedExecutor.run(connectionId)
+
+        assertTrue(directResult is AppResult.Failure)
+        assertEquals(AppErrorCode.OFFLINE, (directResult as AppResult.Failure).error.code)
+
+        val engine = DefaultSyncEngine(
+            configuredConnection = { connectionId },
+            online = { true },
+            round = closedExecutor::run,
+        )
+        val engineResult = engine.requestSync(SyncTrigger.MANUAL)
+
+        assertTrue(engineResult is AppResult.Failure)
+        assertEquals(AppErrorCode.OFFLINE, (engineResult as AppResult.Failure).error.code)
+        assertEquals(SyncUiState.OFFLINE, engine.state.value)
+        assertEquals(
+            SyncResultKind.OFFLINE,
+            SyncStatusFactory.fromCompletion(1_000L, engineResult).lastResultKind,
+        )
     }
 
     private fun multistatus(code: Int, body: String): MockResponse =

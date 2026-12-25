@@ -116,4 +116,91 @@ class DefaultSyncEngineTest {
 
         assertEquals(SyncUiState.AUTH_FAILED, engine.state.value)
     }
+
+    @Test
+    fun rateLimitedFailureMapsToRateLimited() = runTest {
+        val engine = DefaultSyncEngine(
+            configuredConnection = { connectionId },
+            online = { true },
+            round = {
+                AppResult.Failure(
+                    com.dunodoge.flowpage.core.contracts.AppError(
+                        AppErrorCode.RATE_LIMITED,
+                        com.dunodoge.flowpage.core.contracts.OperationKind.SYNC,
+                    ),
+                )
+            },
+        )
+
+        val result = engine.requestSync(SyncTrigger.MANUAL)
+
+        assertTrue(result is AppResult.Failure)
+        assertEquals(AppErrorCode.RATE_LIMITED, (result as AppResult.Failure).error.code)
+        assertEquals(SyncUiState.RATE_LIMITED, engine.state.value)
+    }
+
+    @Test
+    fun serviceUnavailableFailureMapsToServiceError() = runTest {
+        val engine = DefaultSyncEngine(
+            configuredConnection = { connectionId },
+            online = { true },
+            round = {
+                AppResult.Failure(
+                    com.dunodoge.flowpage.core.contracts.AppError(
+                        AppErrorCode.SERVICE_UNAVAILABLE,
+                        com.dunodoge.flowpage.core.contracts.OperationKind.SYNC,
+                    ),
+                )
+            },
+        )
+
+        val result = engine.requestSync(SyncTrigger.MANUAL)
+
+        assertTrue(result is AppResult.Failure)
+        assertEquals(AppErrorCode.SERVICE_UNAVAILABLE, (result as AppResult.Failure).error.code)
+        assertEquals(SyncUiState.SERVICE_ERROR, engine.state.value)
+    }
+
+    @Test
+    fun otherFailureMapsToPartial() = runTest {
+        val engine = DefaultSyncEngine(
+            configuredConnection = { connectionId },
+            online = { true },
+            round = {
+                AppResult.Failure(
+                    com.dunodoge.flowpage.core.contracts.AppError(
+                        AppErrorCode.NETWORK_INTERRUPTED,
+                        com.dunodoge.flowpage.core.contracts.OperationKind.SYNC,
+                    ),
+                )
+            },
+        )
+
+        val result = engine.requestSync(SyncTrigger.MANUAL)
+
+        assertTrue(result is AppResult.Failure)
+        assertEquals(SyncUiState.PARTIAL, engine.state.value)
+    }
+
+    @Test
+    fun offlineFailureFromRoundMapsToOfflineWhenPrecheckOnline() = runTest {
+        val engine = DefaultSyncEngine(
+            configuredConnection = { connectionId },
+            online = { true },
+            round = {
+                AppResult.Failure(
+                    com.dunodoge.flowpage.core.contracts.AppError(
+                        AppErrorCode.OFFLINE,
+                        com.dunodoge.flowpage.core.contracts.OperationKind.SYNC,
+                    ),
+                )
+            },
+        )
+
+        val result = engine.requestSync(SyncTrigger.MANUAL)
+
+        assertTrue(result is AppResult.Failure)
+        assertEquals(AppErrorCode.OFFLINE, (result as AppResult.Failure).error.code)
+        assertEquals(SyncUiState.OFFLINE, engine.state.value)
+    }
 }

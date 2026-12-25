@@ -1,6 +1,7 @@
 package com.dunodoge.flowpage.feature.sync
 
 import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -176,6 +177,53 @@ class SyncScreenTest {
         composeRule.onNodeWithText(syncStateLabel(SyncUiState.AUTH_FAILED)).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText(message).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("立即同步").assertIsDisplayed()
+    }
+
+    @Test
+    fun offlineRateLimitServiceAndLocalErrorShowDistinctStatesAndEnabledRetry() {
+        val currentState = mutableStateOf(SyncUiState.OFFLINE)
+        val currentLocalError = mutableStateOf(false)
+        composeRule.setContent {
+            FlowPageTheme {
+                SyncScreen(
+                    engineState = currentState.value,
+                    lastResult = null,
+                    running = false,
+                    message = null,
+                    onSync = {},
+                    hasLocalError = currentLocalError.value,
+                )
+            }
+        }
+
+        // 离线、限流、服务异常：各自状态标签可见、互不重复、重试按钮可用，且不显示本地写错误提示。
+        val remoteStates = listOf(
+            SyncUiState.OFFLINE,
+            SyncUiState.RATE_LIMITED,
+            SyncUiState.SERVICE_ERROR,
+        )
+        val labels = remoteStates.map { syncStateLabel(it) }
+        org.junit.Assert.assertEquals(3, labels.toSet().size)
+        for (state in remoteStates) {
+            composeRule.runOnUiThread {
+                currentLocalError.value = false
+                currentState.value = state
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText(syncStateLabel(state)).performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithText("立即同步").performScrollTo().assertIsEnabled()
+            composeRule.onNodeWithText("本地保存失败，请重试。").assertDoesNotExist()
+        }
+
+        // 本地写错误在 PARTIAL 下展示独立提示，「立即同步」仍可手动重试。
+        composeRule.runOnUiThread {
+            currentState.value = SyncUiState.PARTIAL
+            currentLocalError.value = true
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(syncStateLabel(SyncUiState.PARTIAL)).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("本地保存失败，请重试。").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("立即同步").performScrollTo().assertIsEnabled()
     }
 
     @Test

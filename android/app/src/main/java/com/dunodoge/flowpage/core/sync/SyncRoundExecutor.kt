@@ -169,12 +169,8 @@ class WebDavSyncRoundExecutor(
         }
         val fatal = tombstonePhase(connectionId, counters)
         if (fatal != null) return AppResult.Failure(fatal)
-        if (downloadPhase(connectionId, SyncEntityType.FOLDER, RemoteEntitySet.FOLDERS, counters) != null) {
-            return AppResult.Failure(counters.fatal ?: AppError(AppErrorCode.SERVICE_UNAVAILABLE, OperationKind.SYNC))
-        }
-        if (downloadPhase(connectionId, SyncEntityType.BOOKMARK, RemoteEntitySet.BOOKMARKS, counters) != null) {
-            return AppResult.Failure(counters.fatal ?: AppError(AppErrorCode.SERVICE_UNAVAILABLE, OperationKind.SYNC))
-        }
+        downloadPhase(connectionId, SyncEntityType.FOLDER, RemoteEntitySet.FOLDERS, counters)?.let { return AppResult.Failure(it) }
+        downloadPhase(connectionId, SyncEntityType.BOOKMARK, RemoteEntitySet.BOOKMARKS, counters)?.let { return AppResult.Failure(it) }
         uploadPhase(connectionId, SyncEntityType.FOLDER, counters)
         if (counters.fatal != null) return AppResult.Failure(counters.fatal!!)
         uploadPhase(connectionId, SyncEntityType.BOOKMARK, counters)
@@ -199,7 +195,11 @@ class WebDavSyncRoundExecutor(
     ): AppError? {
         val listed = retry.execute { client.list(set) }
         when (listed) {
-            is TransportResult.Failure -> return absorbGlobal(listed.error, counters)
+            is TransportResult.Failure -> {
+                // 集合列表失败属于全局阶段失败，必须向上返回错误终止本轮，绝不当作成功继续后续阶段。
+                absorbGlobal(listed.error, counters)
+                return listed.error
+            }
             is TransportResult.Success -> Unit
         }
         val stats = (listed as TransportResult.Success).value

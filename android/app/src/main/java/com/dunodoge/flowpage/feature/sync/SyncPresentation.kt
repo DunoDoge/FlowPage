@@ -13,7 +13,7 @@ import java.time.format.DateTimeFormatter
 /** Pure, unit-testable presentation helpers for the sync destination. */
 fun syncStateLabel(state: SyncUiState): String = when (state) {
     SyncUiState.UNCONFIGURED -> "未配置同步"
-    SyncUiState.OFFLINE -> "离线，稍后自动重试"
+    SyncUiState.OFFLINE -> "离线，联网后可重试"
     SyncUiState.IDLE -> "空闲"
     SyncUiState.SYNCING -> "正在同步…"
     SyncUiState.PARTIAL -> "部分完成，仍有待处理项"

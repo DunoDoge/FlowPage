@@ -76,6 +76,8 @@ class SyncViewModel(
                 }
 
                 is AppResult.Failure -> {
+                    // 失败后不保留上一轮内存计数，避免与失败状态同屏矛盾；持久化最近状态由单写者 SyncStatusStore 提供。
+                    resultState.value = null
                     messageState.value = result.error.userMessage
                 }
             }

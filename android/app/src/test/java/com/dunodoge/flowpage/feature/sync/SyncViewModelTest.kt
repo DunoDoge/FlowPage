@@ -144,6 +144,24 @@ class SyncViewModelTest {
     }
 
     @Test
+    fun failedRunAfterSuccessClearsStaleInMemoryCounts() = runTest {
+        var nextResult: AppResult<SyncRunResult> = AppResult.Success(SyncRunResult(5, 0, 0, 0))
+        val engine = FakeSyncEngine { nextResult }
+        val viewModel = SyncViewModel(SavedStateHandle(), engine, statusStore = newStore())
+
+        viewModel.sync()
+        assertEquals(5, viewModel.lastResult.value?.succeeded)
+        assertNull(viewModel.message.value)
+
+        nextResult = AppResult.Failure(AppError(AppErrorCode.AUTHENTICATION_FAILED, OperationKind.SYNC))
+        viewModel.sync()
+
+        assertNull("失败后必须清空上一轮内存计数，避免与失败状态矛盾", viewModel.lastResult.value)
+        assertEquals("认证失败，请检查服务地址与账号。", viewModel.message.value)
+        assertFalse(viewModel.running.value)
+    }
+
+    @Test
     fun missingStoresDegradeGracefully() = runTest {
         val engine = FakeSyncEngine { AppResult.Success(SyncRunResult(1, 0, 0, 0)) }
         val viewModel = SyncViewModel(SavedStateHandle(), engine)
