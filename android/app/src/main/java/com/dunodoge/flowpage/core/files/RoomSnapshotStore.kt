@@ -154,14 +154,18 @@ class RoomSnapshotStore internal constructor(
     suspend fun clearAll(): AppResult<Unit> = try {
         dao.clearAll()
         val dir = snapshotsDir()
-        // deleteRecursively 失败时只返回 false 不抛异常，必须显式检查，确保残留存在时绝不误报成功。
-        dir.listFiles()?.forEach { child ->
-            if (!child.deleteRecursively()) {
-                throw IOException("snapshot entry not fully removed: ${child.name}")
+        // deleteRecursively 失败时只返回 false 不抛异常；目录存在但 listFiles() 为 null（不可读）也绝不视为成功。
+        if (dir.exists()) {
+            val children = dir.listFiles() ?: throw IOException("snapshot directory not listable")
+            children.forEach { child ->
+                if (!child.deleteRecursively()) {
+                    throw IOException("snapshot entry not fully removed: ${child.name}")
+                }
             }
-        }
-        if (dir.exists() && !dir.listFiles().isNullOrEmpty()) {
-            throw IOException("snapshot directory not empty after clearAll")
+            val remainingFiles = if (dir.exists()) dir.listFiles() else emptyArray<File>()
+            if (remainingFiles == null || remainingFiles.isNotEmpty()) {
+                throw IOException("snapshot directory not empty or listable after clearAll")
+            }
         }
         AppResult.Success(Unit)
     } catch (cause: SecurityException) {

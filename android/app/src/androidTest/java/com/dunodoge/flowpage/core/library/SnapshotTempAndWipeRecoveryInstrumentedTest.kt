@@ -26,11 +26,14 @@ import com.dunodoge.flowpage.core.database.ROOT_PARENT_KEY
 import com.dunodoge.flowpage.core.database.SyncConnectionEntity
 import com.dunodoge.flowpage.core.database.TagEntity
 import com.dunodoge.flowpage.core.database.WipePhase
+import com.dunodoge.flowpage.core.datastore.PreferencesSettingsRepository
 import com.dunodoge.flowpage.core.diagnostics.FileDiagnosticsRepository
 import com.dunodoge.flowpage.core.files.RoomSnapshotStore
 import com.dunodoge.flowpage.core.model.AppErrorCode
 import com.dunodoge.flowpage.core.model.BookmarkId
 import com.dunodoge.flowpage.core.model.ConnectionId
+import com.dunodoge.flowpage.core.model.DisplaySettings
+import com.dunodoge.flowpage.core.model.LocalSettings
 import com.dunodoge.flowpage.core.model.LocatorType
 import com.dunodoge.flowpage.core.sync.DefaultSyncEngine
 import com.dunodoge.flowpage.core.sync.SyncConnectionStore
@@ -39,6 +42,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -67,7 +71,7 @@ class SnapshotTempAndWipeRecoveryInstrumentedTest {
     private val createdTagIds = mutableListOf<String>()
     private val createdOutboxKeys = mutableListOf<Pair<String, String>>()
     private val createdReadingIds = mutableListOf<String>()
-    private var datastoreScope: CoroutineScope? = null
+    private val datastoreScopes = mutableListOf<CoroutineScope>()
 
     @Before
     fun setUp() {
@@ -79,9 +83,17 @@ class SnapshotTempAndWipeRecoveryInstrumentedTest {
 
     @After
     fun tearDown() {
-        // 先恢复所有临时目录的可写权限再删除，避免权限注入残留导致清理失败。
+        datastoreScopes.forEach { scope -> runCatching { scope.cancel() } }
+        // 先父后子恢复所有临时目录的可读、可写权限再删除，避免权限注入残留导致清理失败。
         tempRoots.forEach { root ->
-            runCatching { root.walkTopDown().forEach { it.setWritable(true, true) } }
+            runCatching { root.setReadable(true, true) }
+            runCatching { root.setWritable(true, true) }
+            runCatching {
+                root.walkTopDown().forEach { entry ->
+                    entry.setReadable(true, true)
+                    entry.setWritable(true, true)
+                }
+            }
             runCatching { root.deleteRecursively() }
         }
         // 真实 filesDir/cacheDir 下只删本测试显式登记的文件/子目录，绝不动共享根目录。
@@ -110,7 +122,6 @@ class SnapshotTempAndWipeRecoveryInstrumentedTest {
             createdTagIds.forEach { id -> runCatching { database.tagDao().deleteById(id) } }
             createdFolderIds.forEach { id -> runCatching { database.folderDao().deleteById(id) } }
         }
-        datastoreScope?.cancel()
         runCatching { database.close() }
     }
 
@@ -247,44 +258,19 @@ class SnapshotTempAndWipeRecoveryInstrumentedTest {
         assertNotNull(database.bookmarkDao().findById(bmB))
         assertNotNull(database.folderDao().findById(folderId))
         assertNotNull(database.tagDao().findById(tagId))
+        assertEquals(listOf(tagId), database.bookmarkTagDao().tagIdsOf(bmA))
     }
 
     @Test
     fun realOsPermissionFailureProducesIncompleteWithSurvivingJournalThenResumeCompletes() = runBlocking {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val nano = System.nanoTime()
-        // 全量清理是破坏性操作，必须使用独立 filesRoot/cacheDir，绝不直接对共享 context.filesDir 根目录 wipe。
-        val filesRoot = File(context.cacheDir, "os-fault-f-$nano").apply { mkdirs() }
-        val cacheDir = File(context.cacheDir, "os-fault-c-$nano").apply { mkdirs() }
-        tempRoots.add(filesRoot)
-        tempRoots.add(cacheDir)
+        val fixture = createWipeFixture()
+        val filesRoot = fixture.filesRoot
+        val store = fixture.store
+        val journalStore = fixture.journalStore
+        val syncConnectionStore = fixture.syncConnectionStore
+        val wiper = fixture.wiper
 
-        val store = RoomSnapshotStore(database.articleSnapshotMetaDao(), filesRoot) { System.currentTimeMillis() }
-        val settingsRepository = FakeSettingsRepository()
-        val credentialStore = FakeCredentialStore()
-        val syncConnectionStore = SyncConnectionStore(database, credentialStore)
-        val diagnosticsRepository = FileDiagnosticsRepository(File(filesRoot, "diagnostics.jsonl"))
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        datastoreScope = scope
-        val statusDataStore = PreferenceDataStoreFactory.create(
-            scope = scope,
-            produceFile = { File(filesRoot, "sync_status.preferences_pb") },
-        )
-        val syncStatusStore = SyncStatusStore(statusDataStore)
-        val journalStore = RoomWipeJournalStore(database.wipeJournalDao())
-        val realScopeStore = RoomWipeScopeStore(
-            database = database,
-            snapshotStore = store,
-            diagnosticsRepository = diagnosticsRepository,
-            settingsRepository = settingsRepository,
-            credentialStore = credentialStore,
-            syncConnectionStore = syncConnectionStore,
-            cacheDir = cacheDir,
-            syncStatusStore = syncStatusStore,
-        )
-        val wiper = DefaultLocalDataWiper(journalStore, realScopeStore, awaitSafeBoundary = { true })
-
-        // 播种连接、凭据、正式快照与媒体缓存。
+        // 播种连接、凭据与正式快照；本用例只对快照目录注入权限故障。
         val bmId = "wipe-bm-${UUID.randomUUID()}"
         insertParent(bmId, folderId = null)
         val connectionId = ConnectionId("conn-$bmId")
@@ -300,19 +286,15 @@ class SnapshotTempAndWipeRecoveryInstrumentedTest {
         )
         syncConnectionStore.warmUp()
         assertNotNull(syncConnectionStore.cachedActiveId)
-        credentialStore.replace(connectionId, CredentialMaterial.of("secret"))
+        fixture.credentialStore.replace(connectionId, CredentialMaterial.of("secret"))
         assertTrue(store.write(SnapshotWrite(BookmarkId(bmId), 4, "正文快照".toByteArray())) is AppResult.Success)
         val snapDir = File(filesRoot, "snapshots")
         track(File(snapDir, "$bmId.txt"))
         val tmpLeftover = File(snapDir, "leftover.tmp-${UUID.randomUUID()}").apply { writeText("tmp") }
         assertTrue(tmpLeftover.exists())
-        val subDir = File(cacheDir, "reader_images/sub").apply { mkdirs() }
-        val imgFile = File(subDir, "img.bin").apply { writeText("img") }
-        assertTrue(imgFile.exists())
 
-        // 真实 OS POSIX 权限注入：目录不可写导致内部文件 unlink 失败，deleteRecursively 返回 false。
+        // 真实 OS POSIX 权限注入：snapDir 不可写导致内部文件 unlink 失败，deleteRecursively 返回 false。
         assertTrue(snapDir.setWritable(false, false))
-        assertTrue(subDir.setWritable(false, false))
 
         try {
             val executed = wiper.execute(DataWipeConfirmation("confirm"))
@@ -321,19 +303,22 @@ class SnapshotTempAndWipeRecoveryInstrumentedTest {
             assertTrue("真实删除失败必须返回 Incomplete，绝不能误报 Completed", outcome is DataWipeOutcome.Incomplete)
             val incomplete = outcome as DataWipeOutcome.Incomplete
             assertTrue(WipeScope.SNAPSHOTS in incomplete.remainingScopes)
-            assertTrue(WipeScope.MEDIA in incomplete.remainingScopes)
+            assertTrue(WipeScope.ROOM_USER_DATA !in incomplete.remainingScopes)
+            // SNAPSHOTS fail-fast 后后续未执行 scope（如 MEDIA）只是留在 remaining 中，并未执行删除；
+            // 这里不断言任何 MEDIA 失败结论，MEDIA 删除失败由 mediaDeleteRealOsPermissionFailure... 单独因果验证。
             assertEquals(AppErrorCode.LOCAL_WRITE_FAILED, incomplete.lastError)
 
-            // 真实残留文件仍在；wipe_journal 保留 FAILED 记录且包含 SNAPSHOTS 与 MEDIA。
+            // 真实残留文件仍在；wipe_journal 保留 FAILED 记录且包含 SNAPSHOTS、前序 ROOM_USER_DATA 已移除。
             assertTrue(File(snapDir, "$bmId.txt").exists())
-            assertTrue(imgFile.exists())
+            assertTrue(tmpLeftover.exists())
+            assertTrue(database.wipeDao().countBookmarks() == 0)
             val unfinished = journalStore.findUnfinished()
             assertTrue(unfinished.isNotEmpty())
             assertTrue(
                 unfinished.any {
                     it.phase == WipePhase.FAILED &&
                         WipeScope.SNAPSHOTS in it.remainingScopes &&
-                        WipeScope.MEDIA in it.remainingScopes
+                        WipeScope.ROOM_USER_DATA !in it.remainingScopes
                 },
             )
 
@@ -351,7 +336,6 @@ class SnapshotTempAndWipeRecoveryInstrumentedTest {
             assertFalse(roundRan)
         } finally {
             assertTrue(snapDir.setWritable(true, true))
-            assertTrue(subDir.setWritable(true, true))
         }
 
         // 恢复可写后 resume 不再重复等待边界，清完剩余范围并完成、移除 journal。
@@ -359,8 +343,73 @@ class SnapshotTempAndWipeRecoveryInstrumentedTest {
         assertTrue(resumed is AppResult.Success)
         assertTrue((resumed as AppResult.Success).value is DataWipeOutcome.Completed)
         assertTrue(snapDir.listFiles().isNullOrEmpty())
-        val imagesDir = File(cacheDir, "reader_images")
-        assertTrue(!imagesDir.exists() || imagesDir.listFiles().isNullOrEmpty())
+        assertTrue(journalStore.findUnfinished().isEmpty())
+    }
+
+    @Test
+    fun mediaDeleteRealOsPermissionFailureIsDetectedThenResumeCompletes() = runBlocking {
+        val fixture = createWipeFixture()
+        val cacheDir = fixture.cacheDir
+        val store = fixture.store
+        val journalStore = fixture.journalStore
+        val wiper = fixture.wiper
+
+        // 播种正式快照（snapDir 保持正常可写可删，绝不改权限）与媒体缓存。
+        val bmId = "media-bm-${UUID.randomUUID()}"
+        insertParent(bmId, folderId = null)
+        assertTrue(store.write(SnapshotWrite(BookmarkId(bmId), 4, "media-scope-body".toByteArray())) is AppResult.Success)
+        val snapDir = File(fixture.filesRoot, "snapshots")
+        val snapshotBodyFile = File(snapDir, "$bmId.txt")
+        assertTrue(snapshotBodyFile.exists())
+
+        val readerImagesDir = File(cacheDir, "reader_images")
+        val subDir = File(readerImagesDir, "sub").apply { mkdirs() }
+        val imgFile = File(subDir, "img.bin").apply { writeText("img") }
+        assertTrue(imgFile.exists())
+
+        // 只对 reader_images/sub 与 reader_images 根目录两层设只读（先子后父）：
+        // img.bin 的 unlink 和 sub 的 rmdir 都因父目录不可写而 EACCES 失败，mediaDir.deleteRecursively() 必返回 false。
+        assertTrue(subDir.setWritable(false, false))
+        assertTrue(readerImagesDir.setWritable(false, false))
+
+        try {
+            val executed = wiper.execute(DataWipeConfirmation("confirm"))
+            assertTrue(executed is AppResult.Success)
+            val outcome = (executed as AppResult.Success).value
+            assertTrue("MEDIA 真实删除失败必须返回 Incomplete", outcome is DataWipeOutcome.Incomplete)
+            val incomplete = outcome as DataWipeOutcome.Incomplete
+            assertTrue(WipeScope.MEDIA in incomplete.remainingScopes)
+            // 因果正控：前序 ROOM_USER_DATA 与 SNAPSHOTS 已成功完成并从 remaining 移除，证明失败确实发生在 clear(MEDIA)。
+            assertTrue(WipeScope.ROOM_USER_DATA !in incomplete.remainingScopes)
+            assertTrue(WipeScope.SNAPSHOTS !in incomplete.remainingScopes)
+            assertEquals(AppErrorCode.LOCAL_WRITE_FAILED, incomplete.lastError)
+            // 双重正控：前序快照 .txt 文件与快照 meta 确实已被真实删除，而媒体文件因权限仍在磁盘残留。
+            assertFalse(snapshotBodyFile.exists())
+            assertNull(database.articleSnapshotMetaDao().findById(bmId))
+            assertEquals(0, database.wipeDao().countBookmarks())
+            assertTrue(imgFile.exists())
+
+            // journal 行级因果断言：FAILED 行 remainingScopes 含 MEDIA 且不含 SNAPSHOTS。
+            val unfinished = journalStore.findUnfinished()
+            assertTrue(unfinished.isNotEmpty())
+            assertTrue(
+                unfinished.any { entry ->
+                    entry.phase == WipePhase.FAILED &&
+                        WipeScope.MEDIA in entry.remainingScopes &&
+                        WipeScope.SNAPSHOTS !in entry.remainingScopes &&
+                        WipeScope.ROOM_USER_DATA !in entry.remainingScopes
+                },
+            )
+        } finally {
+            // 先恢复父目录再恢复子目录可写权限。
+            assertTrue(readerImagesDir.setWritable(true, true))
+            assertTrue(subDir.setWritable(true, true))
+        }
+
+        val resumed = wiper.resumeIncomplete()
+        assertTrue(resumed is AppResult.Success)
+        assertTrue((resumed as AppResult.Success).value is DataWipeOutcome.Completed)
+        assertTrue(!readerImagesDir.exists() || readerImagesDir.listFiles().isNullOrEmpty())
         assertTrue(journalStore.findUnfinished().isEmpty())
     }
 
@@ -386,6 +435,133 @@ class SnapshotTempAndWipeRecoveryInstrumentedTest {
         } finally {
             snapDir.setWritable(true, true)
         }
+    }
+
+    @Test
+    fun clearAllReturnsFailureWhenSnapshotDirNotListable() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val filesRoot = File(context.cacheDir, "clearall-nolist-${System.nanoTime()}").apply { mkdirs() }
+        tempRoots.add(filesRoot)
+        val store = RoomSnapshotStore(database.articleSnapshotMetaDao(), filesRoot) { System.currentTimeMillis() }
+        val bmId = "nolist-bm-${UUID.randomUUID()}"
+        insertParent(bmId, folderId = null)
+        assertTrue(store.write(SnapshotWrite(BookmarkId(bmId), 4, "nolist-body".toByteArray())) is AppResult.Success)
+        val snapDir = File(filesRoot, "snapshots")
+        val bodyFile = File(snapDir, "$bmId.txt")
+        assertTrue(bodyFile.exists())
+
+        // 只去 r 权限保留 w 权限：exists() 仍为 true 但 listFiles() 返回 null（无读权限）。
+        assertTrue(snapDir.setReadable(false, false))
+        try {
+            assertTrue(snapDir.exists())
+            assertTrue("非 root app uid 下无 r 权限目录 listFiles() 必须为 null", snapDir.listFiles() == null)
+            val result = store.clearAll()
+            assertTrue(result is AppResult.Failure)
+            assertEquals(AppErrorCode.LOCAL_WRITE_FAILED, (result as AppResult.Failure).error.code)
+            assertTrue(bodyFile.exists())
+        } finally {
+            snapDir.setReadable(true, true)
+            snapDir.setWritable(true, true)
+        }
+        // 恢复可读后再确认文件确实还在，且后续可正常清空。
+        assertTrue(bodyFile.exists())
+        assertTrue(store.clearAll() is AppResult.Success)
+    }
+
+    @Test
+    fun clearCachePreservesDataStoreSettingsAndTagLinks() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dsDir = File(context.cacheDir, "t25-settings-${UUID.randomUUID()}").apply { mkdirs() }
+        tempRoots.add(dsDir)
+        val settingsDataStore = PreferenceDataStoreFactory.create(
+            scope = newDataStoreScope(),
+            produceFile = { File(dsDir, "settings.preferences_pb") },
+        )
+        val settingsRepository = PreferencesSettingsRepository(settingsDataStore)
+        assertTrue(settingsRepository.updateDisplay(DisplaySettings(darkTheme = true)) is AppResult.Success)
+        val before = settingsRepository.settings.first()
+        assertTrue("正控：持久化设置确实不是默认值", before != LocalSettings())
+        assertEquals(true, before.display.darkTheme)
+
+        // 播种文件夹、标签及 BookmarkTag 关联，跑真实 clearCache 验证关联行保留。
+        val bmId = "t25-bm-${UUID.randomUUID()}"
+        val folderId = "t25-folder-$bmId"
+        val tagId = "t25-tag-$bmId"
+        database.folderDao().insert(
+            FolderEntity(folderId, ROOT_PARENT_KEY, "t25-$folderId", "t25-$folderId", 1L, 1_000L, "w", null, null),
+        )
+        createdFolderIds.add(folderId)
+        insertParent(bmId, folderId = folderId)
+        database.tagDao().insert(TagEntity(tagId, "t25-$tagId", "t25-$tagId", 1L, 1_000L, "w"))
+        createdTagIds.add(tagId)
+        database.bookmarkTagDao().insertAll(listOf(BookmarkTagEntity(bmId, tagId)))
+
+        val store = RoomSnapshotStore(database.articleSnapshotMetaDao(), File(dsDir, "files")) { System.currentTimeMillis() }
+        val maintenance = LocalDataMaintenance(database, store, context.cacheDir)
+        assertTrue(maintenance.clearCache() is AppResult.Success)
+
+        val after = settingsRepository.settings.first()
+        assertEquals("clearCache 不得改动任何 DataStore 设置", before, after)
+        assertEquals(true, after.display.darkTheme)
+        assertEquals(listOf(tagId), database.bookmarkTagDao().tagIdsOf(bmId))
+        assertEquals(folderId, database.bookmarkDao().findById(bmId)?.folderId)
+    }
+
+    private data class WipeFixture(
+        val filesRoot: File,
+        val cacheDir: File,
+        val store: RoomSnapshotStore,
+        val credentialStore: FakeCredentialStore,
+        val syncConnectionStore: SyncConnectionStore,
+        val journalStore: RoomWipeJournalStore,
+        val wiper: DefaultLocalDataWiper,
+    )
+
+    private fun newDataStoreScope(): CoroutineScope {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        datastoreScopes.add(scope)
+        return scope
+    }
+
+    private fun createWipeFixture(): WipeFixture {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val nano = System.nanoTime()
+        // 全量清理是破坏性操作，必须使用独立 filesRoot/cacheDir，绝不直接对共享 context.filesDir 根目录 wipe。
+        val filesRoot = File(context.cacheDir, "os-fault-f-$nano").apply { mkdirs() }
+        val cacheDir = File(context.cacheDir, "os-fault-c-$nano").apply { mkdirs() }
+        tempRoots.add(filesRoot)
+        tempRoots.add(cacheDir)
+
+        val store = RoomSnapshotStore(database.articleSnapshotMetaDao(), filesRoot) { System.currentTimeMillis() }
+        val settingsRepository = FakeSettingsRepository()
+        val credentialStore = FakeCredentialStore()
+        val syncConnectionStore = SyncConnectionStore(database, credentialStore)
+        val diagnosticsRepository = FileDiagnosticsRepository(File(filesRoot, "diagnostics.jsonl"))
+        val statusDataStore = PreferenceDataStoreFactory.create(
+            scope = newDataStoreScope(),
+            produceFile = { File(filesRoot, "sync_status.preferences_pb") },
+        )
+        val syncStatusStore = SyncStatusStore(statusDataStore)
+        val journalStore = RoomWipeJournalStore(database.wipeJournalDao())
+        val realScopeStore = RoomWipeScopeStore(
+            database = database,
+            snapshotStore = store,
+            diagnosticsRepository = diagnosticsRepository,
+            settingsRepository = settingsRepository,
+            credentialStore = credentialStore,
+            syncConnectionStore = syncConnectionStore,
+            cacheDir = cacheDir,
+            syncStatusStore = syncStatusStore,
+        )
+        return WipeFixture(
+            filesRoot = filesRoot,
+            cacheDir = cacheDir,
+            store = store,
+            credentialStore = credentialStore,
+            syncConnectionStore = syncConnectionStore,
+            journalStore = journalStore,
+            wiper = DefaultLocalDataWiper(journalStore, realScopeStore, awaitSafeBoundary = { true }),
+        )
     }
 
     private fun track(file: File): File {
