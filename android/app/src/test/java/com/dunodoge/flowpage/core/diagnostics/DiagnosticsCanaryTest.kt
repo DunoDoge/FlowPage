@@ -1,15 +1,34 @@
 package com.dunodoge.flowpage.core.diagnostics
 
 import com.dunodoge.flowpage.core.contracts.AppResult
+import com.dunodoge.flowpage.core.contracts.CredentialMaterial
 import com.dunodoge.flowpage.core.contracts.SafTarget
+import com.dunodoge.flowpage.core.contracts.fake.FakeCredentialStore
+import com.dunodoge.flowpage.core.contracts.fake.FakeSyncLocalStore
 import com.dunodoge.flowpage.core.model.AppErrorCode
+import com.dunodoge.flowpage.core.model.ConnectionId
+import com.dunodoge.flowpage.core.model.ETag
 import com.dunodoge.flowpage.core.model.SyncDiagnostic
+import com.dunodoge.flowpage.core.model.SyncEntityType
 import com.dunodoge.flowpage.core.model.SyncResultKind
+import com.dunodoge.flowpage.core.model.VersionStamp
+import com.dunodoge.flowpage.core.model.WriterId
 import com.dunodoge.flowpage.core.network.HttpLogger
 import com.dunodoge.flowpage.core.network.HttpOutcome
 import com.dunodoge.flowpage.core.network.HttpRequest
+import com.dunodoge.flowpage.core.network.HttpTransportConfig
 import com.dunodoge.flowpage.core.network.NoSensitiveLoggingInterceptor
 import com.dunodoge.flowpage.core.network.OkHttpTransport
+import com.dunodoge.flowpage.core.sync.DavOrigin
+import com.dunodoge.flowpage.core.sync.LocalTombstone
+import com.dunodoge.flowpage.core.sync.OkHttpWebDavClient
+import com.dunodoge.flowpage.core.sync.RetryPolicy
+import com.dunodoge.flowpage.core.sync.SyncDiagnosticRecorder
+import com.dunodoge.flowpage.core.sync.SyncLocalSource
+import com.dunodoge.flowpage.core.sync.UploadBody
+import com.dunodoge.flowpage.core.sync.WebDavConfig
+import com.dunodoge.flowpage.core.sync.WebDavSyncRoundExecutor
+import com.dunodoge.flowpage.core.sync.parseWithDom
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -178,6 +197,105 @@ class DiagnosticsCanaryTest {
                     setOf("result", "durationMillis", "errorCategory", "requestCount"),
                     element.jsonObject.keys,
                 )
+            }
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun realFailedSyncRoundWithCanaryCredentialsAndBodyFlowsSafelyToReport() = runTest {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val pwdCanary = "CANARY-PWD-9f8e7d"
+            val cannedBody = "CANARY-BODY https://secret.example.com/x?token=$pwdCanary&query=q"
+            // 正控：服务端返回的响应体本身确实含有密码 canary 与 URL/query 标记。
+            assertTrue(cannedBody.contains(pwdCanary))
+            server.enqueue(
+                MockResponse().setResponseCode(401).setBody(cannedBody),
+            )
+
+            // 连接凭据本身即 canary 密码；同源 OkHttpTransport + OkHttpWebDavClient 走真实 Basic Auth 请求。
+            val connectionId = ConnectionId("conn-canary")
+            val credentialStore = FakeCredentialStore()
+            assertTrue(credentialStore.replace(connectionId, CredentialMaterial.of(pwdCanary)) is AppResult.Success)
+            val baseUrl = server.url("/dav/flowpage/")
+            val client = OkHttpWebDavClient(
+                config = WebDavConfig(baseUrl, "alice", connectionId),
+                credentialStore = credentialStore,
+                transport = OkHttpTransport.create(
+                    HttpTransportConfig(2_000L, 2_000L, 1_000_000L),
+                    server.url("/"),
+                ),
+                multistatusParser = { bytes ->
+                    parseWithDom(bytes.toString(Charsets.UTF_8), DavOrigin(baseUrl.scheme, baseUrl.host, baseUrl.port))
+                },
+            )
+            val localSource = object : SyncLocalSource {
+                override suspend fun etagOf(connectionId: ConnectionId, entityType: SyncEntityType, entityId: String): ETag? = null
+                override suspend fun recordSync(connectionId: ConnectionId, entityType: SyncEntityType, entityId: String, etag: ETag?, version: VersionStamp) = Unit
+                override suspend fun envelopeForUpload(entityType: SyncEntityType, entityId: String): UploadBody? = null
+                override suspend fun tombstones(): List<LocalTombstone> = emptyList()
+            }
+            val executor = WebDavSyncRoundExecutor(
+                client = client,
+                store = FakeSyncLocalStore(),
+                source = localSource,
+                snapshotSyncEnabled = { false },
+                clock = { 1_000L },
+                writerId = WriterId("writer-canary"),
+                retry = RetryPolicy(maxAttempts = 3, baseDelayMillis = 1L),
+            )
+
+            val roundResult = executor.run(connectionId)
+
+            // 正控 1：wire 上真实发出了携带 canary 密码的 Basic Authorization 头（用 java.util.Base64 解码）。
+            val wireRequest = server.takeRequest(2, TimeUnit.SECONDS)
+            assertTrue("服务端必须在超时前收到带 canary 的真实请求", wireRequest != null)
+            val authHeader = wireRequest!!.getHeader("Authorization")
+            assertTrue(authHeader != null && authHeader.startsWith("Basic "))
+            val decodedAuth = String(
+                java.util.Base64.getDecoder().decode(authHeader!!.removePrefix("Basic ")),
+                Charsets.UTF_8,
+            )
+            assertTrue("解码后的线上凭据确实包含 canary 密码", decodedAuth.contains(pwdCanary))
+            assertTrue(decodedAuth.startsWith("alice:"))
+            // 401 立即终止整轮，不重试也不请求后续集合。
+            assertEquals(1, server.requestCount)
+
+            // 正控 2：真实失败同步轮返回 AUTHENTICATION_FAILED。
+            assertTrue(roundResult is AppResult.Failure)
+            assertEquals(AppErrorCode.AUTHENTICATION_FAILED, (roundResult as AppResult.Failure).error.code)
+
+            // 真实记录器 -> 真实 NDJSON 落盘 -> 真实报告导出。
+            val diagnostic = SyncDiagnosticRecorder.record(roundResult, durationMillis = 33L)
+            assertEquals(AppErrorCode.AUTHENTICATION_FAILED, diagnostic.errorCategory)
+            assertEquals(SyncResultKind.AUTH_FAILED, diagnostic.result)
+
+            val repo = FileDiagnosticsRepository(File(temp.root, "failed-round-diagnostics.jsonl"))
+            assertTrue(repo.record(diagnostic) is AppResult.Success)
+            val diskText = File(temp.root, "failed-round-diagnostics.jsonl").readText()
+            val report = DiagnosticReportBuilder.build(listOf(diagnostic), "1.0.0", 99L)
+            assertTrue(report != null)
+            val target = RecordingTarget()
+            assertTrue(DiagnosticReportExporter().export(report!!, target) is AppResult.Success)
+            val exportedJson = requireNotNull(target.written).toString(Charsets.UTF_8)
+
+            // 非空且含真实错误类别的正控，再断言无任何 canary/URL/query/凭据头泄漏。
+            for (sink in listOf(diskText, exportedJson)) {
+                assertTrue(sink.isNotBlank())
+                assertTrue(sink.contains("AUTH_FAILED"))
+                assertTrue(sink.contains("AUTHENTICATION_FAILED"))
+                assertFalse(sink.contains(pwdCanary))
+                assertFalse(sink.contains(canarySecret))
+                assertFalse(sink.contains("CANARY"))
+                assertFalse(sink.contains("token="))
+                assertFalse(sink.contains("query="))
+                assertFalse(sink.contains("secret.example.com"))
+                assertFalse(sink.contains("Basic "))
+                assertFalse(sink.contains("https://"))
+                assertFalse(sink.contains("http://"))
             }
         } finally {
             server.shutdown()
