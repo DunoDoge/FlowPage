@@ -22,6 +22,7 @@ import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.dunodoge.flowpage.core.contracts.SyncCounts
 import com.dunodoge.flowpage.core.contracts.SyncRunResult
 import com.dunodoge.flowpage.core.contracts.SyncUiState
 import com.dunodoge.flowpage.core.model.SyncResultKind
@@ -62,10 +63,18 @@ fun SyncRoute(dependencies: FeatureDependencies) {
         message = message,
         onSync = { scope.launch { viewModel.sync() } },
         connectionLabel = connectionLabel,
+        // Last-sync time/kind/counts come from the persisted store so a restart shows the real attempt.
         recentCompletedAtEpochMillis = syncStatus.lastCompletedAtEpochMillis,
         lastResultKind = syncStatus.lastResultKind,
+        persistedCounts = syncStatus.recordedCountsOrNull(),
+        hasLocalError = syncHasLocalError(lastResult, syncStatus),
         extraContent = if (dependencies.syncConnectionStore != null) {
             { SyncSetupRoute(dependencies) }
+        } else {
+            null
+        },
+        diagnosticsContent = if (dependencies.diagnosticsRepository != null) {
+            { DiagnosticsRoute(dependencies) }
         } else {
             null
         },
@@ -83,9 +92,15 @@ fun SyncScreen(
     connectionLabel: String? = null,
     recentCompletedAtEpochMillis: Long? = null,
     lastResultKind: SyncResultKind? = null,
+    persistedCounts: SyncCounts? = null,
+    hasLocalError: Boolean = false,
     extraContent: (@Composable () -> Unit)? = null,
+    diagnosticsContent: (@Composable () -> Unit)? = null,
 ) {
     val inProgress = running || engineState == SyncUiState.SYNCING
+    // Current-session result wins for instant feedback; after a restart lastResult is null and the
+    // persisted counts are shown instead, so the page never contradicts the stored time with "尚未同步".
+    val displayCounts = lastResult?.toCounts() ?: persistedCounts
     Column(
         modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(AppTheme.spacing.lg),
         verticalArrangement = Arrangement.spacedBy(AppTheme.spacing.sm),
@@ -120,10 +135,13 @@ fun SyncScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = syncCountsSummary(lastResult),
+                text = syncCountsSummary(displayCounts),
                 style = AppTheme.typography.labelSmall,
                 color = AppTheme.colors.contentMuted,
             )
+        }
+        if (hasLocalError) {
+            FeedbackBanner(kind = FeedbackKind.ERROR, message = LOCAL_WRITE_ERROR_NOTICE)
         }
         if (message != null) {
             FeedbackBanner(kind = FeedbackKind.ERROR, message = message)
@@ -137,6 +155,7 @@ fun SyncScreen(
             LoadingState(message = "正在同步…")
         }
         extraContent?.invoke()
+        diagnosticsContent?.invoke()
     }
 }
 

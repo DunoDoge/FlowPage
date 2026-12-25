@@ -2,6 +2,7 @@ package com.dunodoge.flowpage.feature.sync
 
 import androidx.compose.material3.Text
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -9,18 +10,20 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
+import com.dunodoge.flowpage.core.contracts.SyncCounts
 import com.dunodoge.flowpage.core.contracts.SyncRunResult
 import com.dunodoge.flowpage.core.contracts.SyncUiState
+import com.dunodoge.flowpage.core.model.SyncDiagnostic
 import com.dunodoge.flowpage.core.model.SyncResultKind
 import com.dunodoge.flowpage.core.ui.theme.FlowPageTheme
 import org.junit.Rule
 import org.junit.Test
 
 /**
- * Compose UI coverage for [SyncScreen] (T21/T22): the optional extraContent slot (sync connection setup),
- * the truthful last-sync/connection/last-result rows, the four-bucket counts, the in-progress disabled
- * state, and the error banner. Assertions scroll the target into view first because the screen body is a
- * vertically scrollable column.
+ * Compose UI coverage for [SyncScreen] + [DiagnosticsSection] (T21/T22/T23/T24): last-sync/connection/
+ * last-result rows, the four-bucket counts (literal expectations), the in-progress disabled state, the
+ * error banner, the local-write-error notice, and the diagnostics empty state / export entry. Assertions
+ * scroll the target into view first because the screen body is a vertically scrollable column.
  */
 class SyncScreenTest {
 
@@ -64,7 +67,6 @@ class SyncScreenTest {
         // "正在同步…" appears twice while running: the state label and the LoadingState message.
         composeRule.onAllNodesWithText("正在同步…").onFirst().assertIsDisplayed()
         composeRule.onNodeWithText("同步连接设置区").performScrollTo().assertIsDisplayed()
-        // The action button is disabled while a run is in flight (running or engine SYNCING).
         composeRule.onNodeWithText("立即同步").assertIsNotEnabled()
     }
 
@@ -96,9 +98,8 @@ class SyncScreenTest {
     }
 
     @Test
-    fun showsFourBucketCountsTruthfully() {
+    fun showsFourBucketCountsWithLiteralExpectation() {
         val result = SyncRunResult(succeeded = 3, pending = 2, conflicts = 1, failed = 4)
-        val summary = syncCountsSummary(result)
         composeRule.setContent {
             FlowPageTheme {
                 SyncScreen(
@@ -112,7 +113,49 @@ class SyncScreenTest {
         }
 
         composeRule.onNodeWithTag("sync_counts").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText(summary).assertIsDisplayed()
+        // Literal expectation, not derived from the helper under test.
+        composeRule.onNodeWithText("成功 3 · 待处理 2 · 冲突 1 · 失败 4").assertIsDisplayed()
+    }
+
+    @Test
+    fun showsPersistedCountsAndTimeAfterRestartWithNoInMemoryResult() {
+        // Restart: no in-memory result, but the persisted summary must still be shown (no contradiction).
+        composeRule.setContent {
+            FlowPageTheme {
+                SyncScreen(
+                    engineState = SyncUiState.IDLE,
+                    lastResult = null,
+                    running = false,
+                    message = null,
+                    onSync = {},
+                    recentCompletedAtEpochMillis = 1_700_000_000_000L,
+                    lastResultKind = SyncResultKind.SUCCESS,
+                    persistedCounts = SyncCounts(succeeded = 5, pending = 0, conflicts = 0, failed = 0),
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("sync_counts").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("成功 5 · 待处理 0 · 冲突 0 · 失败 0").assertIsDisplayed()
+        composeRule.onNodeWithText("成功").assertIsDisplayed()
+    }
+
+    @Test
+    fun showsLocalWriteErrorNoticeSeparately() {
+        composeRule.setContent {
+            FlowPageTheme {
+                SyncScreen(
+                    engineState = SyncUiState.PARTIAL,
+                    lastResult = null,
+                    running = false,
+                    message = null,
+                    onSync = {},
+                    hasLocalError = true,
+                )
+            }
+        }
+
+        composeRule.onNodeWithText(LOCAL_WRITE_ERROR_NOTICE).performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -132,7 +175,45 @@ class SyncScreenTest {
 
         composeRule.onNodeWithText(syncStateLabel(SyncUiState.AUTH_FAILED)).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText(message).performScrollTo().assertIsDisplayed()
-        // An error state keeps the manual retry enabled (recovery action), unlike the in-progress state.
         composeRule.onNodeWithText("立即同步").assertIsDisplayed()
+    }
+
+    @Test
+    fun diagnosticsEmptyStateDisablesExport() {
+        composeRule.setContent {
+            FlowPageTheme {
+                DiagnosticsSection(
+                    entries = emptyList(),
+                    exporting = false,
+                    message = null,
+                    onExport = {},
+                    onClear = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("暂无诊断记录").assertIsDisplayed()
+        composeRule.onNodeWithText("导出诊断").assertIsNotEnabled()
+        composeRule.onNodeWithText("清除诊断").assertIsNotEnabled()
+    }
+
+    @Test
+    fun diagnosticsWithRecordsEnablesExport() {
+        val entry = SyncDiagnostic(SyncResultKind.SUCCESS, 5L, null, 2)
+        composeRule.setContent {
+            FlowPageTheme {
+                DiagnosticsSection(
+                    entries = listOf(entry),
+                    exporting = false,
+                    message = null,
+                    onExport = {},
+                    onClear = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText(diagnosticLine(entry)).assertIsDisplayed()
+        composeRule.onNodeWithText("导出诊断").assertIsEnabled()
+        composeRule.onNodeWithText("清除诊断").assertIsEnabled()
     }
 }

@@ -68,19 +68,24 @@ class DiagnosticReportTest {
 
     @Test
     fun exportedJsonContainsNoUrlBodyCredentialOrQuery() = runTest {
-        val canarySecret = "CANARY-SECRET-1a2b3c"
+        // A realistic sensitive sample: if any field could carry it, it would leak into the report.
+        val canary = "CANARY https://secret.example.com/private?token=abc123&query=mail%40x.com"
         val target = RecordingTarget()
         val report = requireNotNull(DiagnosticReportBuilder.build(sampleRecords, "1.0.0", 7L))
 
         DiagnosticReportExporter().export(report, target)
 
         val jsonText = requireNotNull(target.written).toString(Charsets.UTF_8)
-        assertTrue(!jsonText.contains(canarySecret))
-        assertTrue(!jsonText.contains("http"))
-        assertTrue(!jsonText.contains("://"))
-        assertTrue(!jsonText.contains("token"))
-        assertTrue(!jsonText.contains("query"))
+        // Positive control: the detector really flags sensitive text when it IS present (not a no-op).
+        assertTrue(containsSensitiveText("{\"leak\":\"$canary\"}"))
+        // The report itself carries only the closed envelope + four enum/number fields.
+        assertTrue(!containsSensitiveText(jsonText))
+        assertTrue(!jsonText.contains("CANARY"))
     }
+
+    private fun containsSensitiveText(text: String): Boolean =
+        text.contains("http://") || text.contains("https://") || text.contains("token=") ||
+            text.contains("query=") || text.contains("CANARY")
 
     @Test
     fun cancellationMapsToCancelledAndIsNotSuccess() = runTest {

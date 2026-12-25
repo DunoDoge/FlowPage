@@ -85,6 +85,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     // Shared test fixtures (fake clock, fakes, golden data) are compiled into BOTH the JVM unit-test
