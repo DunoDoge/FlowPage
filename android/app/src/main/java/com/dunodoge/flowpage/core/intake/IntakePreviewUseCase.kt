@@ -3,11 +3,13 @@ package com.dunodoge.flowpage.core.intake
 import com.dunodoge.flowpage.core.contracts.AppError
 import com.dunodoge.flowpage.core.contracts.AppResult
 import com.dunodoge.flowpage.core.contracts.DraftStore
+import com.dunodoge.flowpage.core.contracts.ExistingBookmarkLocation
 import com.dunodoge.flowpage.core.contracts.IntakeDraft
 import com.dunodoge.flowpage.core.contracts.IntakeValidation
 import com.dunodoge.flowpage.core.contracts.LibraryRepository
 import com.dunodoge.flowpage.core.model.AppErrorCode
 import com.dunodoge.flowpage.core.model.DraftId
+import com.dunodoge.flowpage.core.model.NormalizedUrl
 
 /**
  * Preview-side duplicate detection (design D04 / task 4.3).
@@ -31,17 +33,24 @@ class IntakePreviewUseCase(
             is AppResult.Success -> loaded.value ?: return failed()
             is AppResult.Failure -> return loaded
         }
+        // Resolve every OK item's current location in ONE batched lookup instead of one query per item
+        // (§12.2 I17 perf). The result is identical to the previous per-item `locateBookmark` loop.
+        val okItems = draft.items.filter { it.validation == IntakeValidation.OK && it.normalizedUrl != null }
+        val located: Map<NormalizedUrl, ExistingBookmarkLocation> = if (okItems.isEmpty()) {
+            emptyMap()
+        } else {
+            when (val result = repository.locateBookmarks(okItems.map { it.normalizedUrl!! })) {
+                is AppResult.Success -> result.value
+                is AppResult.Failure -> return result
+            }
+        }
         val annotated = draft.copy(
             items = draft.items.map { item ->
                 if (item.validation != IntakeValidation.OK || item.normalizedUrl == null) {
                     item
                 } else {
-                    val location = (repository.locateBookmark(item.normalizedUrl.value) as? AppResult.Success)?.value
-                    if (location == null) {
-                        item.copy(existingBookmarkId = null, existingLocation = null)
-                    } else {
-                        item.copy(existingBookmarkId = location.bookmarkId, existingLocation = location)
-                    }
+                    val location = located[item.normalizedUrl]
+                    item.copy(existingBookmarkId = location?.bookmarkId, existingLocation = location)
                 }
             },
         )

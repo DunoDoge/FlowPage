@@ -338,6 +338,48 @@ class RoomLibraryRepository internal constructor(
         )
     }
 
+    /**
+     * Batched [locateBookmark] (§12.2 I17 perf): the caller passes already-normalized URLs, so this does
+     * NOT re-parse them (the per-item `LinkNormalizer` cost is the thing being removed). One chunked
+     * `WHERE url IN (...)` query + one folder preload replace ~900 per-item lookups; folder paths are
+     * built in memory. Semantics (active-or-trash match, folder path, inTrash) match [locateBookmark].
+     */
+    override suspend fun locateBookmarks(
+        urls: List<NormalizedUrl>,
+    ): AppResult<Map<NormalizedUrl, ExistingBookmarkLocation>> {
+        if (urls.isEmpty()) return AppResult.Success(emptyMap())
+        val distinctValues = urls.mapTo(LinkedHashSet()) { it.value }
+        val entities = ArrayList<BookmarkEntity>(distinctValues.size)
+        for (chunk in distinctValues.chunked(IN_QUERY_CHUNK)) {
+            entities += database.bookmarkDao().findByUrls(chunk)
+        }
+        val byUrl = entities.associateBy { it.url }
+        val folderById = database.folderDao().allFolders().associate { it.id to it.toModel() }
+        val located = LinkedHashMap<NormalizedUrl, ExistingBookmarkLocation>(urls.size)
+        for (url in urls) {
+            val entity = byUrl[url.value] ?: continue
+            located[url] = ExistingBookmarkLocation(
+                bookmarkId = BookmarkId(entity.id),
+                folderPath = folderPathInMemory(entity.folderId, folderById),
+                inTrash = entity.deletedAt != null,
+            )
+        }
+        return AppResult.Success(located)
+    }
+
+    /** Root-to-leaf path from a preloaded folder map (no DB round-trips). Cycle-guarded. */
+    private fun folderPathInMemory(folderId: String?, folderById: Map<String, Folder>): List<Folder> {
+        val path = ArrayDeque<Folder>()
+        val visited = HashSet<String>()
+        var current = folderId
+        while (current != null && visited.add(current)) {
+            val folder = folderById[current] ?: break
+            path.addFirst(folder)
+            current = folder.parentId?.value
+        }
+        return path.toList()
+    }
+
     // endregion
 
     // region Writes (delegate to coordinator)
@@ -505,6 +547,9 @@ class RoomLibraryRepository internal constructor(
     companion object {
         /** One indexed keyset page per load; small enough to keep first paint well under budget. */
         private const val PAGING_PAGE_SIZE = 50
+
+        /** Keep each `WHERE url IN (...)` under SQLite's bound-variable limit. */
+        private const val IN_QUERY_CHUNK = 500
 
         /** Tables whose committed changes must invalidate the active PagingSource (reload the window). */
         private val PAGING_TABLES = arrayOf("bookmarks", "bookmark_tags", "bookmark_body_index")

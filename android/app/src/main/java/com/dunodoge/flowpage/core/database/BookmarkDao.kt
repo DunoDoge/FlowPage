@@ -67,6 +67,10 @@ internal abstract class BookmarkDao {
     @Query("SELECT * FROM bookmarks WHERE url = :url LIMIT 1")
     abstract suspend fun findByUrl(url: String): BookmarkEntity?
 
+    /** Batch any-state lookup by normalized URL (§12.2 I17): one indexed IN query for many URLs. */
+    @Query("SELECT * FROM bookmarks WHERE url IN (:urls)")
+    abstract suspend fun findByUrls(urls: List<String>): List<BookmarkEntity>
+
     @Query("SELECT * FROM bookmarks WHERE id = :id")
     abstract suspend fun findById(id: String): BookmarkEntity?
 

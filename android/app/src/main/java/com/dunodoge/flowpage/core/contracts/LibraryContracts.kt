@@ -73,6 +73,29 @@ interface LibraryRepository {
     }
 
     /**
+     * Batch form of [locateBookmark] (§12.2 I17 perf). Resolves the current location for every URL in
+     * ONE pass so a 1000-item intake preview no longer issues ~900 per-item queries. Keys are the exact
+     * [NormalizedUrl] instances passed in; a URL with no matching bookmark (active or trashed) is absent
+     * from the map. Read-only, never mutates state.
+     *
+     * ADDITIVE source-compatible default: iterates [locateBookmark] so fakes/older implementers stay
+     * behaviourally identical; [com.dunodoge.flowpage.core.library.RoomLibraryRepository] overrides it
+     * with a single `WHERE url IN (...)` query (chunked) plus one folder preload.
+     */
+    suspend fun locateBookmarks(
+        urls: List<NormalizedUrl>,
+    ): AppResult<Map<NormalizedUrl, ExistingBookmarkLocation>> {
+        val located = LinkedHashMap<NormalizedUrl, ExistingBookmarkLocation>(urls.size)
+        for (url in urls) {
+            when (val one = locateBookmark(url.value)) {
+                is AppResult.Success -> one.value?.let { located[url] = it }
+                is AppResult.Failure -> return one
+            }
+        }
+        return AppResult.Success(located)
+    }
+
+    /**
      * Saves a new bookmark. Postcondition: on [AppResult.Success] the bookmark is committed and
      * observable; if an equivalent (same normalized URL) bookmark already exists it returns
      * [SaveBookmarkOutcome.Existing] with its location and creates nothing. Replaying the same
