@@ -33,11 +33,11 @@ import java.io.StringReader
  * Transfer performance acceptance for 1000 bookmarks + 25 folders + 30 tags (§12.4, matrix T29).
  *
  * Exercises the PRODUCTION import parsers and export writers over the shared [TransferDataset]:
- * - import preview: HTML (`HtmlBookmarkParser`) and JSON (`JsonBookmarkParser`) parse + `ImportPreviewBuilder`
- *   preview each <= 3000ms/run, with item / folder / tag counts matching the dataset;
+ * - import preview: HTML (`HtmlBookmarkParser`) and JSON (`JsonBookmarkParser`) **parse + `ImportPreviewBuilder.build`**
+ *   TIMED TOGETHER, each <= 3000ms/run, with item / folder / tag counts matching the dataset;
  * - export: `HtmlExportWriter` / `JsonExportWriter` each <= 5000ms/run;
- * - round trip: dataset -> export -> import -> export again is structurally identical (items, folder
- *   hierarchy, tag associations, no duplicates, no silent truncation) — diff reported;
+ * - round trip: dataset -> export -> import -> export again is structurally stable (p1<->p2 diff=0) AND
+ *   p1 is checked directly against the source dataset folder hierarchy + tag associations (fidelity);
  * - fault injection (§12.1 [FaultInjection]): a truncated JSON is Rejected outright (no partial import)
  *   and a failing SAF target / failing stream yields an explicit failure (no committed/partial write).
  *
@@ -53,13 +53,21 @@ class TransferPerfInstrumentedTest {
         val json = TransferDataset.renderJson()
 
         measure("warmup") {
-            parseHtml(html)
-            parseJson(json)
+            val h = parseHtml(html)
+            previewParsed(TransferFileFormat.HTML, h.folders, emptyList(), h.bookmarks)
+            val j = parseJson(json)
+            previewParsed(TransferFileFormat.JSON, j.folders, j.tags, j.bookmarks)
         }
         repeat(RUNS) { r ->
-            val htmlMs = measureMillis { parseHtml(html) }
-            val jsonMs = measureMillis { parseJson(json) }
-            Log.i(TAG, "PERF_T29 importPreview run=${r + 1} htmlMs=$htmlMs jsonMs=$jsonMs")
+            val htmlMs = measureMillis {
+                val h = parseHtml(html)
+                previewParsed(TransferFileFormat.HTML, h.folders, emptyList(), h.bookmarks)
+            }
+            val jsonMs = measureMillis {
+                val j = parseJson(json)
+                previewParsed(TransferFileFormat.JSON, j.folders, j.tags, j.bookmarks)
+            }
+            Log.i(TAG, "PERF_T29 importPreview(parse+build) run=${r + 1} htmlMs=$htmlMs jsonMs=$jsonMs")
             assertTrue("HTML import preview run ${r + 1} ${htmlMs}ms > 3000ms", htmlMs <= IMPORT_BUDGET_MS)
             assertTrue("JSON import preview run ${r + 1} ${jsonMs}ms > 3000ms", jsonMs <= IMPORT_BUDGET_MS)
         }
@@ -115,9 +123,23 @@ class TransferPerfInstrumentedTest {
         assertEquals(TransferDataset.FOLDERS, p1.folders.size)
         assertEquals(TransferDataset.TAGS, p1.tags.size)
 
+        // Fidelity to the SOURCE dataset (not just stability): p1's folder hierarchy and per-bookmark tag
+        // associations must equal the TransferDataset specs.
+        val tagNameById = TransferDataset.tagSpecs().associate { it.id to it.name }
+        val linksByBookmark = TransferDataset.linkSpecs().groupBy({ it.bookmarkId }, { it.tagId })
+        val sourceHierarchy = TransferDataset.folderSpecs().associate { it.id to it.parentId }
+        val sourceTagAssoc = TransferDataset.bookmarkSpecs().associate { bm ->
+            bm.url to (linksByBookmark[bm.id]?.mapNotNull { tagNameById[it] }?.toSet() ?: emptySet())
+        }
+        assertEquals("folder hierarchy matches source dataset", sourceHierarchy, hierarchyOf(p1.folders))
+        assertEquals("tag associations match source dataset", sourceTagAssoc, tagAssoc(p1.bookmarks))
+
         val rebuilt = exportSourceFrom(p1.folders, p1.tags, p1.bookmarks)
         val json2 = renderJson(rebuilt)
         val p2 = parseJson(json2)
+        assertEquals("re-import bookmarks count", TransferDataset.BOOKMARKS, p2.bookmarks.size)
+        assertEquals("re-import folders count", TransferDataset.FOLDERS, p2.folders.size)
+        assertEquals("re-import tags count", TransferDataset.TAGS, p2.tags.size)
 
         val urls1 = p1.bookmarks.map { it.rawUrl }
         val urls2 = p2.bookmarks.map { it.rawUrl }
