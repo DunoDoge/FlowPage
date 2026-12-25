@@ -11,6 +11,12 @@ import org.junit.Test
 class PerformanceDatasetTest {
 
     @Test
+    fun datasetIsVersioned() {
+        assertEquals("library-management-1000", PerformanceDataset.DATASET_ID)
+        assertEquals(1, PerformanceDataset.VERSION)
+    }
+
+    @Test
     fun fixedCountsMatchSpec() {
         assertEquals(PerformanceDataset.ACTIVE_BOOKMARKS, PerformanceDataset.activeBookmarks().size)
         assertEquals(PerformanceDataset.TRASHED_BOOKMARKS, PerformanceDataset.trashedBookmarks().size)

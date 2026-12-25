@@ -15,6 +15,10 @@ import java.util.Locale
  */
 object PerformanceDataset {
 
+    /** Stable dataset identity for the four-group performance fixtures (tasks §12.1). */
+    const val DATASET_ID = "library-management-1000"
+    const val VERSION = 1
+
     const val ACTIVE_BOOKMARKS = 1000
     const val TRASHED_BOOKMARKS = 40
     const val FOLDERS = 20
