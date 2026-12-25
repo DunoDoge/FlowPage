@@ -8,7 +8,10 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.dunodoge.flowpage.core.contracts.AppResult
 import com.dunodoge.flowpage.core.contracts.BookmarkDraft
-import com.dunodoge.flowpage.core.contracts.IntakeItem
+import com.dunodoge.flowpage.core.contracts.DraftStore
+import com.dunodoge.flowpage.core.contracts.IntakeDraft
+import com.dunodoge.flowpage.core.contracts.IntakeDraftStatus
+import com.dunodoge.flowpage.core.contracts.IntakeSource
 import com.dunodoge.flowpage.core.contracts.IntakeValidation
 import com.dunodoge.flowpage.core.contracts.LibraryQuery
 import com.dunodoge.flowpage.core.contracts.SaveBookmarkOutcome
@@ -19,9 +22,11 @@ import com.dunodoge.flowpage.core.database.FlowPageDatabase
 import com.dunodoge.flowpage.core.database.FolderEntity
 import com.dunodoge.flowpage.core.database.ROOT_PARENT_KEY
 import com.dunodoge.flowpage.core.database.TagEntity
+import com.dunodoge.flowpage.core.intake.IntakePreviewUseCase
 import com.dunodoge.flowpage.core.library.LibraryWriteCoordinator
 import com.dunodoge.flowpage.core.library.RoomLibraryRepository
 import com.dunodoge.flowpage.core.library.paging.RoomKeysetPageStore
+import com.dunodoge.flowpage.core.model.DraftId
 import com.dunodoge.flowpage.core.model.OperationId
 import com.dunodoge.flowpage.core.model.SortOrder
 import com.dunodoge.flowpage.core.model.WriterId
@@ -38,16 +43,13 @@ import org.junit.runner.RunWith
  * Device performance acceptance for the 1000-item intake + 1000-row library (§12.2, matrix I17 / L30).
  *
  * Runs against real Room/SQLite with the shared [PerformanceDataset] (management) and [IntakeDataset]
- * (intake) fixtures. Every timed sub-item is measured with `System.nanoTime` per run and logged as
+ * (intake) fixtures. The intake preview is measured through the REAL production
+ * [IntakePreviewUseCase] (which now resolves duplicates in one batched lookup), so the number reflects
+ * the shipped path. Every timed sub-item is measured with `System.nanoTime` per run and logged as
  * `PERF_I17` / `PERF_L30` / `PERF_PLAN` (one line per run, never averaged). Thresholds: intake preview
  * <= 2000ms/run with NEW+EXISTING+INVALID conserving 1000; filter/sort/search first screen
- * <= 1000ms/run. Also proves keyset paging has no duplicate/gap, save operation-id idempotency
- * (replay adds no row, no rev bump, and a duplicate URL dedups to Existing) and prints hot-query plans.
- *
- * The intake preview classification mirrors production `IntakePreviewUseCase` (per-item duplicate
- * lookup over the already-normalized URL). A single untimed warm-up pass precedes the measured runs —
- * it executes the same JIT/DB path so the reported runs reflect the steady-state a user hits on repeat
- * previews; the warm-up figure is still logged for transparency.
+ * <= 1000ms/run. Also proves keyset paging has no duplicate/gap, save operation-id idempotency and
+ * prints hot-query plans.
  */
 @RunWith(AndroidJUnit4::class)
 class IntakeLibraryPerfInstrumentedTest {
@@ -114,48 +116,30 @@ class IntakeLibraryPerfInstrumentedTest {
         }
     }
 
-    // I17 — 1000-item intake preview: each run <= 2s, NEW+EXISTING+INVALID conserves 1000.
+    // I17 — 1000-item intake preview via the real use case: each run <= 2s, NEW+EXISTING+INVALID=1000.
     @Test
     fun intakePreview1000Under2sAndConserves() = runBlocking<Unit> {
-        val items = IntakeDataset.intakeItems()
+        val draft = IntakeDraft(
+            draftId = DraftId("perf-preview"),
+            source = IntakeSource.BATCH,
+            items = IntakeDataset.intakeItems(),
+            createdAt = 0L,
+            status = IntakeDraftStatus.READY,
+        )
+        val useCase = IntakePreviewUseCase(InMemoryDraftStore(draft), repository)
         val expectedNew = IntakeDataset.NEW_ITEMS + IntakeDataset.IN_BATCH_DUPLICATE
 
-        val warm = classifyPreview(items)
+        val warm = runPreview(useCase, draft.draftId)
         Log.i(TAG_I17, warm.log("warmup"))
         assertConserved(warm, expectedNew)
 
         val runs = ArrayList<PreviewCounts>(RUNS)
         repeat(RUNS) { r ->
-            val counts = classifyPreview(items)
+            val counts = runPreview(useCase, draft.draftId)
             Log.i(TAG_I17, counts.log("run=${r + 1}"))
             assertConserved(counts, expectedNew)
             runs += counts
         }
-        // Diagnostic only (NOT the production path, NOT part of the acceptance number above): one bulk
-        // preload of the library URLs + O(n) membership shows the ceiling a batched de-dup could reach,
-        // to justify a future optimization. The acceptance verdict stays the per-item runs measured above.
-        val activeUrls = repository.observeBookmarks(LibraryQuery()).first().map { it.url.value }.toSet()
-        val batchedStart = System.nanoTime()
-        var bNew = 0
-        var bExisting = 0
-        var bInvalid = 0
-        for (item in items) {
-            if (item.validation != IntakeValidation.OK || item.normalizedUrl == null) {
-                bInvalid++
-            } else if (activeUrls.contains(item.normalizedUrl.value)) {
-                bExisting++
-            } else {
-                bNew++
-            }
-        }
-        val batchedMs = (System.nanoTime() - batchedStart) / 1_000_000
-        assertEquals(ITEMS, bNew + bExisting + bInvalid)
-        Log.i(
-            TAG_I17,
-            "PERF_I17 batched ms=$batchedMs new=$bNew existing=$bExisting invalid=$bInvalid " +
-                "(diagnostic, not production path)",
-        )
-
         runs.forEachIndexed { r, counts ->
             assertTrue(
                 "I17 run ${r + 1} took ${counts.elapsedMs}ms (>${PREVIEW_BUDGET_MS}ms)",
@@ -164,24 +148,23 @@ class IntakeLibraryPerfInstrumentedTest {
         }
     }
 
-    private suspend fun classifyPreview(items: List<IntakeItem>): PreviewCounts {
+    private suspend fun runPreview(useCase: IntakePreviewUseCase, draftId: DraftId): PreviewCounts {
+        val start = System.nanoTime()
+        val annotated = (useCase.preview(draftId) as AppResult.Success).value
+        val elapsedMs = (System.nanoTime() - start) / 1_000_000
         var newCount = 0
         var existingCount = 0
         var invalidCount = 0
-        var failedCount = 0
-        val start = System.nanoTime()
-        for (item in items) {
+        for (item in annotated.items) {
             if (item.validation != IntakeValidation.OK || item.normalizedUrl == null) {
                 invalidCount++
-                continue
-            }
-            when (val found = repository.findExistingBookmark(item.normalizedUrl.value)) {
-                is AppResult.Success -> if (found.value != null) existingCount++ else newCount++
-                is AppResult.Failure -> failedCount++
+            } else if (item.existingBookmarkId != null) {
+                existingCount++
+            } else {
+                newCount++
             }
         }
-        val elapsedMs = (System.nanoTime() - start) / 1_000_000
-        return PreviewCounts(elapsedMs, newCount, existingCount, invalidCount, failedCount)
+        return PreviewCounts(elapsedMs, newCount, existingCount, invalidCount, 0)
     }
 
     private fun assertConserved(counts: PreviewCounts, expectedNew: Int) {
@@ -322,6 +305,14 @@ class IntakeLibraryPerfInstrumentedTest {
         fun log(label: String): String =
             "PERF_I17 $label ms=$elapsedMs new=$newCount existing=$existingCount " +
                 "invalid=$invalidCount failed=$failedCount total=$total"
+    }
+
+    private class InMemoryDraftStore(private val draft: IntakeDraft) : DraftStore {
+        override suspend fun save(draft: IntakeDraft): AppResult<Unit> = AppResult.Success(Unit)
+
+        override suspend fun load(draftId: DraftId): AppResult<IntakeDraft?> = AppResult.Success(draft)
+
+        override suspend fun delete(draftId: DraftId): AppResult<Unit> = AppResult.Success(Unit)
     }
 
     private companion object {
