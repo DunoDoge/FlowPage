@@ -29,12 +29,17 @@ import org.junit.runner.RunWith
 /**
  * R26 reader scroll + reachability on the REAL reader block composables (§12.3).
  *
- * Renders the actual [ReaderBlock]s of the 1000-block [ReaderDataset] in a [LazyColumn] (the same
- * composables the reader uses) and drives a UiAutomator-independent Compose scroll with `gfxinfo`
- * frame capture (reset before, dump after). It asserts the LAST block (block 999, "Quote 0999") becomes
- * visible — proving every block is reachable — and reports per-run janky frames / 90th / 99th percentile.
+ * CALIBER NOTE: this is a **COMPONENT-LEVEL** test — [createComposeRule] hosts the actual
+ * [ReaderBlock]s of the 1000-block [ReaderDataset] in a [LazyColumn] (the same composables the reader
+ * uses), not the full app ReaderScreen; frame metrics are a **SINGLE run (run=1)**, not averaged.
  * Debug + swiftshader software-GPU frame times are recorded honestly (verdict may be FAIL; hardware
- * retest required) and never replaced by an estimate.
+ * retest required), never replaced by an estimate.
+ *
+ * Image visibility gating is NOT measured here: an in-viewport request-count test inside
+ * `createComposeRule` was attempted but cannot reach Compose idle with the continuous image/settings
+ * flows feeding each visible block (`ComposeNotIdleException`), so real LazyColumn viewport request
+ * counting is measured on a real device later. The image sub-item is therefore proven at the
+ * repository level (see [ReaderBlocksPerfInstrumentedTest.onlyVisibleImagesRequested]).
  */
 @RunWith(AndroidJUnit4::class)
 class ReaderScrollPerfInstrumentedTest {

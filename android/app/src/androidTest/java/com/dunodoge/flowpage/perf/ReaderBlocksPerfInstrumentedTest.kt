@@ -45,9 +45,13 @@ import java.security.MessageDigest
  * - R06 first screen: per-run time to parse + build the body/first-screen model budget <= 1000ms
  *   (DATA-LAYER PROXY — parse + body build, not a pixel first frame);
  * - R26 all blocks reachable: block index 999 is present/accessible and keys are the fixed order;
- * - only visible images request a load: a counting [ReaderImageLoader] behind the production
- *   [CoilImageRepository] proves loads are issued only for the currently "visible" image blocks and
- *   never for off-viewport ones.
+ * - REPOSITORY-LEVEL on-demand load proxy (R26 image sub-item): a counting [ReaderImageLoader] behind
+ *   the production [CoilImageRepository] shows loads fire only when a request is observed, zero loads
+ *   when the reading-image switch is off, and no duplicate URLs. The "visible set" here is a test-driven
+ *   window (blocks [0,20) then [20,40)) — a repository-level proxy, NOT the real LazyColumn viewport.
+ *   Real LazyColumn viewport request counting was attempted inside createComposeRule but cannot reach
+ *   Compose idle with the live image/settings flows (ComposeNotIdleException), so it is left to a real
+ *   device; this test does NOT claim "never off-viewport" for the app UI.
  *
  * Pixel first paint / scroll frame metrics are measured separately by [ReaderScrollPerfInstrumentedTest].
  */
@@ -112,7 +116,8 @@ class ReaderBlocksPerfInstrumentedTest {
         )
     }
 
-    // R26 — only currently-visible image blocks issue a load; off-viewport images never are requested.
+    // R26 — REPOSITORY-LEVEL on-demand load proxy: loads fire only for observed requests over a
+    // test-driven viewport window; the real LazyColumn viewport gating is in ReaderScrollPerfInstrumentedTest.
     @Test
     fun onlyVisibleImagesRequested() = runBlocking<Unit> {
         val document = ReaderDataset.document()
