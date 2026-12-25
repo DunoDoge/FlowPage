@@ -154,7 +154,7 @@ Android SDK 自带 `adb` / `emulator` / `perfetto` 下可运行。另保留底�
 | L30 | 1000 条筛选/排序/搜索首屏 ≤ 1s；滚动冻结 ≤ 500ms | library-management-1000 | 设备计时 + framestats | §10.2/§10.3/§10.4 表 | 首屏/分页**达标**（133/102/160、108/91/115、110/167/82ms；分页无重漏）；滚动冻结**未达标**（debug+软件 GPU p99 4950ms，需硬件复测，§10.4） |
 | R06 | 本地正文 1000 块首屏（数据层代理）≤ 1s | reader-blocks-1000 | 设备计时（parse+body） | §11.1 | **达标**（parse 204–301ms、body 3–12ms；数据层代理非像素首帧） |
 | R26 | 全块可达 + 仅可见图片请求 + 滚动冻结 ≤500ms | reader-blocks-1000 | 设备计时 + 请求计数 + framestats | §11.2–§11.4 | 全块可达**达标**；可见图片请求**达标（仓储级代理；真实视口请求计数未采集，留待真机）**；滚动冻结**未达标**（debug+软件 GPU p99 3450ms，需硬件复测） |
-| T29 | 1000 条导入预览 ≤ 3s；HTML/JSON 导出 ≤ 5s；关系与回退计数守恒 | transfer-bookmarks-1000 | 设备计时 + 往返 diff | §5 T29 行 / `transfer_perf_note.txt` | 未验收 |
+| T29 | 1000 条导入预览 ≤ 3s；HTML/JSON 导出 ≤ 5s；关系与回退计数守恒 | transfer-bookmarks-1000 | 设备计时 + 往返 diff | §12.1–§12.5 | **达标**（导入 html145–232/json76–100ms ≤3s；导出 html39–49/json442–563ms ≤5s；往返 diff=0；故障注入零写入/明确失败） |
 
 > 详细全文见 [design.md §2.2/§2.3/§2.4/§2.5](../../../openspec/changes/android-collection-reader/design.md)
 > 与 [tasks.md §12.1–§12.4](../../../openspec/changes/android-collection-reader/tasks.md)。
@@ -341,3 +341,56 @@ never off-viewport”。
 - Debug 门禁 `:app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleAndroidTest` → **BUILD SUCCESSFUL**；单测 779/0/0/0；lint **0 errors, 18 warnings**。
 - connected：`ReaderBlocksPerfInstrumentedTest` **4/4 通过**；`ReaderScrollPerfInstrumentedTest` **1/1 通过**（采集有效，滚动 verdict=FAIL 记入 §11.4）。
 - 原始 logcat：`build/perf_reader_data.txt`（PERF_R06/PERF_R26）、`build/perf_reader_scroll2.txt`（PERF_R26）。
+---
+
+## 12. §12.4 千条导入导出/往返性能实测（本次真机 connected 运行，矩阵 T29）
+
+> 环境同 §1：`Pixel Tablet`（emulator-5554）/ Android 16 / API 36 / **debug** / app-debug.apk sha256
+> `ce0b99…0693`；纯本地解析/导出，不依赖网络。
+> 数据：`TransferDataset` 1000 书签 + 25 文件夹（5 根 + 20 子）+ 30 标签 + 每书签 2 标签；HTML/JSON 由生产导出器渲染。
+> 设备测试 `com.dunodoge.flowpage.perf.TransferPerfInstrumentedTest`（真实 `HtmlBookmarkParser` / `JsonBookmarkParser` /
+> `ImportPreviewBuilder` / `HtmlExportWriter` / `JsonExportWriter`），逐次 `System.nanoTime`，不取平均。
+
+### 12.1 T29 导入预览（HTML/JSON 解析 + 预览，阈值 ≤3s/次）
+
+| run# | HTML(ms) | JSON(ms) | 阈值(ms) | 结果 |
+|---|---|---|---|---|
+| 1 | 232 | 100 | ≤3000 | ✅ 达标 |
+| 2 | 229 | 87 | ≤3000 | ✅ 达标 |
+| 3 | 145 | 76 | ≤3000 | ✅ 达标 |
+
+计数一致：HTML bookmarks=1000 / folders=25；JSON bookmarks=1000 / folders=25 / tags=30；`ImportPreview`
+total=1000 / new=1000 / folderCount=25（JSON tagCount=30）→ **导入预览达标**。
+
+### 12.2 T29 导出（HTML/JSON，阈值 ≤5s/次）
+
+| run# | HTML(ms) | JSON(ms) | 阈值(ms) | 结果 |
+|---|---|---|---|---|
+| 1 | 49 | 448 | ≤5000 | ✅ 达标 |
+| 2 | 39 | 563 | ≤5000 | ✅ 达标 |
+| 3 | 47 | 442 | ≤5000 | ✅ 达标 |
+
+HTML 输出 89380 字节 → **导出达标**。
+
+### 12.3 T29 全关系往返一致（往返 diff=0）
+
+dataset → JSON → 解析 → 再导出 → 再解析：bookmarks **1000→1000**、folders **25→25**、tags **30**；URL 集合相等、
+文件夹父子层级相等、每书签标签关联相等、无重复 URL、无静默截断 → **diff=0**。HTML 同样 URL 集合与层级往返一致 →
+**往返一致达标**。
+
+### 12.4 T29 内存/文件故障注入（不静默截断）
+
+- JSON 截断（`FaultInjection.truncate(json, 0.4)`）→ `JsonBookmarkParser` 返回 `Rejected(STRUCTURE_INVALID)`
+  （**零部分导入**，不静默截断）。
+- 垃圾 JSON → `Rejected`。
+- `FaultInjection.failingSafTarget().write(...)` → `AppResult.Failure`（**无提交写入**；SAF 原子目标不落盘）。
+- `FaultInjection.faultySource(TransferDataset, TRANSPORT_FAILURE)` 导出 → 显式抛错（**无静默成功/部分导出**）。
+
+→ **故障时零写入或明确失败，不静默截断**。备注：HTML 解析基于 Jsoup 宽松，严格截断拒绝以 JSON 严格路径取证；
+HTML 截断的部分解析属解析器已知宽松特性，导入提交按解析结果（不在此声称 HTML 严格拒绝截断）。
+
+### 12.5 门禁 / connected 真实结果
+
+- Debug 门禁 `:app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleAndroidTest` → **BUILD SUCCESSFUL**；单测 779/0/0/0；lint **0 errors, 18 warnings**。
+- connected：`TransferPerfInstrumentedTest` **4/4 通过**（导入预览 / 导出 / 往返 / 故障注入）。
+- 原始 logcat：`build/perf_transfer.txt`（PERF_T29）。
