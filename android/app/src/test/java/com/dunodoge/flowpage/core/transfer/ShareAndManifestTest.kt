@@ -75,4 +75,36 @@ class ShareAndManifestTest {
         assertTrue(ExportManifestInvariants.conserves(manifest))
         assertTrue(manifest.expectedVersions.isEmpty())
     }
+
+    @Test
+    fun defaultExportFileNamesUseBasicIsoDateAndFormatExtension() {
+        val utc = java.time.ZoneId.of("UTC")
+        // 2026-12-25T08:30:00Z -> 20261225
+        val instantMillis = java.time.Instant.parse("2026-12-25T08:30:00Z").toEpochMilli()
+        val htmlName = defaultExportFileName(TransferFileFormat.HTML, { instantMillis }, utc)
+        val jsonName = defaultExportFileName(TransferFileFormat.JSON, { instantMillis }, utc)
+
+        assertEquals("flowpage-bookmarks-20261225.html", htmlName)
+        assertEquals("flowpage-bookmarks-20261225.json", jsonName)
+        assertTrue(htmlName.matches(Regex("flowpage-bookmarks-\\d{8}\\.html")))
+        assertTrue(jsonName.matches(Regex("flowpage-bookmarks-\\d{8}\\.json")))
+    }
+
+    @Test
+    fun defaultExportFileNamesWithDefaultZoneMatchTodayWithoutMidnightFlake() {
+        // 默认时区走系统时区；读前后两次本地日期，前后一致才比对，消除跨午夜边界抖动。
+        val zone = java.time.ZoneId.systemDefault()
+        val beforeDate = java.time.Instant.ofEpochMilli(System.currentTimeMillis()).atZone(zone).toLocalDate()
+        val htmlName = defaultExportFileName(TransferFileFormat.HTML, { System.currentTimeMillis() })
+        val jsonName = defaultExportFileName(TransferFileFormat.JSON, { System.currentTimeMillis() })
+        val afterDate = java.time.Instant.ofEpochMilli(System.currentTimeMillis()).atZone(zone).toLocalDate()
+        val formatter = java.time.format.DateTimeFormatter.BASIC_ISO_DATE
+
+        assertTrue(htmlName.matches(Regex("flowpage-bookmarks-\\d{8}\\.html")))
+        assertTrue(jsonName.matches(Regex("flowpage-bookmarks-\\d{8}\\.json")))
+        if (beforeDate == afterDate) {
+            assertEquals("flowpage-bookmarks-${beforeDate.format(formatter)}.html", htmlName)
+            assertEquals("flowpage-bookmarks-${beforeDate.format(formatter)}.json", jsonName)
+        }
+    }
 }

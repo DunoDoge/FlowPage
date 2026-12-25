@@ -35,7 +35,21 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.UUID
+
+/** 生成带本地日期（BASIC_ISO_DATE，即 yyyyMMdd）的默认导出文件名；格式与后缀均由 [TransferFileFormat] 决定。 */
+internal fun defaultExportFileName(
+    format: TransferFileFormat,
+    clock: () -> Long,
+    zone: ZoneId = ZoneId.systemDefault(),
+): String {
+    val date = Instant.ofEpochMilli(clock()).atZone(zone).toLocalDate().format(DateTimeFormatter.BASIC_ISO_DATE)
+    val extension = if (format == TransferFileFormat.HTML) "html" else "json"
+    return "flowpage-bookmarks-$date.$extension"
+}
 
 /**
  * Default [TransferUseCases] over the SAF gateway + format parsers + import commit coordinator
@@ -172,7 +186,7 @@ class DefaultTransferUseCases(
                         rootFallbackCount = rootFallbackCount,
                         expectedVersions = versions,
                         rangeGeneration = request.rangeGeneration,
-                        defaultFileName = defaultExportFileName(request.format),
+                        defaultFileName = defaultExportFileName(request.format, clock),
                     ),
                 )
             } catch (cancelled: CancellationException) {
@@ -276,15 +290,6 @@ class DefaultTransferUseCases(
             stats.folderCount == manifest.folderCount &&
             stats.tagCount == manifest.tagCount &&
             stats.rootFallbackCount == manifest.rootFallbackCount
-
-    private fun defaultExportFileName(format: TransferFileFormat): String {
-        val date = java.time.Instant.ofEpochMilli(clock())
-            .atZone(java.time.ZoneId.systemDefault())
-            .toLocalDate()
-            .format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE)
-        val extension = if (format == TransferFileFormat.HTML) "html" else "json"
-        return "flowpage-bookmarks-$date.$extension"
-    }
 
     /** All file IO (read the bounded private copy) runs on [Dispatchers.IO]; parsing is CPU-bound. */
     private suspend fun readAndParse(input: ImportInput): ParseOutcome = withContext(Dispatchers.IO) {

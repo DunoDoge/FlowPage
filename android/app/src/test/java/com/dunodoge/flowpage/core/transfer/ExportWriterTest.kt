@@ -136,4 +136,70 @@ class ExportWriterTest {
     fun formatEnumHasBothExports() {
         assertEquals(setOf(TransferFileFormat.HTML, TransferFileFormat.JSON), TransferFileFormat.values().toSet())
     }
+
+    @Test
+    fun htmlExportDropsToolbarAndUnfiledMarkerAttributesButKeepsFoldersAndMembers() {
+        val inputHtml = """
+            <!DOCTYPE NETSCAPE-Bookmark-file-1>
+            <META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">
+            <TITLE>Bookmarks</TITLE>
+            <H1>Bookmarks</H1>
+            <DL><p>
+                <DT><H3 PERSONAL_TOOLBAR_FOLDER="true">工具栏目录</H3>
+                <DL><p>
+                    <DT><A HREF="https://example.com/tool">工具目录成员</A>
+                </DL><p>
+                <DT><H3 UNFILED_BOOKMARKS_FOLDER="true">未归组目录</H3>
+                <DL><p>
+                    <DT><A HREF="https://example.com/unfiled">未归组目录成员</A>
+                </DL><p>
+            </DL><p>
+        """.trimIndent()
+
+        val parsed = HtmlBookmarkParser.parse(inputHtml) as HtmlParseOutcome.Parsed
+        // 正控：解析器确实识别并计数了 2 个顶层语义标记，且保留了两个普通文件夹与各自成员。
+        assertEquals(2, parsed.ignoredSemanticMarkerCount)
+        assertEquals(setOf("工具栏目录", "未归组目录"), parsed.folders.map { it.name }.toSet())
+        assertEquals(2, parsed.bookmarks.size)
+        assertTrue(parsed.bookmarks.all { it.folderExternalId != null })
+
+        val exportFolders = parsed.folders.map { ExportFolder(id = it.externalId, parentId = it.parentExternalId, name = it.name) }
+        val exportBookmarks = parsed.bookmarks.map { item ->
+            ExportBookmark(
+                id = item.itemKey,
+                url = item.rawUrl,
+                title = item.title,
+                folderId = item.folderExternalId,
+                summary = null,
+                note = null,
+                read = false,
+                starred = false,
+                archived = false,
+                createdAt = item.createdAt,
+                rev = 1,
+                modifiedAt = item.createdAt,
+                writerId = "w",
+            )
+        }
+        val (exportedHtml, stats) = kotlinx.coroutines.runBlocking {
+            runWriter(HtmlExportWriter(FakeSource(exportFolders, emptyList(), emptyList(), exportBookmarks)))
+        }
+
+        assertEquals(2, stats.folderCount)
+        assertEquals(2, stats.bookmarkCount)
+        assertFalse(exportedHtml.contains("PERSONAL_TOOLBAR_FOLDER", ignoreCase = true))
+        assertFalse(exportedHtml.contains("UNFILED_BOOKMARKS_FOLDER", ignoreCase = true))
+        assertTrue(exportedHtml.contains("工具栏目录"))
+        assertTrue(exportedHtml.contains("未归组目录"))
+
+        val reparsed = HtmlBookmarkParser.parse(exportedHtml) as HtmlParseOutcome.Parsed
+        assertEquals(setOf("工具栏目录", "未归组目录"), reparsed.folders.map { it.name }.toSet())
+        assertEquals(0, reparsed.ignoredSemanticMarkerCount)
+        assertEquals(2, reparsed.bookmarks.size)
+        val folderNameByExt = reparsed.folders.associate { it.externalId to it.name }
+        val toolRow = reparsed.bookmarks.first { it.rawUrl == "https://example.com/tool" }
+        val unfiledRow = reparsed.bookmarks.first { it.rawUrl == "https://example.com/unfiled" }
+        assertEquals("工具栏目录", folderNameByExt[toolRow.folderExternalId])
+        assertEquals("未归组目录", folderNameByExt[unfiledRow.folderExternalId])
+    }
 }

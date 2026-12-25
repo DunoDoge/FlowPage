@@ -12,8 +12,11 @@ import java.io.OutputStreamWriter
  * secrets, reading positions, diagnostics or local settings.
  *
  * The [JsonTextWriter] is a small platform-neutral streaming writer (proper string escaping) so the SAME
- * code runs in production and is unit-testable on the JVM; a full JSON round-trip is also asserted in the
- * instrumented suite on a real device.
+ * code runs in production and is unit-testable on the JVM.
+ *
+ * JSON 导出 → 真实 JsonBookmarkParser 解析 → 真实导入落库的全链路往返由测试类
+ * `com.dunodoge.flowpage.core.transfer.JsonExportRoundTripInstrumentedTest` 的
+ * `jsonExportParseAndImportRoundTripPreservesTreeNoteStateAndTags` 方法覆盖（设备实测结论以 connected 运行结果为准）。
  */
 class JsonExportWriter(private val source: ExportDataSource) : ExportWriter {
 
