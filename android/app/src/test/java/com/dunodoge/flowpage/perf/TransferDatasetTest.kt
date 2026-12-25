@@ -1,7 +1,14 @@
 package com.dunodoge.flowpage.perf
 
+import com.dunodoge.flowpage.core.transfer.ExportBookmark
+import com.dunodoge.flowpage.core.transfer.ExportDataSource
+import com.dunodoge.flowpage.core.transfer.ExportFolder
+import com.dunodoge.flowpage.core.transfer.ExportLink
+import com.dunodoge.flowpage.core.transfer.ExportTag
 import com.dunodoge.flowpage.core.transfer.HtmlBookmarkParser
+import com.dunodoge.flowpage.core.transfer.HtmlExportWriter
 import com.dunodoge.flowpage.core.transfer.HtmlParseOutcome
+import com.dunodoge.flowpage.core.transfer.JsonExportWriter
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.int
@@ -11,6 +18,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayOutputStream
 
 /**
  * §12.1 transfer dataset contract: fixed counts, deterministic regeneration, unique ids/URLs, complete
@@ -73,8 +81,15 @@ class TransferDatasetTest {
 
     @Test
     fun renderingsAreDeterministic() = runBlocking {
-        assertEquals(TransferDataset.renderHtml(), TransferDataset.renderHtml())
-        assertEquals(TransferDataset.renderJson(), TransferDataset.renderJson())
+        // Determinism premise: every value derives only from the row index + a fixed base time and the
+        // writers are pure, so no clock/random can leak in. Guard it structurally by rendering through
+        // TWO independent source+writer instances and requiring byte-identical output — this catches an
+        // accidental same-instance/idempotency illusion better than comparing one singleton to itself.
+        assertEquals(renderHtmlWith(freshSource()), renderHtmlWith(freshSource()))
+        assertEquals(renderJsonWith(freshSource()), renderJsonWith(freshSource()))
+        // The shared singleton must render identically to a freshly built equivalent source.
+        assertEquals(TransferDataset.renderHtml(), renderHtmlWith(freshSource()))
+        assertEquals(TransferDataset.renderJson(), renderJsonWith(freshSource()))
     }
 
     @Test
@@ -121,5 +136,29 @@ class TransferDatasetTest {
                 assertTrue("must not leak $forbidden", !text.contains(forbidden, ignoreCase = true))
             }
         }
+    }
+
+    private fun freshSource(): ExportDataSource = object : ExportDataSource {
+        override suspend fun folders(): List<ExportFolder> = TransferDataset.folderSpecs()
+
+        override suspend fun tags(): List<ExportTag> = TransferDataset.tagSpecs()
+
+        override suspend fun links(): List<ExportLink> = TransferDataset.linkSpecs()
+
+        override suspend fun scanBookmarks(includeTrash: Boolean, onBookmark: (ExportBookmark) -> Unit) {
+            TransferDataset.bookmarkSpecs().forEach(onBookmark)
+        }
+    }
+
+    private suspend fun renderHtmlWith(source: ExportDataSource): String {
+        val out = ByteArrayOutputStream()
+        HtmlExportWriter(source).writeTo(out, includeTrash = false)
+        return out.toString("UTF-8")
+    }
+
+    private suspend fun renderJsonWith(source: ExportDataSource): String {
+        val out = ByteArrayOutputStream()
+        JsonExportWriter(source).writeTo(out, includeTrash = false)
+        return out.toString("UTF-8")
     }
 }
