@@ -35,7 +35,7 @@
 
 ## 3. 缓存清理保护边界（8.2）
 
-`LocalDataMaintenance.clearCache()` 按 allowlist 清理可重建缓存与临时文件，并返回移除数量。现行 §11.3 起只清理 `cacheDir/reader_images` 下的可重建阅读图片、`cacheDir` 直属的 `flowpage-export-*` 导出临时文件，以及快照目录内的 `*.tmp-`/`*.tmp` 临时文件；正式快照 `<id>.txt`（含无元数据的孤儿 `.txt`）一律保留，孤儿正式快照清理由 `reconcileOrphans()` 负责。明确保留收藏、标签与关系、快照正文与元数据、阅读位置、设备设置、outbox 与墓碑不变：
+`LocalDataMaintenance.clearCache()` 按 allowlist 清理可重建缓存与临时文件，并返回移除数量。现行 §11.3 起只清理 `cacheDir/reader_images` 下的可重建阅读图片、`cacheDir` 直属的 `flowpage-export-*` 导出临时文件，以及快照目录内文件名含 `.tmp-` 或以 `.tmp` 结尾的临时文件；正式快照 `<id>.txt`（含无元数据的孤儿 `.txt`）一律保留，孤儿正式快照清理由 `reconcileOrphans()` 负责。明确保留收藏、标签与关系、快照正文与元数据、阅读位置、设备设置、outbox 与墓碑不变：
 
 | 数据类别 | 清缓存后 |
 |---|---|
@@ -57,7 +57,7 @@
 `SettingsRoute/ViewModel/Screen`：
 - 显示/排序/阅读设置经 `SettingsRepository` 单写者持久化（沿用既有实现）。
 - 新增「快照问题」分区：列出状态为 MISSING/CORRUPT 的书签（标题/URL + 「缺失/损坏」），提供「重新检查快照」入口（`recheckSnapshot` 重新打开快照并刷新状态；实际正文重抓属后续阅读/网络能力，本次不扩展）。
-- 新增「清理缓存」按钮 + 确认对话框，说明只清理孤儿/临时文件、保留用户数据。
+- 缓存清理已迁至「本地数据管理（清缓存 / 清空全部）」数据控制页（§11.7，单一入口），清缓存仅删 allowlist 可重建图片与临时文件、保留用户数据（见第 3 节）。
 - `FeatureDependencies.localData` 可选：为 null（纯 UI/内存测试）时隐藏快照/维护入口。
 
 ## 6. 故障矩阵（8.4）
@@ -68,7 +68,7 @@
 | 快照文件缺失 | `open` 返回 `SNAPSHOT_MISSING` 并标记 MISSING | `SnapshotStoreInstrumentedTest.missingSnapshotIsSNAPSHOT_MISSING` |
 | 文件孤儿（无元数据） | `reconcileOrphans` 删除孤儿与 `*.tmp-*`，保留有元数据的文件 | `SnapshotStoreInstrumentedTest.reconcileRemovesOrphansKeepsReferenced` |
 | 数据库缺引用（书签在、快照缺失） | 快照缺失只标记可重新获取，书签仍可见；写快照不改书签 | `SnapshotStoreInstrumentedTest.writeDoesNotTouchBookmarkMetadata` / `.missingSnapshotIsSNAPSHOT_MISSING` |
-| 缓存清理 | 只删孤儿/临时文件，保留收藏/设置/快照/位置/墓碑 | `LocalDataMaintenanceInstrumentedTest.clearCacheRemovesOnlyMediaAndTempPreservingUserData` |
+| 缓存清理 | 只删 allowlist 可重建图片与临时文件，保留收藏/关系/快照正文/设置/位置/outbox/墓碑 | `LocalDataMaintenanceInstrumentedTest.clearCacheRemovesOnlyMediaAndTempPreservingUserData` |
 | 彻底删除 | 删除书签+元数据+位置+快照文件，写墓碑与 journal(DONE) | `LocalDataMaintenanceInstrumentedTest.purgeDeletesSnapshotFilePositionAndMetaWithJournalDone` |
 | 中断后补偿 | journal(PENDING) 经 `reconcilePurgeJournal` 删残留文件并置 DONE | `LocalDataMaintenanceInstrumentedTest.purgeJournalCompensationCleansLeftoverFile` |
 | 阅读位置 | 有效位置持久化可读；无效/空白回可读起点 | `LocalDataMaintenanceInstrumentedTest.readingPositionPersistsAndInvalidFallsBack` |
