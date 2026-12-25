@@ -501,41 +501,99 @@ tasks.register("verifyReleaseFeatureGating") {
         val problems = mutableListOf<String>()
         val buildText = project.file("build.gradle.kts").readText()
         val known = setOf("INTAKE", "LIBRARY", "READER", "TRANSFER")
-        fun releasedTokens(buildType: String): Set<String> {
-            val idx = buildText.indexOf("$buildType {")
-            if (idx < 0) return emptySet()
-            val seg = buildText.substring(idx, minOf(buildText.length, idx + 2000))
-            val m = Regex("(INTAKE|LIBRARY|READER|TRANSFER)(?:,(?:INTAKE|LIBRARY|READER|TRANSFER))*").find(seg)
-                ?: return emptySet()
-            return m.value.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+
+        fun stripComments(text: String): String = text
+            .replace(Regex("/\\*.*?\\*/", RegexOption.DOT_MATCHES_ALL), "")
+            .replace(Regex("//[^\\n]*"), "")
+
+        // Brace-balanced extraction of a buildType block (skips string literals + // line comments) so the
+        // window is not a fixed char count. Robust to comment/shape changes.
+        fun blockOf(text: String, marker: String): String {
+            val start = text.indexOf(marker)
+            if (start < 0) return ""
+            val open = text.indexOf('{', start)
+            if (open < 0) return ""
+            var depth = 0
+            var i = open
+            val sb = StringBuilder()
+            while (i < text.length) {
+                val c = text[i]
+                if (c == '"') {
+                    sb.append(c)
+                    i++
+                    while (i < text.length) {
+                        val d = text[i]
+                        sb.append(d)
+                        if (d == '"' && text[i - 1] != '\\') { i++; break }
+                        i++
+                    }
+                    continue
+                }
+                if (c == '/' && i + 1 < text.length && text[i + 1] == '/') {
+                    while (i < text.length && text[i] != '\n') { sb.append(text[i]); i++ }
+                    continue
+                }
+                if (c == '{') depth++
+                if (c == '}') {
+                    depth--
+                    sb.append(c)
+                    i++
+                    if (depth == 0) break
+                    continue
+                }
+                sb.append(c)
+                i++
+            }
+            return sb.toString()
         }
+
+        // Raw CSV from the buildConfigField value: keep letters + commas only (drops quotes/backslashes,
+        // `String`, parentheses), then normalize (trim + uppercase) and compare to [known]. An unknown token
+        // is NOT silently dropped — the caller fails on it.
+        fun releasedTokens(buildType: String): Set<String> {
+            val blk = stripComments(blockOf(buildText, "$buildType {"))
+            val line = blk.lineSequence().firstOrNull { it.contains("RELEASED_FEATURE_GROUPS") } ?: return emptySet()
+            val raw = line.substringAfter("RELEASED_FEATURE_GROUPS").filter { it.isLetter() || it == ',' }
+            return raw.split(",").map { it.trim().uppercase() }.filter { it.isNotEmpty() }.toSet()
+        }
+
         val release = releasedTokens("release")
         val debug = releasedTokens("debug")
         if (release.isEmpty()) problems += "release RELEASED_FEATURE_GROUPS is empty"
         val unknown = release - known
-        if (unknown.isNotEmpty()) problems += "release releases unknown group tokens: $unknown"
+        if (unknown.isNotEmpty()) problems += "release releases unknown group tokens: $unknown (known=$known)"
         if (!debug.containsAll(release)) problems += "debug groups $debug must be a superset of release $release"
 
-        // Rollback keeps schema + user data: no destructive-migration fallback anywhere in main.
+        // Rollback keeps schema + user data: no destructive-migration fallback anywhere in main (comments
+        // stripped first so a mention in a comment never false-positives).
         val mainSrc = project.file("src/main/java")
         mainSrc.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { f ->
-            if (f.readText().contains("fallbackToDestructiveMigration")) {
+            if (stripComments(f.readText()).contains("fallbackToDestructiveMigration")) {
                 problems += "destructive-migration fallback in ${f.path} — rollback must preserve schema/data"
             }
         }
 
-        // No placeholder / debug entry tokens in the release entry sources.
+        // No placeholder / debug entry tokens across the four groups' entry sources (comments stripped).
         val entrySources = listOf(
             "src/main/java/com/dunodoge/flowpage/feature/shell/FlowPageApp.kt",
             "src/main/java/com/dunodoge/flowpage/feature/shell/FeatureDependencies.kt",
+            "src/main/java/com/dunodoge/flowpage/feature/shell/FeatureGroup.kt",
+            "src/main/java/com/dunodoge/flowpage/app/AppContainer.kt",
+            "src/main/java/com/dunodoge/flowpage/app/MainActivity.kt",
+            "src/main/java/com/dunodoge/flowpage/feature/intake/IntakeScreen.kt",
+            "src/main/java/com/dunodoge/flowpage/feature/collection/CollectionScreen.kt",
+            "src/main/java/com/dunodoge/flowpage/feature/reader/ReaderScreen.kt",
+            "src/main/java/com/dunodoge/flowpage/feature/settings/SettingsScreen.kt",
+            "src/main/java/com/dunodoge/flowpage/feature/transfer/ImportScreen.kt",
+            "src/main/java/com/dunodoge/flowpage/feature/transfer/ExportScreen.kt",
         )
-        val placeholderTokens = listOf("coming soon", "占位", "PLACEHOLDER", "TODO(")
+        val placeholderTokens = listOf(
+            "coming soon", "敬请期待", "占位", "PLACEHOLDER", "TODO(", "not implemented", "未实现",
+        )
         entrySources.forEach { rel ->
             val f = project.file(rel)
             if (!f.exists()) return@forEach
-            val code = f.readText()
-                .replace(Regex("/\\*.*?\\*/", RegexOption.DOT_MATCHES_ALL), "")
-                .replace(Regex("//[^\\n]*"), "")
+            val code = stripComments(f.readText())
             placeholderTokens.forEach { tok ->
                 if (code.contains(tok, ignoreCase = true)) problems += "placeholder token '$tok' in $rel"
             }
@@ -545,8 +603,8 @@ tasks.register("verifyReleaseFeatureGating") {
             throw GradleException("verifyReleaseFeatureGating FAILED:\n - " + problems.joinToString("\n - "))
         }
         println(
-            "verifyReleaseFeatureGating PASSED — release groups=$release (debug superset=$debug), " +
-                "no destructive fallback, no placeholder entries.",
+            "verifyReleaseFeatureGating PASSED — release=$release (debug superset=$debug), " +
+                "no destructive fallback, no placeholder tokens.",
         )
     }
 }
