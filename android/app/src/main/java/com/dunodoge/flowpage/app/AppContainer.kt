@@ -389,6 +389,7 @@ class AppContainer(application: Application) {
             libraryRepository = libraryRepository,
             settingsRepository = settingsRepository,
             localData = localData,
+            localDataWiper = localDataWiper,
             syncEngine = syncEngine,
             syncConnectionStore = syncConnectionStore,
             intakeUseCases = intakeUseCases,

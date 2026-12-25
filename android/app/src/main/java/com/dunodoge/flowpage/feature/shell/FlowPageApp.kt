@@ -42,6 +42,7 @@ import com.dunodoge.flowpage.core.model.LocalSettings
 import com.dunodoge.flowpage.core.ui.theme.AppTheme
 import com.dunodoge.flowpage.core.ui.theme.FlowPageTheme
 import com.dunodoge.flowpage.feature.collection.CollectionRoute
+import com.dunodoge.flowpage.feature.data.DataControlRoute
 import com.dunodoge.flowpage.feature.intake.IntakeLaunch
 import com.dunodoge.flowpage.feature.intake.IntakeRoute
 import com.dunodoge.flowpage.feature.transfer.ImportLaunch
@@ -58,6 +59,9 @@ object Routes {
     const val SYNC = "sync"
     const val SETTINGS = "settings"
     const val INTAKE = "intake"
+
+    /** Data-control sub-page (task 11.7): cache clean + full local-data wipe, reached from Settings. */
+    const val DATA_CONTROL = "data_control"
 
 
     /** Reader destination pattern; use [reader] to build a concrete route for one bookmark. */
@@ -210,6 +214,13 @@ fun FlowPageApp(
                         dependencies = dependencies,
                         initialImport = pendingImport,
                         onImportConsumed = { pendingImport = null },
+                        onOpenDataControl = { navController.navigate(Routes.DATA_CONTROL) },
+                    )
+                }
+                composable(Routes.DATA_CONTROL) {
+                    DataControlRoute(
+                        dependencies = dependencies,
+                        onBack = { navController.popBackStack() },
                     )
                 }
                 composable(

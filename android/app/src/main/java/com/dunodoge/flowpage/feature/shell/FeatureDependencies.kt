@@ -11,6 +11,7 @@ import com.dunodoge.flowpage.core.media.MediaSessionController
 import com.dunodoge.flowpage.core.media.SchemeLauncher
 import com.dunodoge.flowpage.core.contracts.IntakeUseCases
 import com.dunodoge.flowpage.core.contracts.LibraryRepository
+import com.dunodoge.flowpage.core.contracts.LocalDataWiper
 import com.dunodoge.flowpage.core.contracts.OrganizerRepository
 import com.dunodoge.flowpage.core.contracts.ReaderRepository
 import com.dunodoge.flowpage.core.contracts.SettingsRepository
@@ -46,6 +47,11 @@ class FeatureDependencies(
     val connectivity: MutableConnectivitySource,
     val permissionGateway: PermissionGateway,
     val localData: LocalDataModule? = null,
+    /**
+     * Full local-data wipe use case (task 11.7 / §11.4). Null in in-memory UI tests where the data-control
+     * page hides the "clear all" entry entirely (no placeholder); production supplies the assembled wiper.
+     */
+    val localDataWiper: LocalDataWiper? = null,
     /**
      * Persisted sync-connection registry used by the sync-setup surface (task 9.2/9.3/9.4). Null in
      * in-memory UI tests where the settings page hides the setup section; the production composition
@@ -146,6 +152,7 @@ class FeatureDependencies(
             settingsRepository: SettingsRepository,
             syncEngine: SyncEngine,
             localData: LocalDataModule? = null,
+            localDataWiper: LocalDataWiper? = null,
             syncConnectionStore: SyncConnectionStore? = null,
             intakeUseCases: IntakeUseCases? = null,
             intakePreviewUseCase: IntakePreviewUseCase? = null,
@@ -173,6 +180,7 @@ class FeatureDependencies(
             connectivity = MutableConnectivitySource(Connectivity.ONLINE),
             permissionGateway = PermissionGateway.foundation(),
             localData = localData,
+            localDataWiper = localDataWiper,
             syncConnectionStore = syncConnectionStore,
             intakeUseCases = intakeUseCases,
             intakePreviewUseCase = intakePreviewUseCase,

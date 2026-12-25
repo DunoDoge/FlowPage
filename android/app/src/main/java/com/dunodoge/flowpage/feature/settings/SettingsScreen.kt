@@ -64,6 +64,7 @@ fun SettingsRoute(
     dependencies: FeatureDependencies,
     initialImport: ImportLaunch? = null,
     onImportConsumed: () -> Unit = {},
+    onOpenDataControl: (() -> Unit)? = null,
 ) {
     val viewModel: SettingsViewModel = viewModel(
         factory = viewModelFactory {
@@ -130,6 +131,7 @@ fun SettingsRoute(
             exportSession += 1
             showExportSheet = true
         },
+        onOpenDataControl = onOpenDataControl,
     )
 
     if (showImportSheet) {
@@ -166,6 +168,7 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
     onOpenImport: (() -> Unit)? = null,
     onOpenExport: (() -> Unit)? = null,
+    onOpenDataControl: (() -> Unit)? = null,
     connectionConfigs: List<ConnectionSyncConfig> = emptyList(),
     onIncreaseFontScale: () -> Unit = {},
     onDecreaseFontScale: () -> Unit = {},
@@ -338,6 +341,19 @@ fun SettingsScreen(
             snapshotIssues.forEach { issue ->
                 SnapshotIssueRow(issue = issue, onRecheck = { onRecheckSnapshot(issue.bookmarkId) })
             }
+        }
+
+        if (onOpenDataControl != null) {
+            AppPrimaryButton(
+                onClick = onOpenDataControl,
+                text = "本地数据管理（清缓存 / 清空全部）",
+                modifier = Modifier.testTag("settings_data_control_entry"),
+            )
+            Text(
+                text = "分开处理：清缓存只删可重建图片与临时文件；清空全部本机数据不可恢复且远端默认不删除。",
+                style = AppTheme.typography.labelSmall,
+                color = AppTheme.colors.contentMuted,
+            )
         }
 
         Button(onClick = { showClearCacheConfirm = true }) {
