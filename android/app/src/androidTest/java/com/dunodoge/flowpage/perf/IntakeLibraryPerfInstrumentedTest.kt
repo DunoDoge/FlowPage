@@ -175,7 +175,9 @@ class IntakeLibraryPerfInstrumentedTest {
         assertEquals("I17 preview FAILED", 0, counts.failedCount)
     }
 
-    // L30 — filter / sort / search first screen: each run <= 1s.
+    // L30 — filter / sort / search first screen: each run <= 1s. DATA-LAYER PROXY: this times
+    // `repository.observeBookmarks(query).first()` on the in-memory Room DB (query + projection), NOT a
+    // pixel first frame — no Compose measure/layout/draw is measured here.
     @Test
     fun managementFirstScreenUnder1s() = runBlocking {
         val queries = listOf(

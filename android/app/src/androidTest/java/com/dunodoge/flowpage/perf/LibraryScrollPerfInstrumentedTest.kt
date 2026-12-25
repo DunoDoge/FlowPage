@@ -2,6 +2,7 @@ package com.dunodoge.flowpage.perf
 
 import android.app.Instrumentation
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import androidx.room.withTransaction
@@ -9,6 +10,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import com.dunodoge.flowpage.app.FlowPageApplication
+import com.dunodoge.flowpage.core.contracts.LibraryQuery
 import com.dunodoge.flowpage.core.database.BookmarkEntity
 import com.dunodoge.flowpage.core.database.BookmarkTagEntity
 import com.dunodoge.flowpage.core.database.FlowPageDatabase
@@ -16,18 +18,25 @@ import com.dunodoge.flowpage.core.database.FolderEntity
 import com.dunodoge.flowpage.core.database.ROOT_PARENT_KEY
 import com.dunodoge.flowpage.core.database.TagEntity
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * L30 scroll-freeze measurement on the REAL running app (§12.2). Seeds 1000 rows into the app's own
- * persistent Room database via [FlowPageApplication.container], launches the real list, drives a
- * UiAutomator scroll, and captures `dumpsys gfxinfo` frame stats (reset before, dump after) — reporting
- * janky frames and the 90th/99th percentile frame time per run. No empty-library reading is used as a
- * pass; if the list cannot render 1000 rows a `total frames rendered > 0` assertion fails loudly.
+ * L30 scroll-freeze measurement on the REAL running app (§12.2).
+ *
+ * ⚠ DESTRUCTIVE: this test CLEARS then re-seeds the app's OWN persistent Room database (so the real
+ * list renders exactly 1000 rows) and must therefore run ONLY on a clean debug build + dedicated test
+ * emulator/device. It aborts unless the app is debuggable (guards against a release/production install).
+ *
+ * Flow: seed 1000 rows via [FlowPageApplication.container] → assert the app's own read path exposes all
+ * 1000 and a known seed row → launch the real list → UiAutomator scroll → `dumpsys gfxinfo` frame stats
+ * (reset before, dump after). A `total frames rendered > 0` plus "known seed row visible" assertion
+ * makes an empty library unable to pass.
  */
 @RunWith(AndroidJUnit4::class)
 class LibraryScrollPerfInstrumentedTest {
@@ -36,10 +45,33 @@ class LibraryScrollPerfInstrumentedTest {
     fun libraryScrollFrameMetrics() {
         val instr = InstrumentationRegistry.getInstrumentation()
         val app = instr.targetContext.applicationContext as FlowPageApplication
-        val database = app.container.localData.database
+        val debuggable = (app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        assertTrue(
+            "this test WIPES the app's real Room DB; run only on a clean debug/test build+device",
+            debuggable,
+        )
 
-        runBlocking { seedRealDatabase(database) }
-        Log.i(TAG, "PERF_SCROLL seeded=${PerformanceDataset.ACTIVE_BOOKMARKS}")
+        val database = app.container.localData.database
+        val knownSeed = PerformanceDataset.activeBookmarks().first()
+
+        runBlocking {
+            seedRealDatabase(database)
+            // Prove the seeded 1000 rows (incl. a known fixed row) are actually visible through the app's
+            // OWN read path — not just that the process drew some frames.
+            val rows = app.container.libraryRepository.observeBookmarks(LibraryQuery()).first()
+            assertEquals(
+                "seeded list must expose the full 1000 rows (non-empty library)",
+                PerformanceDataset.ACTIVE_BOOKMARKS,
+                rows.size,
+            )
+            val visible = rows.firstOrNull { it.id.value == knownSeed.id }
+            assertEquals(
+                "known seed row ${knownSeed.id} / '${knownSeed.title}' must be visible after injection",
+                knownSeed.title,
+                visible?.title,
+            )
+        }
+        Log.i(TAG, "PERF_SCROLL seeded=${PerformanceDataset.ACTIVE_BOOKMARKS} knownRow=${knownSeed.id}")
 
         val launch = checkNotNull(app.packageManager.getLaunchIntentForPackage(app.packageName)) {
             "no launch intent for ${app.packageName}"
