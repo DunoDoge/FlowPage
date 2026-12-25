@@ -192,3 +192,10 @@ applicationId、版本号均为固定值，不填假定占位；发布门禁会�
 （`FeatureDependencies` null 依赖、无占位）+ release 无 fake（`verifyReleaseNoDebugArtifacts`）+ 回滚保留数据
 （无 destructive fallback，`verifyReleaseFeatureGating`）。本批实际放行四组（均列于 `RELEASED_FEATURE_GROUPS`，因各组核心验收为 C）；
 若某组验收未过，从 release 列表移除即可隐藏其入口（N）。
+> **LIBRARY 回滚口径**：主列表（笺流 Home 的只读书签流）由基础壳数据源 `libraryRepository` 承载，**不随 LIBRARY 组门控**
+> （否则回滚后应用将无内容可显示）；LIBRARY 组仅门控“管理”面（keyset 分页 / 批量 / 文件夹 / 标签 / 详情写入）。
+> 因此从 release 列表移除 `LIBRARY` 时：管理入口隐藏，主列表仍只读可用，schema(v1) 与本地/远端数据保留。
+>
+> **门禁硬化（§12.6 review）**：`RELEASED_FEATURE_GROUPS` 从 build.gradle 的花括号配平块内抓取**原始 CSV**，
+> 逐 token trim+大写归一后与 known 集合(INTAKE/LIBRARY/READER/TRANSFER)比较，**未知 token 非空即 FAIL**并列出；
+> `fallbackToDestructiveMigration` 与占位/调试 token 扫描先剥注释，扫描面覆盖四组入口源；大小写口径与 `FeatureGroup.fromToken` 一致。

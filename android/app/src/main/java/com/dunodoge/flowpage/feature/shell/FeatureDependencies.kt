@@ -180,6 +180,9 @@ class FeatureDependencies(
              */
             releasedGroups: Set<FeatureGroup> = FeatureGroup.ALL,
         ): FeatureDependencies = FeatureDependencies(
+            // Base-shell data source for the home stream (read-only list). ALWAYS required, NOT gated by
+            // the LIBRARY group: a LIBRARY rollback hides only management surfaces (paging/batch/organizer/
+            // detail) while the main list stays readable. Rollback never empties the app or data.
             libraryRepository = libraryRepository,
             settingsRepository = settingsRepository,
             syncEngine = syncEngine,
