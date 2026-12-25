@@ -10,8 +10,10 @@ import com.dunodoge.flowpage.core.model.SyncDiagnostic
 import com.dunodoge.flowpage.core.model.SyncResultKind
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -76,11 +78,26 @@ class DiagnosticReportTest {
         DiagnosticReportExporter().export(report, target)
 
         val jsonText = requireNotNull(target.written).toString(Charsets.UTF_8)
-        // Positive control: the detector really flags sensitive text when it IS present (not a no-op).
+        // 正控：检测器确实能识别敏感文本，不是恒假的空断言。
         assertTrue(containsSensitiveText("{\"leak\":\"$canary\"}"))
-        // The report itself carries only the closed envelope + four enum/number fields.
+        // 报告本身只携带封闭信封与四个枚举/数字字段。
         assertTrue(!containsSensitiveText(jsonText))
         assertTrue(!jsonText.contains("CANARY"))
+
+        // appVersion 真实调用链来源：生产 DiagnosticsSection 固定注入 BuildConfig.VERSION_NAME，
+        // 经 DiagnosticsViewModel(appVersion = ...) 传给 DiagnosticReportBuilder.build，非用户自由文本。
+        val json = Json.parseToJsonElement(jsonText).jsonObject
+        assertEquals("1.0.0", json["appVersion"]!!.jsonPrimitive.content)
+        val records = json["records"]!!.jsonArray
+        // errorCategory 只能序列化为封闭枚举名或 null（sampleRecords 含 RATE_LIMITED 与 null 两例）。
+        assertEquals(JsonNull, records[0].jsonObject["errorCategory"])
+        assertEquals("RATE_LIMITED", records[1].jsonObject["errorCategory"]!!.jsonPrimitive.content)
+        records.forEach { element ->
+            val category = element.jsonObject["errorCategory"]!!
+            if (category != JsonNull) {
+                assertEquals(category.jsonPrimitive.content, AppErrorCode.valueOf(category.jsonPrimitive.content).name)
+            }
+        }
     }
 
     private fun containsSensitiveText(text: String): Boolean =
