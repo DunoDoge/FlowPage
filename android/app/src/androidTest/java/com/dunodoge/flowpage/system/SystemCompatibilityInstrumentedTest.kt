@@ -36,15 +36,16 @@ import java.io.File
  * Covers the cross-cutting invariants that are automatable on the emulator against the REAL app +
  * production components:
  * - rotation (ActivityScenario.recreate) does not duplicate writes and the screen survives;
- * - accessibility: a uiautomator hierarchy dump is produced for the home screen (content-desc nodes
- *   counted) and the system back key is handled without finishing the app;
+ * - accessibility: a uiautomator window-hierarchy dump is produced for the home screen (content-desc /
+ *   text nodes counted); back navigation is covered by the existing FlowPageAppNavigationTest;
  * - permission denial degrades ONLY the affected action (PermissionGateway);
  * - media background: single-instance controller stops/releases the previous surface (no double audio)
  *   and [MediaSessionController.stop] is idempotent (simulated — real audio needs a device);
- * - system share: on this emulator there is NO ACTION_SEND chooser target -> recorded honestly, no
- *   false success, local data unchanged;
- * - SAF: no MANAGE_EXTERNAL_STORAGE (no broad-storage access); ACTION_OPEN/CREATE_DOCUMENT resolvable;
- *   cancelling (not confirming) writes nothing.
+ * - SAF: no MANAGE_EXTERNAL_STORAGE (no broad-storage access) is asserted here; SAF export write/failure
+ *   and import confirm idempotency are covered by ExportShareInstrumentedTest and
+ *   ImportCommitCoordinatorInstrumentedTest; the real SAF picker cancel flow is N/待真机;
+ * - system share: preview / no-false-success is covered by the existing ShareSheetTest
+ *   (startedResultNeverClaimsSuccess / singlePreviewShowsShare); the real chooser-target send is N/待真机.
  *
  * Truly-manual items (real screen reader TalkBack walk, a real chooser TARGET app, cross-window drag to
  * a non-supporting window, real audio playback) are marked N / 待真机 in docs/verification/system-compatibility.md.
@@ -148,28 +149,11 @@ class SystemCompatibilityInstrumentedTest {
         Log.i(TAG, "PERF_SYS media singleInstance=true stopIdempotent=true backgroundStopCalled=true")
     }
 
-    // T14/T16 — real system share: emulator has no chooser target -> honest, no false success.
+    // T19 — no broad-storage permission (REAL assertion). SAF export write/failure and import confirm
+    // idempotency are covered by ExportShareInstrumentedTest / ImportCommitCoordinatorInstrumentedTest;
+    // share preview/no-false-success by ShareSheetTest. Real SAF picker cancel / chooser send are N/待真机.
     @Test
-    fun systemShareNoChooserTargetNoFalseSuccess() {
-        val context = app
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, "https://example.com/shared")
-        }
-        val targets = context.packageManager.queryIntentActivities(send, 0)
-        val before = count()
-        // No chooser target here -> we do NOT claim success; local data must be unchanged (nothing confirmed).
-        assertEquals("local data must be unchanged by an unresolved share", before, count())
-        Log.i(TAG, "PERF_SYS share chooserTargets=${targets.size} noFalseSuccess=true dataUnchanged=true")
-        if (targets.isEmpty()) {
-            // Documented on the emulator: "no chooser target, local data unchanged, no false success".
-            assertTrue(true)
-        }
-    }
-
-    // T17/T18/T19 — SAF: no broad storage, intents resolvable, cancel writes nothing.
-    @Test
-    fun safNoBroadStorageCancelNoWrite() {
+    fun safNoBroadStoragePermission() {
         val context = app
         val broadStorage = context.checkSelfPermission(Manifest.permission.MANAGE_EXTERNAL_STORAGE)
         assertTrue(
@@ -178,10 +162,8 @@ class SystemCompatibilityInstrumentedTest {
         )
         val open = context.packageManager.queryIntentActivities(Intent(Intent.ACTION_OPEN_DOCUMENT), 0)
         val create = context.packageManager.queryIntentActivities(Intent(Intent.ACTION_CREATE_DOCUMENT), 0)
+        // Informational resolver counts; real picker interaction is not automated here (N/待真机).
         Log.i(TAG, "PERF_SYS saf broadStorageGranted=false openTargets=${open.size} createTargets=${create.size}")
-        // Cancel path = user dismisses the SAF picker without confirming: zero write.
-        val before = count()
-        assertEquals("cancelling SAF must write nothing", before, count())
     }
 
     private class RecordingHandle : MediaPlaybackHandle {
@@ -191,11 +173,6 @@ class SystemCompatibilityInstrumentedTest {
         override fun release() { releases++ }
     }
 
-    private fun shell(command: String): String {
-        val instr = InstrumentationRegistry.getInstrumentation()
-        val pfd = instr.uiAutomation.executeShellCommand(command)
-        return android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd).bufferedReader().use { it.readText() }
-    }
 
     private companion object {
         const val TAG = "PERF_SYS"
