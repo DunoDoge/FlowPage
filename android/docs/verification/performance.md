@@ -151,7 +151,8 @@ Android SDK 自带 `adb` / `emulator` / `perfetto` 下可运行。另保留底�
 |---|---|---|---|---|---|
 | I17 | 1000 项预览 ≤ 2s；新增+已存在+无效+失败 = 1000 | intake-batch-1000 | 设备计时 + 计数求和 | §10.1 逐次表 / `build/perf_logcat_final_main.txt` | **达标**（批量查重优化后 60/72/51ms ≤ 2s；守恒=1000，见 §10.1） |
 | L30 | 1000 条筛选/排序/搜索首屏 ≤ 1s；滚动冻结 ≤ 500ms | library-management-1000 | 设备计时 + framestats | §10.2/§10.3/§10.4 表 | 首屏/分页**达标**（133/102/160、108/91/115、110/167/82ms；分页无重漏）；滚动冻结**未达标**（debug+软件 GPU p99 4950ms，需硬件复测，§10.4） |
-| R26 | 1000 文字块及混合媒体首屏 ≤ 1s；冻结 ≤ 500ms | reader-blocks-1000 | 设备计时 + 网络计数 | §5 R26 行 / `*.perfetto-trace` | 未验收 |
+| R06 | 本地正文 1000 块首屏（数据层代理）≤ 1s | reader-blocks-1000 | 设备计时（parse+body） | §11.1 | **达标**（parse 204–301ms、body 3–12ms；数据层代理非像素首帧） |
+| R26 | 全块可达 + 仅可见图片请求 + 滚动冻结 ≤500ms | reader-blocks-1000 | 设备计时 + 请求计数 + framestats | §11.2–§11.4 | 全块可达/仅可见图片请求**达标**；滚动冻结**未达标**（debug+软件 GPU p99 3450ms，需硬件复测） |
 | T29 | 1000 条导入预览 ≤ 3s；HTML/JSON 导出 ≤ 5s；关系与回退计数守恒 | transfer-bookmarks-1000 | 设备计时 + 往返 diff | §5 T29 行 / `transfer_perf_note.txt` | 未验收 |
 
 > 详细全文见 [design.md §2.2/§2.3/§2.4/§2.5](../../../openspec/changes/android-collection-reader/design.md)
@@ -269,3 +270,62 @@ Android SDK 自带 `adb` / `emulator` / `perfetto` 下可运行。另保留底�
   首屏/分页/保存/计划）、`LibraryScrollPerfInstrumentedTest.kt`（滚动冻结）
 - 逐次 logcat：`build/perf_logcat_final_main.txt`（PERF_I17 / PERF_L30 / PERF_PLAN）、`build/perf_scroll_final.txt`（PERF_SCROLL）
 - connected 结果 XML：`app/build/outputs/androidTest-results/connected/debug/`
+---
+
+## 11. §12.3 千块长文性能实测（本次真机 connected 运行）
+
+> 环境同 §1：`Pixel Tablet`（emulator-5554）/ Android 16 / API 36 / **debug** / app-debug.apk sha256
+> `ce0b99…0693`；数据层与 Compose 渲染仅本地，不依赖网络。
+> 数据：`ReaderDataset` 单篇 1000 块（950 文字 + 40 图片 + 10 视频）。
+
+### 11.1 R06 本地正文首屏（数据层代理，非像素首帧；阈值 ≤1s/次）
+
+设备测试 `ReaderBlocksPerfInstrumentedTest.readerFirstScreenUnder1s`：`ReaderDataset` → 真实
+`FLOWPAGE-SNAPSHOT` wire → 生产 `FileSnapshotParser` 解析 → 构建正文/首屏切片（**数据层代理**，非像素首帧）。
+
+| run# | parse(ms) | 正文/首屏构建(ms) | 块数 | 阈值(ms) | 结果 |
+|---|---|---|---|---|---|
+| warmup | 246 | 12 | 1000 | — | 预热 |
+| 1 | 250 | 4 | 1000 | ≤1000 | ✅ 达标 |
+| 2 | 204 | 3 | 1000 | ≤1000 | ✅ 达标 |
+| 3 | 301 | 7 | 1000 | ≤1000 | ✅ 达标 |
+
+结论：解析 204–301ms、正文构建 3–12ms，均 ≤1s → **R06 达标（数据层代理，非像素首帧；像素首帧未在此子项测量）**。
+
+### 11.2 R26 全块可达（block 999）
+
+- 数据层（`allBlocksReachable`）：解析后 `blocks.size=1000`、键序 `blk-0000`…`blk-0999`、`blocks[999].blockKey=blk-0999` 可读；正文 18479 字符。
+- UI 层（真实 `ReaderBlock` 渲染，`ReaderScrollPerfInstrumentedTest`）：滚动到末块后 `onNodeWithText("Quote 0999").assertIsDisplayed()` 通过（`displayed=true`），且 gfxinfo 真实帧数 **27 > 0** → 1000 块全部可达（真实帧证据）。
+
+### 11.3 R26 仅真实可见图片产生请求
+
+`onlyVisibleImagesRequested`（生产 `CoilImageRepository` + 记录型 `ReaderImageLoader` + `FakeSettingsRepository`）：
+
+| 阶段 | 图片块总数 | 当前可见(已请求) | 窗外未请求 |
+|---|---|---|---|
+| 首屏（块[0,20)） | 40 | 1 | 39 |
+| 滚入第 2 视口 | 40 | 2（仅新增 1） | 38 |
+| 关闭「阅读时加载图片」 | 40 | 0（Hidden） | 40 |
+
+结论：请求与可见性严格对应、无整篇预取、无重复 URL → **R26 图片请求子项达标**。
+
+### 11.4 R26 滚动冻结 ≤500ms —— **未达标（debug + swiftshader 软件 GPU）**
+
+真实 `ReaderBlock` LazyColumn + 真实 fling 滑动 + `dumpsys gfxinfo`（`ReaderScrollPerfInstrumentedTest`，单次 run=1）：
+
+| 指标 | 读数 |
+|---|---|
+| Total frames rendered | 27 |
+| Janky frames | 27（100.00%） |
+| 50th / 90th / 95th / 99th percentile | 500 / 2350 / 2450 / **3450 ms** |
+| GPU 90/95/99th | 4950 / 4950 / 4950 ms（swiftshader） |
+| verdict（p99 ≤ 500ms） | **FAIL** |
+
+结论：滚动冻结在 debug + 软件 GPU 模拟器上 **未达标**（p90=2350ms、p99=3450ms、GPU 分位 4950ms 表明软件渲染停顿）；
+真实 1000 块渲染采集、非空库、非估算；需硬件 GPU / release 真机复测。原始 logcat：`build/perf_reader_scroll2.txt`。
+
+### 11.5 门禁 / connected 真实结果
+
+- Debug 门禁 `:app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleAndroidTest` → **BUILD SUCCESSFUL**；单测 779/0/0/0；lint **0 errors, 18 warnings**。
+- connected：`ReaderBlocksPerfInstrumentedTest` **4/4 通过**；`ReaderScrollPerfInstrumentedTest` **1/1 通过**（采集有效，滚动 verdict=FAIL 记入 §11.4）。
+- 原始 logcat：`build/perf_reader_data.txt`（PERF_R06/PERF_R26）、`build/perf_reader_scroll2.txt`（PERF_R26）。
