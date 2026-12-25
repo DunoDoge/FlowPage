@@ -109,9 +109,42 @@
 ### §10 契约 / schema 影响
 - 未改 core 契约/Room schema/错误码（复用 `CANCELLED`/`PERMISSION_DENIED`/`LOCAL_WRITE_FAILED`）；`DefaultTransferUseCases` 新增带默认值的 `exportTempDir` 注入；`FeatureDependencies` 新增可空 `createExportTarget`/`shareLauncher`（默认 null 兼容，release 不链假实现；AppContainer 注入 `applicationContext.cacheDir` 与真实 SAF/Sharesheet）。
 
+## §11 设置、同步、诊断导出与数据控制（transfer §11，进行中）
+
+> §11.1 设置（T20）、§11.2 诊断导出+记录链路（T23/T24）、§11.3 缓存清理（T25）、§11.5 同步页真实状态（T21/T22）已完成并过两轴评审（批B PASS）；§11.4 全量清理、§11.6 诊断页大字体/读屏与 SAF 真机专项、§11.7 数据控制页、§11.8 集成矩阵签字进行中，本节分批续写。
+
+### 子能力证据（已完成部分）
+- §11.1 设置：SettingsViewModel/Screen 真实消费 SettingsRepository，字体/行距/主题/图片开关/每连接元数据授权+快照开关独立、重启保持（并入 foundation，`SettingsViewModelTest`/`SettingsScreenTest`）。
+- §11.2 诊断导出+记录：`SyncDiagnosticRecorder`（一轮结果→四字段，requestCount 如实取自 SyncRunResult.contentTransferRequests）→ 记录链路在 AppContainer round 包装（手动+自动同路径单写者）写 `FileDiagnosticsRepository`；`DiagnosticReportBuilder`（空 records→null）、`DiagnosticReportExporter`（envelope+四字段 JSON→SafTarget，Written/Cancelled/Failed 如实）；`DiagnosticsViewModel`+`DiagnosticsSection`（离线列表/空态禁导出/SAF CreateDocument/取消失败如实/失败保留可重试/清除），挂载于同步页。测试：DiagnosticReportTest(8)/SyncDiagnosticRecorderTest(7)/DiagnosticsViewModelTest(6) + canary 正控。
+- §11.3 缓存清理：`CacheCleanupPolicy`/`CacheCleaner` allowlist 仅 reader_images 与 flowpage-export-* 及快照 *.tmp，clearCache 走 IO（`LocalDataMaintenance`）。
+- §11.5 同步页：`SyncViewModel` 只读 engine.state+`SyncStatusStore`（持久化最近时间+四类计数+hasLocalError，重启一致），`SyncScreen` 展示连接/最近同步/进行中禁用/四类计数/本地写错误单独 FeedbackBanner；手动入口走真实 `engine.requestSync` 无假进度。
+
+### 矩阵（§11 已完成部分）
+| ID | 能力 | 证据 | 状态 |
+|---|---|---|---|
+| T20 | 设置变更即时生效、图片与快照开关独立、默认不同步 | SettingsViewModel/ScreenTest | ✅ |
+| T21 | 同步页真实连接/最近时间/进行中/四类计数，手动触发真实对账 | SyncViewModel/ScreenTest（connected 9/9） | ✅ |
+| T22 | 离线/认证/限流/服务/本地错误分别呈现、可重试不阻塞本地 | syncStateLabel 全映射 + hasLocalError + 测试 | ✅ |
+| T23 | 诊断离线查看/主动导出/默认不上传/无敏感 | Builder/Exporter canary + DiagnosticsViewModelTest | ✅（SAF 真机保存留 §11.8 专项） |
+| T24 | 空诊断不可导出/失败保留/取消不报成功 | 空 records→null + Cancelled/Failed 映射 + 测试 | ✅ |
+| T25 | 清除缓存保护收藏/关系/快照/位置/设置/outbox | CacheCleaner allowlist + 设备测试 | ✅ |
+
+### 门禁与设备证据（§11 批B）
+| 项 | 结果 |
+|---|---|
+| JVM 单测 | **734 tests / 0 failures / 0 skipped** |
+| lintDebug | **0 error / 18 warning** |
+| assembleDebug / assembleAndroidTest | **BUILD SUCCESSFUL** |
+| connected SyncScreenTest | **9/9 通过（Pixel_Tablet AVD）** |
+
+设备（Pixel_Tablet，cold start）：首页正常；同步页真实显示「连接：未连接 / 最近同步：尚未同步 / 最近结果：无 / 未配置同步 / 立即同步」，诊断区「暂无诊断记录 / 导出诊断 / 清除诊断」。截图：`android/build/verify/groupB/home.png`、`sync.png`、`sync_diag.png`。
+
+### §11 契约 / schema 影响
+- 未新增 AppErrorCode（仍 25）/OperationKind（仍 21），ContractBaselineTest 通过；Room schema v5 无迁移；未改 SettingsRepository/LocalSettings 契约（最近同步走独立 `SyncStatusStore`）；诊断报告仅 envelope(formatVersion/appVersion/exportedAt)+四字段 records，无 URL/正文/凭据/查询；`FeatureDependencies` 新增可空 `diagnosticsRepository`/`syncStatusStore`（默认 null，release 不链 fake）；`app/build.gradle.kts` 开启 `buildConfig=true`（供 BuildConfig.VERSION_NAME）。
+
 ## 遗留 / 未实现（N，不伪装完成）
 1. 系统 Sharesheet 实机弹窗待真机：本模拟器 AVD 无 ACTION_SEND 目标应用，单条分享已确认「如实失败、不误报成功」(T18)；真实设备有分享目标时会弹出 chooser。导出 SAF 保存已设备实测成功（621B 落盘）。
-2. 设置/同步页/诊断导出/数据清理（§11，T20–T27）：未实现，无入口。
+2. §11.4 全量清理、§11.6 诊断页大字体/读屏与 SAF 真机专项、§11.7 数据控制页、§11.8 集成矩阵签字：进行中（§11.1/§11.2/§11.3/§11.5 已完成并过评审，见上节）。诊断导出真实 SAF 保存交互、失败轮 requestCount 低估（WebDav fatal 未暴露 counters）、同会话手动成功→失败时内存计数可能陈旧，均为已知 Minor，留 §11.8 收口。
 3. JSON 导入线格式（`version/folders/tags/bookmarks`）为本变更范围内 envelope，B-06 若冻结不同线格式需联动 parser/规格修订。
 4. `PreparedImport` 为进程内 LRU 缓存（上限 16），confirm 依赖“预览→确认同进程”；跨进程重启不恢复（已注释声明）。
 5. 普通网页（含 `<dl>` 但无书签）经 core 归为 `IMPORT_STRUCTURE_INVALID`，UI 以 Error（零写入、无确认）呈现，非独立“空态”文案。
