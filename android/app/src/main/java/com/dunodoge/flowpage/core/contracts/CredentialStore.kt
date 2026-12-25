@@ -43,4 +43,10 @@ interface CredentialStore {
     suspend fun readForAuthentication(connectionId: ConnectionId): AppResult<CredentialMaterial>
 
     suspend fun clear(connectionId: ConnectionId): AppResult<Unit>
+
+    /**
+     * Removes ALL stored credentials at once (full local-data wipe CREDENTIALS scope, task 11.4). Used
+     * after connections are deleted, so it must not depend on any connection id still existing.
+     */
+    suspend fun clearAll(): AppResult<Unit>
 }

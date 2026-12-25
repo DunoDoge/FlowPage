@@ -30,4 +30,10 @@ interface SettingsRepository {
     suspend fun setMetadataSyncAuthorized(connectionId: ConnectionId, enabled: Boolean): AppResult<Unit>
 
     suspend fun setSnapshotSyncEnabled(connectionId: ConnectionId, enabled: Boolean): AppResult<Unit>
+
+    /**
+     * Clears every persisted device preference back to defaults (full local-data wipe PREFERENCES
+     * scope, task 11.4). A single transactional edit; on failure the previous values are retained.
+     */
+    suspend fun clearAll(): AppResult<Unit>
 }

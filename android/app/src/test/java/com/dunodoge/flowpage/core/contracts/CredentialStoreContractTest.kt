@@ -73,4 +73,18 @@ class CredentialStoreContractTest {
         assertFalse(store.hasUsableCredentials(connectionId))
         assertEquals(0, store.storedCount())
     }
+
+    @Test
+    fun clearAllRemovesEveryCredential() = runTest {
+        val store = FakeCredentialStore()
+        store.replace(ConnectionId("a"), CredentialMaterial.of("s1")).requireSuccess()
+        store.replace(ConnectionId("b"), CredentialMaterial.of("s2")).requireSuccess()
+        assertEquals(2, store.storedCount())
+
+        store.clearAll().requireSuccess()
+
+        assertEquals(0, store.storedCount())
+        assertFalse(store.hasUsableCredentials(ConnectionId("a")))
+        assertFalse(store.hasUsableCredentials(ConnectionId("b")))
+    }
 }

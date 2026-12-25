@@ -92,7 +92,7 @@
 | 接口 | 后置条件（冻结） |
 |---|---|
 | `LibraryRepository` | 成功即本地事务已提交且所有 Flow 观察到同一事实；写入按 `operationId` 幂等重放返回首次结果；重复 URL 返回 `Existing(bookmarkId,folderPath)`；`createFolder` 同父 nameKey 冲突返回 `FOLDER_NAME_CONFLICT`；`softDeleteFolder` 成员书签上移根级(`folderId=null`) 不级联软删；`restoreBookmark` 无效归属落根级；失败仅 `AppResult.Failure(AppError)`；字段限 B-04 |
-| `SettingsRepository` | `settings: Flow<LocalSettings>`；成功即已持久化（DataStore 单写者、无 Room 双写）；失败保留旧值；`snapshotSyncEnabled` 默认 false |
+| `SettingsRepository` | `settings: Flow<LocalSettings>`；成功即已持久化（DataStore 单写者、无 Room 双写）；失败保留旧值；`snapshotSyncEnabled` 默认 false；`clearAll()` 事务性清空全部偏好回默认（全量清理 PREFERENCES 作用域） |
 | `SnapshotStore` | write 临时→校验→原子重命名→提交元数据；快照失败不回滚书签元数据；缺失/损坏返回 `SNAPSHOT_MISSING/SNAPSHOT_CORRUPT` 且不删书签 |
 
 支撑类型：`LibraryQuery`/`LibraryFilter`/`BookmarkSummary`/`FolderNode`/`TagCount`/`LibraryCounts`/`BookmarkDraft`/`BookmarkMetadataChange`/`CreateFolderCommand`/`RenameFolderCommand`/`MoveFolderCommand`、`SnapshotHandle`/`SnapshotWrite`/`SnapshotError`。
@@ -104,7 +104,7 @@
 | `SyncEngine` | `state: StateFlow<SyncUiState>`；并发 `requestSync` single-flight 合并（不并发第二轮，返回当前轮）；结果 `SyncRunResult.counts` 真实，pending/conflict/failed 不并入成功 |
 | `SyncLocalStore` | `RemoteRecord` 携强类型 `payload`（`BookmarkPayload/FolderPayload/TagPayload` 按 entityType 封闭）；`applyRemote` 原子回写授权字段+SyncRecord+冲突+outbox 状态、连接隔离、远端来源不产生回声 outbox；`acknowledge` 仅当 `operationId` 与 `targetVersion` 同时匹配才完成；失败保留 |
 | `WebDavClient` | 全部返回封闭 `TransportResult`；`update(If-Match)`/`create(If-None-Match)`；ETag opaque；响应体/URL/认证头不外泄 |
-| `CredentialStore` | 秘密仅内存/密文；`toString` 脱敏；解密失败返回 `CREDENTIAL_UNAVAILABLE` 仅要求重新认证、不清本地数据 |
+| `CredentialStore` | 秘密仅内存/密文；`toString` 脱敏；解密失败返回 `CREDENTIAL_UNAVAILABLE` 仅要求重新认证、不清本地数据；`clearAll()` 清全部密文（全量清理 CREDENTIALS 作用域，不依赖连接仍存在） |
 | `DiagnosticsRepository` | 有界集合；仅 `SyncDiagnostic` 四字段；本地离线可读可清、无上传接口 |
 
 支撑类型：`SyncUiState`/`SyncTrigger`/`SyncRunResult`/`SyncRoundSnapshot`/`RemoteRecord`/`RemoteEntityPayload`/`RemoteApplyOutcome`/`RemoteAck`/`PurgeOutcome`、`TransportResult`/`RemoteEntitySet`/`RemoteResourceStat`/`RemoteResourceRef`/`RemoteResourceContent`/`RemotePayload`/`RemoteWriteAck`/`RemoteDeleteAck`/`ConnectionVerification`、`CredentialMaterial`。

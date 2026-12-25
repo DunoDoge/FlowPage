@@ -3,6 +3,7 @@ package com.dunodoge.flowpage.core.security
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Base64
+import androidx.core.content.edit
 import com.dunodoge.flowpage.core.contracts.AppError
 import com.dunodoge.flowpage.core.contracts.AppResult
 import com.dunodoge.flowpage.core.contracts.CredentialMaterial
@@ -88,6 +89,12 @@ class KeystoreCredentialStore(
             .remove(prefix + SUFFIX_KEY_VERSION)
             .remove(prefix + SUFFIX_ALIAS)
             .apply()
+        return AppResult.Success(Unit)
+    }
+
+    /** Removes every stored credential ciphertext (full-wipe CREDENTIALS scope, task 11.4). */
+    override suspend fun clearAll(): AppResult<Unit> {
+        preferences.edit { clear() }
         return AppResult.Success(Unit)
     }
 

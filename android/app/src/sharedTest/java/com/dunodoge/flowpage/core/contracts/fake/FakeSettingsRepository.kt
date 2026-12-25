@@ -62,6 +62,8 @@ class FakeSettingsRepository(initial: LocalSettings = LocalSettings()) : Setting
     override suspend fun setSnapshotSyncEnabled(connectionId: ConnectionId, enabled: Boolean): AppResult<Unit> =
         mutateConnection(connectionId) { it.copy(snapshotSyncEnabled = enabled) }
 
+    override suspend fun clearAll(): AppResult<Unit> = mutate { LocalSettings() }
+
     /** Test helper: current committed settings. */
     fun current(): LocalSettings = state.value
 }

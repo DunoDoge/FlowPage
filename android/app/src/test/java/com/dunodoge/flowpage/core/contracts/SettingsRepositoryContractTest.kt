@@ -4,6 +4,7 @@ import com.dunodoge.flowpage.core.contracts.fake.FakeSettingsRepository
 import com.dunodoge.flowpage.core.model.AppErrorCode
 import com.dunodoge.flowpage.core.model.ConnectionId
 import com.dunodoge.flowpage.core.model.DisplaySettings
+import com.dunodoge.flowpage.core.model.LocalSettings
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -59,5 +60,17 @@ class SettingsRepositoryContractTest {
 
         assertTrue(result is AppResult.Failure)
         assertEquals(false, repo.current().display.darkTheme)
+    }
+
+    @Test
+    fun clearAllResetsEveryPreferenceToDefaults() = runTest {
+        val repo = FakeSettingsRepository()
+        repo.updateDisplay(DisplaySettings(darkTheme = true))
+        repo.setSnapshotSyncEnabled(ConnectionId("c1"), true)
+
+        assertTrue(repo.clearAll() is AppResult.Success)
+
+        assertEquals(LocalSettings(), repo.current())
+        assertEquals(LocalSettings(), repo.settings.first())
     }
 }

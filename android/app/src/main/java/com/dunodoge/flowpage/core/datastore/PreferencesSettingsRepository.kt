@@ -73,6 +73,14 @@ class PreferencesSettingsRepository(
         preferences[SettingsPreferencesMapper.snapshotKey(connectionId.value)] = enabled
     }
 
+    /** Clears every persisted preference back to defaults (full-wipe PREFERENCES scope, task 11.4). */
+    override suspend fun clearAll(): AppResult<Unit> = try {
+        dataStore.edit { preferences -> preferences.clear() }
+        AppResult.Success(Unit)
+    } catch (cause: IOException) {
+        AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.SETTINGS))
+    }
+
     private suspend fun write(block: (MutablePreferences) -> Unit): AppResult<Unit> = try {
         dataStore.edit { preferences -> block(preferences) }
         AppResult.Success(Unit)

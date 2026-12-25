@@ -50,6 +50,12 @@ class FakeCredentialStore : CredentialStore {
         return AppResult.Success(Unit)
     }
 
+    override suspend fun clearAll(): AppResult<Unit> {
+        consumeFailure()?.let { return AppResult.Failure(it) }
+        store.clear()
+        return AppResult.Success(Unit)
+    }
+
     /** Test helper: number of connections with a stored (in-memory) credential. */
     fun storedCount(): Int = store.size
 }
