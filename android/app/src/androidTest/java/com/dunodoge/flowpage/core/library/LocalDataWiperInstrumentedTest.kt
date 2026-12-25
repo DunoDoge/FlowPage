@@ -3,6 +3,7 @@ package com.dunodoge.flowpage.core.library
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.dunodoge.flowpage.core.contracts.AppResult
 import com.dunodoge.flowpage.core.contracts.CredentialMaterial
 import com.dunodoge.flowpage.core.contracts.DataWipeConfirmation
@@ -21,9 +22,14 @@ import com.dunodoge.flowpage.core.model.SyncResultKind
 import com.dunodoge.flowpage.core.model.SyncDiagnostic
 import com.dunodoge.flowpage.core.sync.DefaultSyncEngine
 import com.dunodoge.flowpage.core.sync.SyncConnectionStore
+import com.dunodoge.flowpage.core.sync.SyncStatus
+import com.dunodoge.flowpage.core.sync.SyncStatusStore
 import com.dunodoge.flowpage.core.contracts.SyncRunResult
 import com.dunodoge.flowpage.core.contracts.SyncTrigger
 import com.dunodoge.flowpage.core.contracts.SyncUiState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -53,8 +59,10 @@ class LocalDataWiperInstrumentedTest {
     private lateinit var diagnosticsRepository: FileDiagnosticsRepository
     private lateinit var journalStore: RoomWipeJournalStore
     private lateinit var realScopeStore: RoomWipeScopeStore
+    private lateinit var syncStatusStore: SyncStatusStore
     private lateinit var filesDir: File
     private lateinit var cacheDir: File
+    private val datastoreScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val connectionId = ConnectionId("conn-1")
 
@@ -70,6 +78,11 @@ class LocalDataWiperInstrumentedTest {
         credentialStore = FakeCredentialStore()
         syncConnectionStore = SyncConnectionStore(database, credentialStore)
         diagnosticsRepository = FileDiagnosticsRepository(File(filesDir, "diagnostics.jsonl"))
+        val statusDataStore = PreferenceDataStoreFactory.create(
+            scope = datastoreScope,
+            produceFile = { File(base, "sync_status.preferences_pb") },
+        )
+        syncStatusStore = SyncStatusStore(statusDataStore)
         journalStore = RoomWipeJournalStore(database.wipeJournalDao())
         realScopeStore = RoomWipeScopeStore(
             database = database,
@@ -79,6 +92,7 @@ class LocalDataWiperInstrumentedTest {
             credentialStore = credentialStore,
             syncConnectionStore = syncConnectionStore,
             cacheDir = cacheDir,
+            syncStatusStore = syncStatusStore,
         )
     }
 
@@ -131,12 +145,20 @@ class LocalDataWiperInstrumentedTest {
         assertTrue(journalStore.findUnfinished().isEmpty())
         assertTrue(diagnosticsRepository.observe().first().isEmpty())
         assertEquals(com.dunodoge.flowpage.core.model.LocalSettings(), settingsRepository.settings.first())
+        // Resume also finishes the MEDIA + PREFERENCES scopes that the first (failed) pass never reached.
+        assertTrue("media cache cleared on resume", File(cacheDir, "reader_images").listFiles().isNullOrEmpty())
+        assertNull(syncStatusStore.status.first().lastCompletedAtEpochMillis)
     }
 
     @Test
     fun fullWipeClearsEveryScopeAndCompletes() = runBlocking {
         seedDeviceData()
         val wiper = DefaultLocalDataWiper(journalStore, realScopeStore, awaitSafeBoundary = { true })
+
+        // Preview reflects the seeded MEDIA file count and the non-default PREFERENCES (settings + last-sync).
+        val preview = (wiper.preview() as AppResult.Success).value
+        assertEquals(1, preview.scopeCounts[WipeScope.MEDIA])
+        assertEquals(1, preview.scopeCounts[WipeScope.PREFERENCES])
 
         val outcome = (wiper.execute(DataWipeConfirmation("confirm")) as AppResult.Success).value
 
@@ -148,6 +170,11 @@ class LocalDataWiperInstrumentedTest {
         assertEquals(0, credentialStore.storedCount())
         assertTrue(diagnosticsRepository.observe().first().isEmpty())
         assertEquals(com.dunodoge.flowpage.core.model.LocalSettings(), settingsRepository.settings.first())
+        // MEDIA scope: the rebuildable reader-image cache is gone; preview count returns to 0.
+        assertTrue("reader_images cache cleared", File(cacheDir, "reader_images").listFiles().isNullOrEmpty())
+        assertEquals(0, wiper.let { (it.preview() as AppResult.Success).value.scopeCounts[WipeScope.MEDIA] })
+        // The persisted last-sync summary is wiped so the sync page shows no stale "last synced".
+        assertNull(syncStatusStore.status.first().lastCompletedAtEpochMillis)
         assertTrue("completed wipe removes its journal row", journalStore.findUnfinished().isEmpty())
     }
 
@@ -178,6 +205,9 @@ class LocalDataWiperInstrumentedTest {
         syncConnectionStore.warmUp()
         credentialStore.replace(connectionId, CredentialMaterial.of("secret"))
         settingsRepository.updateDisplay(DisplaySettings(darkTheme = true))
+        syncStatusStore.recordCompleted(
+            SyncStatus(lastCompletedAtEpochMillis = 9_000L, lastResultKind = SyncResultKind.SUCCESS, succeeded = 2),
+        )
         diagnosticsRepository.record(SyncDiagnostic(SyncResultKind.SUCCESS, 5L, null, 2))
         File(filesDir, "snapshots").mkdirs()
         File(File(filesDir, "snapshots"), "b1.txt").writeText("body")

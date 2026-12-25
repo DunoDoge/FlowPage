@@ -141,6 +141,17 @@ class SyncStatusStore(
         AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.SYNC))
     }
 
+    /**
+     * Clears the persisted last-sync summary back to empty (full local-data wipe PREFERENCES scope,
+     * task 11.4/11.7). After a wipe the sync page must not show the pre-wipe "last synced"/result.
+     */
+    suspend fun clear(): AppResult<Unit> = try {
+        dataStore.edit { preferences -> preferences.clear() }
+        AppResult.Success(Unit)
+    } catch (cause: IOException) {
+        AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.SYNC))
+    }
+
     companion object {
         private val LAST_COMPLETED_AT = longPreferencesKey("last_completed_at_epoch_millis")
         private val LAST_RESULT_KIND = stringPreferencesKey("last_result_kind")

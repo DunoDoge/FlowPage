@@ -377,6 +377,7 @@ class AppContainer(application: Application) {
             settingsRepository = settingsRepository,
             credentialStore = credentialStore,
             syncConnectionStore = syncConnectionStore,
+            syncStatusStore = syncStatusStore,
             cacheDir = applicationContext.cacheDir,
             awaitSafeBoundary = { awaitSyncSafeBoundary() },
         )

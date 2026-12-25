@@ -20,6 +20,8 @@ import com.dunodoge.flowpage.core.files.RoomSnapshotStore
 import com.dunodoge.flowpage.core.model.AppErrorCode
 import com.dunodoge.flowpage.core.model.LocalSettings
 import com.dunodoge.flowpage.core.sync.SyncConnectionStore
+import com.dunodoge.flowpage.core.sync.SyncStatus
+import com.dunodoge.flowpage.core.sync.SyncStatusStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import java.io.File
@@ -84,13 +86,23 @@ class DefaultLocalDataWiper(
 
     override suspend fun execute(confirmation: DataWipeConfirmation): AppResult<DataWipeOutcome> {
         if (confirmation.token.isBlank()) {
-            // An empty/invalid confirmation must not clear anything.
+            // No dedicated "invalid confirmation" code exists in the frozen set; a blank token is a
+            // rejected local request surfaced as LOCAL_WRITE_FAILED without touching any data.
             return AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.UNKNOWN))
         }
+        // Supersede any leftover unfinished/failed journal row from an earlier attempt so same-process
+        // retries never accumulate rows; resume() remains idempotent for real crash recovery.
+        runCatching { journalStore.findUnfinished().forEach { journalStore.deleteById(it.wipeId) } }
         val wipeId = idGenerator()
         val startedAt = clock()
-        // Persist the durable intent BEFORE the first destructive step so a kill can resume safely.
-        journalStore.upsert(WipeJournalEntry(wipeId, WipePhase.STARTED, ALL_SCOPE_ORDER, null, startedAt, null))
+        // Persist the durable intent BEFORE the first destructive step. A DB error here must fail the
+        // request (never throw out of the use case) and leaves nothing destructive done.
+        val persisted = runCatching {
+            journalStore.upsert(WipeJournalEntry(wipeId, WipePhase.STARTED, ALL_SCOPE_ORDER, null, startedAt, null))
+        }
+        if (persisted.isFailure) {
+            return AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.UNKNOWN))
+        }
         return runWipe(wipeId, startedAt, ALL_SCOPE_ORDER, requireSafeBoundary = true)
     }
 
@@ -204,6 +216,7 @@ class DefaultLocalDataWiper(
             settingsRepository: SettingsRepository,
             credentialStore: CredentialStore,
             syncConnectionStore: SyncConnectionStore,
+            syncStatusStore: SyncStatusStore,
             cacheDir: File,
             awaitSafeBoundary: suspend () -> Boolean,
             clock: () -> Long = System::currentTimeMillis,
@@ -217,6 +230,7 @@ class DefaultLocalDataWiper(
                 settingsRepository = settingsRepository,
                 credentialStore = credentialStore,
                 syncConnectionStore = syncConnectionStore,
+                syncStatusStore = syncStatusStore,
                 cacheDir = cacheDir,
             ),
             awaitSafeBoundary = awaitSafeBoundary,
@@ -267,6 +281,7 @@ internal class RoomWipeScopeStore(
     private val credentialStore: CredentialStore,
     private val syncConnectionStore: SyncConnectionStore,
     private val cacheDir: File,
+    private val syncStatusStore: SyncStatusStore? = null,
 ) : WipeScopeStore {
 
     override suspend fun count(scope: WipeScope): Int = when (scope) {
@@ -278,7 +293,11 @@ internal class RoomWipeScopeStore(
         WipeScope.READING_POSITIONS -> database.wipeDao().countReadingPositions()
         WipeScope.OUTBOX -> database.wipeDao().countOutbox()
         WipeScope.DIAGNOSTICS -> diagnosticsRepository.observe().first().size
-        WipeScope.PREFERENCES -> if (settingsRepository.settings.first() == LocalSettings()) 0 else 1
+        WipeScope.PREFERENCES -> {
+            val settingsDirty = settingsRepository.settings.first() != LocalSettings()
+            val statusDirty = syncStatusStore?.status?.first()?.let { it != SyncStatus() } ?: false
+            if (settingsDirty || statusDirty) 1 else 0
+        }
     }
 
     override suspend fun clear(scope: WipeScope) {
@@ -305,7 +324,11 @@ internal class RoomWipeScopeStore(
             WipeScope.READING_POSITIONS -> database.wipeDao().clearReadingPositions()
             WipeScope.OUTBOX -> database.wipeDao().clearOutbox()
             WipeScope.DIAGNOSTICS -> diagnosticsRepository.clear().requireSuccess()
-            WipeScope.PREFERENCES -> settingsRepository.clearAll().requireSuccess()
+            WipeScope.PREFERENCES -> {
+                settingsRepository.clearAll().requireSuccess()
+                // Full wipe also drops the persisted last-sync summary so the page shows no stale state.
+                syncStatusStore?.clear()?.requireSuccess()
+            }
         }
     }
 

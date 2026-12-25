@@ -78,8 +78,29 @@ class DefaultLocalDataWiperTest {
         val result = wiper.execute(DataWipeConfirmation("   "))
 
         assertTrue(result is AppResult.Failure)
+        assertEquals(AppErrorCode.LOCAL_WRITE_FAILED, (result as AppResult.Failure).error.code)
         assertTrue(scopeStore.events.isEmpty())
         assertTrue(journalStore.entries.isEmpty())
+    }
+
+    @Test
+    fun executeSupersedesAnyExistingUnfinishedJournal() = runTest {
+        val journalStore = FakeJournalStore()
+        journalStore.entries["old-failed"] = WipeJournalEntry(
+            wipeId = "old-failed",
+            phase = WipePhase.FAILED,
+            remainingScopes = listOf(WipeScope.ROOM_USER_DATA),
+            lastError = AppErrorCode.LOCAL_WRITE_FAILED,
+            startedAt = 1L,
+            completedAt = null,
+        )
+        val wiper = DefaultLocalDataWiper(journalStore, FakeScopeStore(), awaitSafeBoundary = { true })
+
+        val outcome = (wiper.execute(DataWipeConfirmation("confirm")) as AppResult.Success).value
+
+        assertTrue(outcome is DataWipeOutcome.Completed)
+        // The stale row is superseded (not accumulated); success then removes the new row too.
+        assertTrue("no leftover journal rows after supersede + complete", journalStore.entries.isEmpty())
     }
 
     @Test
