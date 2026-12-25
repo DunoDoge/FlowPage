@@ -2,7 +2,7 @@
 
 > 平台范围：仅 Android 独立应用（Gradle `:app` 单模块，Android Studio JBR 21 构建）。
 > 本记录汇总 `android-collection-reader` 第 9 章（SAF 文件交付、HTML/JSON 导入、幂等提交、导入预览 UI）的集成验收，覆盖矩阵 **T01–T09 / T15(导入向) / T19 / T28(导入向) / T30**（design 2.5）。
-> 交付经 `android/a/transfer-import-core`（核心层 9.1–9.4）与 `android/a/transfer-import-ui`（9.5–9.6）逐批实现、两轴评审、设备验收后 FF 合并入 `android/foundation-integration`；`main=0fc7042` 始终未动。导出/分享/设置/同步/诊断/清理（§10–§11）尚未实现，对应矩阵项保持 **N（无入口）**。
+> 交付经 `android/a/transfer-import-core`（核心层 9.1–9.4）与 `android/a/transfer-import-ui`（9.5–9.6）逐批实现、两轴评审、设备验收后 FF 合并入 `android/foundation-integration`；`main=0fc7042` 始终未动。导出/分享（§10）与设置/同步/诊断/清理（§11）均已完成并验收（见 §10、§11 及文末 §11.8 总验收）；T29 千条性能归 §12。
 
 ## 子能力验证记录（证据索引）
 - §9.1 SAF 输入网关（内容嗅探/私有副本/上限预检/最小权限）→ `SafImportGateway.kt` + 单测；矩阵 T01/T05/T19
@@ -29,7 +29,7 @@
 | T28 | 导入确认前对象变化重新核对范围（导入向） | 预览绑定 sourceFingerprint；confirm 重读事实源、folder 悬空/失败分离；导出版本 §10 | ◑ 导入向 ✅，导出向 §10 |
 | T30 | 未支持文件类型/选项/标记保真/分享目标/清理能力无入口 | Manifest 仅声明 text/html·xhtml·json（无 `*/*`）；导入页无未验证选项；导出/分享/清理入口 §10/§11 未实现即无入口 | ✅（§9 范围） |
 
-> T10–T14、T16–T18（导出/分享）与 T20–T27（设置/同步/诊断/清理）属 §10–§11，尚未实现，保持 **N 且无入口**。T29 千条性能归 §12。
+> T10–T14、T16–T18（导出/分享，§10）与 T20–T27（设置/同步/诊断/清理，§11）均已完成并验收（见 §10/§11 及文末 §11.8 总验收）；T29 千条性能归 §12。
 
 ## 门禁与设备证据（§9 最终）
 | 项 | 结果 |
@@ -109,9 +109,9 @@
 ### §10 契约 / schema 影响
 - 未改 core 契约/Room schema/错误码（复用 `CANCELLED`/`PERMISSION_DENIED`/`LOCAL_WRITE_FAILED`）；`DefaultTransferUseCases` 新增带默认值的 `exportTempDir` 注入；`FeatureDependencies` 新增可空 `createExportTarget`/`shareLauncher`（默认 null 兼容，release 不链假实现；AppContainer 注入 `applicationContext.cacheDir` 与真实 SAF/Sharesheet）。
 
-## §11 设置、同步、诊断导出与数据控制（transfer §11，进行中）
+## §11 设置、同步、诊断导出与数据控制（transfer §11，已完成）
 
-> §11.1 设置（T20）、§11.2 诊断导出+记录链路（T23/T24）、§11.3 缓存清理（T25）、§11.5 同步页真实状态（T21/T22）已完成并过两轴评审（批B PASS）；§11.4 全量清理、§11.6 诊断页大字体/读屏与 SAF 真机专项、§11.7 数据控制页、§11.8 集成矩阵签字进行中，本节分批续写。
+> §11.1–§11.7 全部已完成、两轴评审 PASS、设备 connected 通过并合入集成线；§11.8 集成与 30 项矩阵签字见文末「§11.8 转移全 30 项矩阵总验收与签字」。
 
 ### 子能力证据（已完成部分）
 - §11.1 设置：SettingsViewModel/Screen 真实消费 SettingsRepository，字体/行距/主题/图片开关/每连接元数据授权+快照开关独立、重启保持（并入 foundation，`SettingsViewModelTest`/`SettingsScreenTest`）。
@@ -153,10 +153,75 @@
 
 ## 遗留 / 未实现（N，不伪装完成）
 1. 系统 Sharesheet 实机弹窗待真机：本模拟器 AVD 无 ACTION_SEND 目标应用，单条分享已确认「如实失败、不误报成功」(T18)；真实设备有分享目标时会弹出 chooser。导出 SAF 保存已设备实测成功（621B 落盘）。
-2. §11.8 集成与 30 项矩阵签字：进行中（§11.1–§11.7 已完成并过评审，见上节）。诊断导出真实 SAF 系统面板拉起为真机手动专项（未 UiAutomator 自动化）；失败轮 requestCount 低估、同会话手动成功→失败内存计数陈旧、MEDIA 设备故障注入为注入式非 OS 级，均为已知 Minor，留 §11.8 收口。
+2. §11.8 已汇总 T01–T30 并签字（见文末）。仍存已知 Minor：诊断导出真实 SAF 系统面板拉起为真机手动专项（未 UiAutomator 自动化）、失败轮 requestCount 低估、同会话手动成功→失败内存计数陈旧、MEDIA 设备故障注入为注入式非 OS 级；T29 千条性能归 §12。
 3. JSON 导入线格式（`version/folders/tags/bookmarks`）为本变更范围内 envelope，B-06 若冻结不同线格式需联动 parser/规格修订。
 4. `PreparedImport` 为进程内 LRU 缓存（上限 16），confirm 依赖“预览→确认同进程”；跨进程重启不恢复（已注释声明）。
 5. 普通网页（含 `<dl>` 但无书签）经 core 归为 `IMPORT_STRUCTURE_INVALID`，UI 以 Error（零写入、无确认）呈现，非独立“空态”文案。
 6. T29 千条性能（导入预览 ≤3s、HTML/JSON 导出 ≤5s）归 §12 专项。
 7. 导入 sheet 在 Confirming（确认写入中）不可下滑/点遮罩关闭（防止后台无 UI 续写）；`cancelConfirm()/onCleared()` 会中断 confirm 流；仅 Idle/Preview/Result 关闭等价取消（确认前零写入）。
 8. 导出临时文件以 `ByteArray` 经 `SafTarget.write` 写入（≤1000 条量级内存可接受；超大数据集可后续改流式到 SAF）；`rangeGeneration` 仅透传，范围复核以计数/版本/文件夹集合/回退数全量比对覆盖（T13/T28）。
+
+
+## §11.8 转移全 30 项矩阵总验收与签字
+
+> 汇总 `transfer.md` §9/§10/§11 三段证据，形成覆盖 design 2.5 全部 T01–T30 的总矩阵。级别按 D02：M（必须交付）/C（条件）/N（未验证不开放入口）。未验证项（T29 千条性能）如实标 ◑ 归 §12，不伪装完成。
+
+### 全 30 项矩阵（T01–T30）
+| ID | 能力（摘要） | 证据 | 状态 |
+|---|---|---|---|
+| T01 | 三入口 SAF/VIEW/SEND 直达 HTML/JSON 导入预览；内容嗅探；确认前零写入 | §9 三入口接线 + 设备 SAF 实测 | ✅ |
+| T02 | HTML 多级文件夹/最深归属/创建时间；标记仅忽略；同父同名合并；不派生标签 | `HtmlBookmarkParserTest` | ✅ |
+| T03 | JSON 版本/必需字段/关系校验；悬空 folderId 可定位；未知版本零写入 | `JsonBookmarkParserInstrumentedTest`+`ImportPreviewBuilderTest` | ✅ |
+| T04 | 空文件/无书签 HTML/无实体 JSON 独立空态、零写入不报成功 | parser EMPTY/STRUCTURE_INVALID + `ImportScreenTest` | ✅ |
+| T05 | 导入前置大小/条目上限，超限零写入不静默截断 | `ImportLimits`+gateway/parser 单测 | ✅ |
+| T06 | 默认重复导入幂等、复用位置、无额外 rev/outbox | `ImportCommitCoordinatorInstrumentedTest` | ✅ |
+| T07 | 合并预览明确字段数量、只改授权范围 | `ImportMergePolicy`+instrumented | ✅ |
+| T08 | 新增/合并/已存在/跳过/失败分项，失败可定位重试 | `ImportViewModel`+coordinator instrumented | ✅ |
+| T09 | HTML/JSON/诊断导入导出离线可用、不依赖账号/网络 | 全本地解析/写，无网络前提；设备离线端到端 | ✅ |
+| T10 | 导出预览明确格式/Bookmark·Folder·Tag/回收站/根级回退 | `ExportViewModelTest`/`ExportScreenTest`+设备 sheet | ✅ |
+| T11 | HTML 重建树/根级/创建时间/文件名日期/转义/无占位 H3 | `HtmlExportWriter`+设备导出回读 | ✅ |
+| T12 | JSON 元数据/树/标签/状态/悬空 folderId=null/无 secrets·位置·诊断 | `JsonExportWriter`+`ExportWriterTest` | ✅ |
+| T13 | 确认时范围复核（计数/版本/Folder 集合）→RangeChanged 零写 | `exportMatchesManifest`+instrumented | ✅ |
+| T14 | SAF 目标完整写入/关闭才成功，取消/失败可重试 | `SafExportTarget`+设备 SAVE 621B | ✅ |
+| T15 | 长文本/换行/非 ASCII/标记符号往返保真 | `HtmlBookmarkParserTest`+`ExportWriterTest` | ✅ |
+| T16 | 单条分享含链接+标题/摘要，空标题回退 | `ShareSheet` 设备+`ShareViewModelTest` | ✅ |
+| T17 | 批量非回收站单空格单行完整链接 | `ShareText.compose`+测试+批量栏入口 | ✅ |
+| T18 | 分享不可用/失败/取消不显示成功、可重试、本地不变 | 设备如实失败；系统 chooser 待真机 | ✅（chooser 待真机） |
+| T19 | 文件交互仅交付 URI、不全量存储权限、拒绝仍 SAF | 无新增存储权限+gateway SecurityException→PERMISSION_DENIED | ✅ |
+| T20 | 设置仅真实项立即持久化、图片与快照开关独立、默认不同步 | `SettingsViewModelTest`/`SettingsScreenTest` | ✅ |
+| T21 | 同步页真实连接/最近时间/进行中/四类计数、手动真实对账 | `SyncViewModelTest`/`SyncScreenTest`（connected 9/9） | ✅ |
+| T22 | 离线/认证/限流/服务/本地错误分别呈现、不阻塞本地 | `syncStateLabel`+hasLocalError+测试 | ✅ |
+| T23 | 诊断离线查看/用户主动导出/默认不上传/无敏感 | Builder/Exporter canary+`DiagnosticsViewModelTest` | ✅（SAF 系统面板真机专项） |
+| T24 | 空诊断不可导出/失败可重试保留/取消不报成功 | 空 records→null+Cancelled/Failed+测试 | ✅ |
+| T25 | 清缓存仅可重建临时文件，收藏/快照/位置/设置/outbox 全保留 | `CacheCleaner` allowlist+`LocalDataMaintenanceInstrumentedTest`+数据控制页 | ✅ |
+| T26 | 全量清理明示数量/不可恢复/远端默认不删并断开同步 | `DefaultLocalDataWiper`+preview+设备 | ✅ |
+| T27 | 清理失败保留未完成+可重试、同步断开、残留不冒完成 | WipeJournal/resume+wipeSettled gate+故障注入设备 | ✅ |
+| T28 | 导入/导出/分享确认前对象变化复核范围 | §9/§10 manifest/fingerprint/expectedVersions | ✅ |
+| T29 | 1000 条导入预览≤3s、导出≤5s、关系与回退守恒 | 归 §12 性能专项（本会话未跑千条） | ◑ §12 |
+| T30 | 未支持格式/选项/标记保真/分享目标/清理能力无入口 | 全组入口审查（Manifest 限格式、诊断空态禁导出、wiper/localData 空隐藏） | ✅ |
+
+### 专项报告
+- **离线可用（T09/T22）**：导入全程本地解析+Room 事务写；导出本地读+临时文件+SAF 写；诊断本地查看/导出，均无网络/账号前提。设备端到端离线可用；同步页离线呈现 OFFLINE 且不阻塞收藏、阅读、导入导出。
+- **同步错误（T22）**：`syncStateLabel` 全映射 OFFLINE/AUTH_FAILED/RATE_LIMITED/SERVICE_ERROR；本地写错误（LOCAL_WRITE_FAILED/OPERATION_ID_CONFLICT）经 hasLocalError 单独 FeedbackBanner；手动入口走真实 `engine.requestSync`，无假进度。
+- **诊断 canary（T23）**：报告仅 envelope(formatVersion/appVersion/exportedAt)+四字段 records；`DiagnosticReportTest` 注入含 url/token/query 的敏感样本，正控证明检测器非空转、报告解析为 false，绝不写 URL/正文/凭据/查询。
+- **清理恢复（T25/T26/T27）**：清缓存 allowlist 仅 reader_images/flowpage-export-*/快照 *.tmp，设备 `LocalDataMaintenanceInstrumentedTest` 4/4 通过；全量清理 WipeJournal 固定顺序、残留=Incomplete+remainingScopes+journal 存活、resume 续清、wipeSettled gate 不自动重连拉回，设备 `LocalDataWiperInstrumentedTest` 2/2（故障注入+resume）通过。
+
+### §11.3 遗留 .tmp 回收设备断言（本次补证）
+`LocalDataMaintenanceInstrumentedTest.clearCacheRemovesOnlyMediaAndTempPreservingUserData`（Pixel_Tablet API36，**4/4 通过**）：预置 `filesDir/snapshots/interrupted.tmp-123`、`orphan.txt`、正式 `<id>.txt`、reader_images 媒体、flowpage-export-* 临时；`clearCache()` 后 —— 快照 temp 被回收、正式 `<id>.txt` 与 orphan `.txt` **保留**、收藏/快照 meta/阅读位置/tombstone **全保留**、removedImages≥2 且 removedTempFiles≥2。满足 §11.3「.tmp 回收且不删正式 <id>.txt」遗留验收。
+
+### 门禁与设备证据（§11.8 复跑）
+| 项 | 结果 |
+|---|---|
+| JVM 单测 `:app:testDebugUnitTest` | **754 tests / 0 failures / 0 errors / 0 skipped** |
+| `:app:lintDebug` | **0 error / 18 warning** |
+| connected `LocalDataMaintenanceInstrumentedTest`（.tmp 取证） | **4/4 通过（Pixel_Tablet AVD）** |
+| §11 其余 connected（SyncScreen/Wiper/DataControl/Settings） | 9/9、2/2、10/10、2/2 通过（见 §11 段） |
+| 平台中立禁用词 grep | **CLEAN** |
+
+### 双方签字
+- 成员A（主实现）：§11.1–§11.7 实现与设备证据已交付（前批逐项签字）。
+- 成员B（质量与验收）：两轴评审 §11.1–§11.7 PASS；本 §11.8 全 30 项矩阵与专项报告复核 **PASS**（2026-12-25），按复核意见整改 3 处措辞后 **同意签字**。
+- Lead（架构与契约 Owner）：门禁真实性复核通过（单测 754/0、lint 0/18、connected .tmp 4/4，读 XML/报告末行核对）—— **已签字**（2026-12-25）。
+
+> 说明：T29 千条性能为 §12 专项，未在本章跑，保持 ◑（不伪装完成）；T18 系统 Sharesheet chooser 弹窗为真机手动专项（模拟器无 ACTION_SEND 目标），本地数据不变与「不误报成功」已设备验证。
+
