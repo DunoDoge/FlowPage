@@ -22,6 +22,11 @@ import com.dunodoge.flowpage.core.model.NormalizedUrl
  * `LibraryRepository.saveBookmark` at commit time, so if the already-existing target is deleted before
  * the user confirms, the link is re-evaluated against the latest facts (it can become NEW) and the
  * stale preview location is never used to open a deleted detail (spec: "收笺期间已有目标消失后重新判定").
+ *
+ * Failure path (§12.2): duplicate detection is now a single batched lookup. If that lookup FAILS, the
+ * whole preview returns the failure instead of silently treating un-located items as NEW. This is an
+ * intentional, safer change from the previous per-item loop (which mapped a per-item failure to a null
+ * location = NEW): a preview must not under-report duplicates. The happy path is unchanged.
  */
 class IntakePreviewUseCase(
     private val draftStore: DraftStore,
@@ -34,7 +39,8 @@ class IntakePreviewUseCase(
             is AppResult.Failure -> return loaded
         }
         // Resolve every OK item's current location in ONE batched lookup instead of one query per item
-        // (§12.2 I17 perf). The result is identical to the previous per-item `locateBookmark` loop.
+        // (§12.2 I17 perf). Happy path is identical to the previous per-item loop; the failure path is
+        // intentionally stricter (a failed batch aborts the preview rather than marking items NEW).
         val okItems = draft.items.filter { it.validation == IntakeValidation.OK && it.normalizedUrl != null }
         val located: Map<NormalizedUrl, ExistingBookmarkLocation> = if (okItems.isEmpty()) {
             emptyMap()

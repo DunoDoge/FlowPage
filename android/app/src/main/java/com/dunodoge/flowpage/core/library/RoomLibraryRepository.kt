@@ -354,6 +354,10 @@ class RoomLibraryRepository internal constructor(
             entities += database.bookmarkDao().findByUrls(chunk)
         }
         val byUrl = entities.associateBy { it.url }
+        if (byUrl.isEmpty()) return AppResult.Success(emptyMap()) // no matches → skip the folder prefetch
+        // The folder table is small and bounded (user folder count << bookmark count), so one full
+        // prefetch per preview costs O(#folders) — far below the ~900 per-item ancestor queries it
+        // replaces. Paths are then folded in memory with no further DB round-trips.
         val folderById = database.folderDao().allFolders().associate { it.id to it.toModel() }
         val located = LinkedHashMap<NormalizedUrl, ExistingBookmarkLocation>(urls.size)
         for (url in urls) {
