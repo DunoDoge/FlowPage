@@ -149,8 +149,8 @@ Android SDK 自带 `adb` / `emulator` / `perfetto` 下可运行。另保留底�
 
 | ID | 阈值与守恒条件 | 数据集 | 测量 | 证据落点 | 状态 |
 |---|---|---|---|---|---|
-| I17 | 1000 项预览 ≤ 2s；新增+已存在+无效+失败 = 1000 | intake-batch-1000 | 设备计时 + 计数求和 | §10.1 逐次表 / `build/perf_logcat_final_main.txt` | **达标**（批量查重优化后 68/61/122ms ≤ 2s；守恒=1000，见 §10.1） |
-| L30 | 1000 条筛选/排序/搜索首屏 ≤ 1s；滚动冻结 ≤ 500ms | library-management-1000 | 设备计时 + framestats | §10.2/§10.3/§10.4 表 | 首屏/分页**达标**（121/119/73、84/80/60、134/75/81ms；分页无重漏）；滚动冻结**未达标**（debug+软件 GPU p99 4700ms，需硬件复测，§10.4） |
+| I17 | 1000 项预览 ≤ 2s；新增+已存在+无效+失败 = 1000 | intake-batch-1000 | 设备计时 + 计数求和 | §10.1 逐次表 / `build/perf_logcat_final_main.txt` | **达标**（批量查重优化后 60/72/51ms ≤ 2s；守恒=1000，见 §10.1） |
+| L30 | 1000 条筛选/排序/搜索首屏 ≤ 1s；滚动冻结 ≤ 500ms | library-management-1000 | 设备计时 + framestats | §10.2/§10.3/§10.4 表 | 首屏/分页**达标**（133/102/160、108/91/115、110/167/82ms；分页无重漏）；滚动冻结**未达标**（debug+软件 GPU p99 4950ms，需硬件复测，§10.4） |
 | R26 | 1000 文字块及混合媒体首屏 ≤ 1s；冻结 ≤ 500ms | reader-blocks-1000 | 设备计时 + 网络计数 | §5 R26 行 / `*.perfetto-trace` | 未验收 |
 | T29 | 1000 条导入预览 ≤ 3s；HTML/JSON 导出 ≤ 5s；关系与回退计数守恒 | transfer-bookmarks-1000 | 设备计时 + 往返 diff | §5 T29 行 / `transfer_perf_note.txt` | 未验收 |
 
@@ -193,25 +193,29 @@ Android SDK 自带 `adb` / `emulator` / `perfetto` 下可运行。另保留底�
 
 | run# | 实测(ms) | 阈值(ms) | NEW | EXISTING | INVALID | FAILED | 合计 | 结果 |
 |---|---|---|---|---|---|---|---|---|
-| warmup（不计入达标） | 22 | — | 750 | 150 | 100 | 0 | 1000 | 预热，仅供透明 |
-| 1 | 68 | ≤2000 | 750 | 150 | 100 | 0 | 1000 | ✅ 达标 |
-| 2 | 61 | ≤2000 | 750 | 150 | 100 | 0 | 1000 | ✅ 达标 |
-| 3 | 122 | ≤2000 | 750 | 150 | 100 | 0 | 1000 | ✅ 达标 |
+| warmup（不计入达标） | 51 | — | 750 | 150 | 100 | 0 | 1000 | 预热，仅供透明 |
+| 1 | 60 | ≤2000 | 750 | 150 | 100 | 0 | 1000 | ✅ 达标 |
+| 2 | 72 | ≤2000 | 750 | 150 | 100 | 0 | 1000 | ✅ 达标 |
+| 3 | 51 | ≤2000 | 750 | 150 | 100 | 0 | 1000 | ✅ 达标 |
 
-结论：**I17 达标（优化后每轮 61–122ms ≤ 2s）**。语义/守恒完全不变：每轮 NEW 750（=700 新 + 50 批内待合并，
+结论：**I17 达标（优化后每轮 51–72ms ≤ 2s）**。语义/守恒完全不变：每轮 NEW 750（=700 新 + 50 批内待合并，
 预览阶段尚未入库故仍计 NEW，与优化前逐项注入判定一致）、EXISTING 150（库内已存在）、INVALID 100，合计=1000。
 优化：`IntakePreviewUseCase` 由“逐项 `locateBookmark`（≈900 次独立查询，每次含 OkHttp 归一化）”改为一次
 `LibraryRepository.locateBookmarks(urls)`（`WHERE url IN (...)` 分批查询 + 一次文件夹预取；入参为已归一化
-`NormalizedUrl`，不再重解析）。从优化前 3058/3584/3306ms 降至 68/61/122ms。JVM `IntakePreviewUseCaseTest`（5 用例）
-回归通过，位置/批内去重/只读语义不变。
+`NormalizedUrl`，不再重解析）。从优化前 3058/3584/3306ms 降至 60/72/51ms。JVM `IntakePreviewUseCaseTest`（5 用例）
+回归通过，位置/批内去重/只读语义不变。**失败路径语义（有意收紧）**：旧实现逐项查询，单项失败被静默当作 NEW；
+现批量查询失败则整体返回 `Failure`（happy path 不变），避免因读失败少报重复——这是刻意的更安全行为。
 
-### 10.2 L30 管理 1000 条首屏（阈值 ≤1s/次）
+### 10.2 L30 管理 1000 条首屏（阈值 ≤1s/次；**数据层代理 `observeBookmarks().first()`，非像素首帧**）
 
 | 场景 | run1(ms) | run2(ms) | run3(ms) | 阈值(ms) | 结果 |
 |---|---|---|---|---|---|
-| activeList（全量 1000 行） | 121 | 119 | 73 | ≤1000 | ✅ 达标 |
-| titleSort（标题排序 1000） | 84 | 80 | 60 | ≤1000 | ✅ 达标 |
-| search "Bookmark 05"（100 命中） | 134 | 75 | 81 | ≤1000 | ✅ 达标 |
+| activeList（全量 1000 行） | 133 | 102 | 160 | ≤1000 | ✅ 达标 |
+| titleSort（标题排序 1000） | 108 | 91 | 115 | ≤1000 | ✅ 达标 |
+| search "Bookmark 05"（100 命中） | 110 | 167 | 82 | ≤1000 | ✅ 达标 |
+
+> 口径：上表为**数据层代理**（真实 Room 上的 `observeBookmarks(query).first()`，即查询+投影耗时），**非像素首帧**
+> （不含 Compose measure/layout/draw）。像素首帧不在本子项范围。
 
 ### 10.3 L30 连续分页 / 保存去重 / SQL 计划
 
@@ -232,22 +236,26 @@ Android SDK 自带 `adb` / `emulator` / `perfetto` 下可运行。另保留底�
 
 | 指标 | 读数 |
 |---|---|
-| Total frames rendered | 97（确为 1000 行列表，非空库） |
-| Janky frames | 91（93.81%） |
-| 50th / 90th / 95th / 99th percentile | 93 / 150 / 250 / **4700 ms** |
+| Total frames rendered | 93（确为 1000 行列表，非空库；已知行 `B-0000` 已断言可见） |
+| Janky frames | 88（94.62%） |
+| 50th / 90th / 95th / 99th percentile | 150 / 200 / 300 / **4950 ms** |
 | GPU 90/95/99th percentile | 4950 / 4950 / 4950 ms（swiftshader 软件 GPU） |
 | verdict（p99 ≤ 500ms） | **FAIL** |
 
-结论：**L30 滚动冻结在 debug + swiftshader 软件渲染模拟器上未达标**（p90=150ms 尚可、p99=4700ms，GPU 分位 4950ms
+结论：**L30 滚动冻结在 debug + swiftshader 软件渲染模拟器上未达标**（p90=200ms 尚可、p99=4950ms，GPU 分位 4950ms
 表明是软件 GPU 停顿而非 UI 逻辑；已用真实 1000 行列表采集，非空库、非估算）。该读数为软件渲染口径，非硬件验收
 信号（同底座 R1），达标判定需硬件 GPU / release 真机复测。原始 logcat：`build/perf_scroll_final.txt`。
+
+> 口径补充：本节为**单次采集（run=1）**，未取平均、未做多次复测（多次复测成本高，留待硬件真机补）。
+> 该测试会 **`clearAllTables()` 清空并重灌 app 真实持久库**，仅限**干净 debug 构建 + 专用测试模拟器/设备**运行；
+> 代码已加防护（非 debuggable 构建直接断言失败），严禁用于日常使用中的设备。
 
 ### 10.5 connected 结果
 
 - 主类 `connectedDebugAndroidTest`（class=`IntakeLibraryPerfInstrumentedTest`）→ Pixel_Tablet(AVD)-16
   **5 用例：5 通过 / 0 失败**（I17 预览、管理首屏、连续分页、保存去重、SQL 计划）。
 - 滚动类 `connectedDebugAndroidTest`（class=`LibraryScrollPerfInstrumentedTest`）→ **1 用例：1 通过**
-  （真实渲染 97 帧、采集有效；阈值 verdict=FAIL 已记入 §10.4）。
+  （已知行 `B-0000` 可见、真实渲染 93 帧、采集有效；阈值 verdict=FAIL 已记入 §10.4）。
 - 原始 logcat：`build/perf_logcat_final_main.txt`、`build/perf_scroll_final.txt`。
 
 ### 10.6 Debug 门禁真实结果
