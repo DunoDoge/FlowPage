@@ -171,3 +171,24 @@ applicationId、版本号均为固定值，不填假定占位；发布门禁会�
 |---|---|---|
 | 隐私说明与发布检查 | 隐私声明、发布放行 | 项目 Owner（B-09） |
 | 签名密钥保管 | 正式 release 密钥拥有与保管 | 项目 Owner（B-03） |
+---
+
+## 14. §12.6 四组功能开关门控与回滚
+
+四组能力（I 收笺 / L 管理 / R 阅读 / T 转移）由 `RELEASED_FEATURE_GROUPS` BuildConfig 字段单点控制
+（`FeatureGroup` + `ReleaseFeatureGates`，`feature/shell/FeatureGroup.kt`）；`FeatureDependencies.production(releasedGroups=...)`
+对**未释放组**把其依赖置 null → 走既有「依赖为 null 即入口隐藏、无占位」语义**隐藏入口**，release 无 fake/占位入口。
+`AppContainer` 传入 `ReleaseFeatureGates.released`（来自 BuildConfig）。
+
+| 项 | 说明 |
+|---|---|
+| 构建字段 | `buildConfigField("String","RELEASED_FEATURE_GROUPS","\"INTAKE,LIBRARY,READER,TRANSFER\"")`（debug/release 均列全部已验收组） |
+| 未通过项保持 N | 未列入字段的组：其入口在此构建隐藏（依赖 null），无占位、无虚假入口 |
+| 回滚 | **仅从 release 列表移除 token**（隐藏该组入口）；不删表、不清库、不删远端记录，保留新 schema(v1) 与用户数据 |
+| 门禁 | `verifyReleaseFeatureGating`（纳入 `verifyReleaseCompliance`）：release 仅列已知组、debug ⊇ release、无 `fallbackToDestructiveMigration`、入口源码无占位/调试 token；`ReleaseFeatureGatingTest` 覆盖解析/过滤逻辑 |
+| 无 fake/后门 | 测试替身仅编译进 sharedTest/test/androidTest，main 不引用；`verifyReleaseNoDebugArtifacts` 断言 release dex 无 fake 类 |
+
+矩阵证据：**I18/L31/R27/T30** —— 四组 release 开关单点（`FeatureGroup` / `RELEASED_FEATURE_GROUPS`）+ 未释放组入口隐藏
+（`FeatureDependencies` null 依赖、无占位）+ release 无 fake（`verifyReleaseNoDebugArtifacts`）+ 回滚保留数据
+（无 destructive fallback，`verifyReleaseFeatureGating`）。本批实际放行四组（均列于 `RELEASED_FEATURE_GROUPS`，因各组核心验收为 C）；
+若某组验收未过，从 release 列表移除即可隐藏其入口（N）。
