@@ -173,6 +173,12 @@ class FeatureDependencies(
             shareLauncher: ShareLauncher? = null,
             diagnosticsRepository: DiagnosticsRepository? = null,
             syncStatusStore: SyncStatusStore? = null,
+            /**
+             * Groups released in this build (§12.6). Default [FeatureGroup.ALL] keeps every verified
+             * entry; an absent group has its entries hidden (its deps are nulled), never a placeholder.
+             * Rollback = drop a group token from the release list only; schema/data are untouched.
+             */
+            releasedGroups: Set<FeatureGroup> = FeatureGroup.ALL,
         ): FeatureDependencies = FeatureDependencies(
             libraryRepository = libraryRepository,
             settingsRepository = settingsRepository,
@@ -182,27 +188,35 @@ class FeatureDependencies(
             localData = localData,
             localDataWiper = localDataWiper,
             syncConnectionStore = syncConnectionStore,
-            intakeUseCases = intakeUseCases,
-            intakePreviewUseCase = intakePreviewUseCase,
-            captureUseCase = captureUseCase,
+            intakeUseCases = intakeUseCases.takeIf { FeatureGroup.INTAKE in releasedGroups },
+            intakePreviewUseCase = intakePreviewUseCase.takeIf { FeatureGroup.INTAKE in releasedGroups },
+            captureUseCase = captureUseCase.takeIf { FeatureGroup.INTAKE in releasedGroups },
             // When the injected repository is the Room-backed store it already provides paging; otherwise
             // (pure fakes) the feed stays null and the list degrades to a plain read. Never fake pages.
-            libraryPagingFeed = libraryPagingFeed ?: (libraryRepository as? LibraryPagingFeed),
-            batchRepository = batchRepository,
-            organizerRepository = organizerRepository,
+            libraryPagingFeed = if (FeatureGroup.LIBRARY in releasedGroups) {
+                libraryPagingFeed ?: (libraryRepository as? LibraryPagingFeed)
+            } else {
+                null
+            },
+            batchRepository = batchRepository.takeIf { FeatureGroup.LIBRARY in releasedGroups },
+            organizerRepository = organizerRepository.takeIf { FeatureGroup.LIBRARY in releasedGroups },
             // The Room-backed library store also implements the detail write surface; deriving it keeps
             // existing production() callers (real repository) working without an extra argument.
-            detailRepository = detailRepository ?: (libraryRepository as? DetailWriteRepository),
-            readerRepository = readerRepository,
-            articleFetch = articleFetch,
-            imageRepository = imageRepository,
-            externalNavigator = externalNavigator,
-            mediaSessionController = mediaSessionController,
-            schemeLauncher = schemeLauncher,
-            transferUseCases = transferUseCases,
-            importSourceHolder = importSourceHolder,
-            createExportTarget = createExportTarget,
-            shareLauncher = shareLauncher,
+            detailRepository = if (FeatureGroup.LIBRARY in releasedGroups) {
+                detailRepository ?: (libraryRepository as? DetailWriteRepository)
+            } else {
+                null
+            },
+            readerRepository = readerRepository.takeIf { FeatureGroup.READER in releasedGroups },
+            articleFetch = articleFetch.takeIf { FeatureGroup.READER in releasedGroups },
+            imageRepository = imageRepository.takeIf { FeatureGroup.READER in releasedGroups },
+            externalNavigator = externalNavigator.takeIf { FeatureGroup.READER in releasedGroups },
+            mediaSessionController = mediaSessionController.takeIf { FeatureGroup.READER in releasedGroups },
+            schemeLauncher = schemeLauncher.takeIf { FeatureGroup.READER in releasedGroups },
+            transferUseCases = transferUseCases.takeIf { FeatureGroup.TRANSFER in releasedGroups },
+            importSourceHolder = importSourceHolder.takeIf { FeatureGroup.TRANSFER in releasedGroups },
+            createExportTarget = createExportTarget.takeIf { FeatureGroup.TRANSFER in releasedGroups },
+            shareLauncher = shareLauncher.takeIf { FeatureGroup.TRANSFER in releasedGroups },
             diagnosticsRepository = diagnosticsRepository,
             syncStatusStore = syncStatusStore,
         )

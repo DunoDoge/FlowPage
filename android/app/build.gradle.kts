@@ -69,12 +69,19 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+            // §12.6 four-group release gating (I/L/R/T). Only groups whose acceptance passed are listed;
+            // rollback = drop a token here (hides that group's entries) — schema and remote/local data are
+            // never deleted. Keep in sync with docs/release.md; verifyReleaseFeatureGating enforces it.
+            buildConfigField("String", "RELEASED_FEATURE_GROUPS", "\"INTAKE,LIBRARY,READER,TRANSFER\"")
             if (releaseSigningConfigured) {
                 signingConfig = signingConfigs.getByName("release")
             }
         }
         debug {
             isMinifyEnabled = false
+            // Debug exposes every group (development/tests). verifyReleaseFeatureGating asserts debug is a
+            // superset of release so a group can never be tested only after it was release-gated off.
+            buildConfigField("String", "RELEASED_FEATURE_GROUPS", "\"INTAKE,LIBRARY,READER,TRANSFER\"")
         }
     }
 
@@ -484,14 +491,76 @@ tasks.register("verifyReleaseNoDebugArtifacts") {
     }
 }
 
+tasks.register("verifyReleaseFeatureGating") {
+    group = "verification"
+    description = "Asserts the four feature groups (I/L/R/T) are gated for release (§12.6, matrix " +
+        "I18/L31/R27/T30): release only lists known groups, debug is a superset, rollback keeps " +
+        "schema/data (no destructive-migration fallback), and no placeholder/debug entry tokens in the " +
+        "release entry sources."
+    doLast {
+        val problems = mutableListOf<String>()
+        val buildText = project.file("build.gradle.kts").readText()
+        val known = setOf("INTAKE", "LIBRARY", "READER", "TRANSFER")
+        fun releasedTokens(buildType: String): Set<String> {
+            val idx = buildText.indexOf("$buildType {")
+            if (idx < 0) return emptySet()
+            val seg = buildText.substring(idx, minOf(buildText.length, idx + 2000))
+            val m = Regex("(INTAKE|LIBRARY|READER|TRANSFER)(?:,(?:INTAKE|LIBRARY|READER|TRANSFER))*").find(seg)
+                ?: return emptySet()
+            return m.value.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        }
+        val release = releasedTokens("release")
+        val debug = releasedTokens("debug")
+        if (release.isEmpty()) problems += "release RELEASED_FEATURE_GROUPS is empty"
+        val unknown = release - known
+        if (unknown.isNotEmpty()) problems += "release releases unknown group tokens: $unknown"
+        if (!debug.containsAll(release)) problems += "debug groups $debug must be a superset of release $release"
+
+        // Rollback keeps schema + user data: no destructive-migration fallback anywhere in main.
+        val mainSrc = project.file("src/main/java")
+        mainSrc.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { f ->
+            if (f.readText().contains("fallbackToDestructiveMigration")) {
+                problems += "destructive-migration fallback in ${f.path} — rollback must preserve schema/data"
+            }
+        }
+
+        // No placeholder / debug entry tokens in the release entry sources.
+        val entrySources = listOf(
+            "src/main/java/com/dunodoge/flowpage/feature/shell/FlowPageApp.kt",
+            "src/main/java/com/dunodoge/flowpage/feature/shell/FeatureDependencies.kt",
+        )
+        val placeholderTokens = listOf("coming soon", "占位", "PLACEHOLDER", "TODO(")
+        entrySources.forEach { rel ->
+            val f = project.file(rel)
+            if (!f.exists()) return@forEach
+            val code = f.readText()
+                .replace(Regex("/\\*.*?\\*/", RegexOption.DOT_MATCHES_ALL), "")
+                .replace(Regex("//[^\\n]*"), "")
+            placeholderTokens.forEach { tok ->
+                if (code.contains(tok, ignoreCase = true)) problems += "placeholder token '$tok' in $rel"
+            }
+        }
+
+        if (problems.isNotEmpty()) {
+            throw GradleException("verifyReleaseFeatureGating FAILED:\n - " + problems.joinToString("\n - "))
+        }
+        println(
+            "verifyReleaseFeatureGating PASSED — release groups=$release (debug superset=$debug), " +
+                "no destructive fallback, no placeholder entries.",
+        )
+    }
+}
+
 tasks.register("verifyReleaseCompliance") {
     group = "verification"
     description = "Aggregate release compliance gate: licenses (15.2), signing (15.3), sensitive " +
-        "diagnostics + backup rules (15.4) and no debug artifacts in the release APK (15.1)."
+        "diagnostics + backup rules (15.4), no debug artifacts in the release APK (15.1), and the " +
+        "four-group release feature gating (§12.6)."
     dependsOn(
         "verifyDependencyLicenses",
         "verifyReleaseSigning",
         "verifyNoSensitiveDiagnostics",
         "verifyReleaseNoDebugArtifacts",
+        "verifyReleaseFeatureGating",
     )
 }

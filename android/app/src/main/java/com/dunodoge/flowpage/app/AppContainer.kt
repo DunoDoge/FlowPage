@@ -73,6 +73,7 @@ import com.dunodoge.flowpage.core.sync.SyncStatusStore
 import com.dunodoge.flowpage.core.sync.WebDavClientFactory
 import com.dunodoge.flowpage.core.sync.WebDavSyncRoundExecutor
 import com.dunodoge.flowpage.feature.shell.FeatureDependencies
+import com.dunodoge.flowpage.feature.shell.ReleaseFeatureGates
 import com.dunodoge.flowpage.feature.sync.SyncTriggers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -411,6 +412,7 @@ class AppContainer(application: Application) {
             shareLauncher = AndroidShareLauncher(applicationContext),
             diagnosticsRepository = diagnosticsRepository,
             syncStatusStore = syncStatusStore,
+            releasedGroups = ReleaseFeatureGates.released,
         )
     }
 
