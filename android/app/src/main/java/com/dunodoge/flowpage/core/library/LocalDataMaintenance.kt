@@ -9,8 +9,10 @@ import com.dunodoge.flowpage.core.model.AppErrorCode
 import com.dunodoge.flowpage.core.model.BookmarkId
 import com.dunodoge.flowpage.core.model.SnapshotStatus
 import com.dunodoge.flowpage.core.model.SyncEntityType
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /** A bookmark whose snapshot is missing or corrupt, for the settings re-fetch entry. */
@@ -28,9 +30,7 @@ data class SnapshotProblem(
 data class ClearCacheResult(
     val removedImages: Int,
     val removedTempFiles: Int,
-) {
-    val removedTotal: Int get() = removedImages + removedTempFiles
-}
+)
 
 /**
  * Allowlist for cache cleanup (task 11.3 / T25). Only rebuildable media inside the reader-image cache
@@ -137,7 +137,13 @@ class LocalDataMaintenance(
         }
 
     suspend fun clearCache(): AppResult<ClearCacheResult> = try {
-        AppResult.Success(CacheCleaner.clear(cacheDir))
+        // All deletion is file-system IO: run it off the main thread so the settings action never blocks.
+        withContext(Dispatchers.IO) {
+            val cache = CacheCleaner.clear(cacheDir)
+            // Also reclaim leftover snapshot temp files (never a committed `<id>.txt` body).
+            val tempTotal = cache.removedTempFiles + snapshotStore.removeTempFiles()
+            AppResult.Success(cache.copy(removedTempFiles = tempTotal))
+        }
     } catch (failure: Exception) {
         AppResult.Failure(AppError(AppErrorCode.LOCAL_WRITE_FAILED, OperationKind.UNKNOWN))
     }

@@ -164,6 +164,21 @@ class RoomSnapshotStore internal constructor(
         return deleted
     }
 
+    /**
+     * Deletes leftover intermediate temp files in the snapshots dir (names containing `.tmp-` or ending in
+     * `.tmp`). A committed `<id>.txt` body is NEVER matched, so cache cleanup can safely reclaim temp
+     * residue without touching any snapshot body.
+     */
+    suspend fun removeTempFiles(): Int {
+        val files = snapshotsDir().listFiles() ?: return 0
+        var deleted = 0
+        for (file in files) {
+            val isTemp = file.isFile && (file.name.contains(".tmp-") || file.name.endsWith(".tmp"))
+            if (isTemp && file.delete()) deleted++
+        }
+        return deleted
+    }
+
     private fun writeVerified(target: File, content: ByteArray) {
         FileOutputStream(target).use { output ->
             output.write(content)

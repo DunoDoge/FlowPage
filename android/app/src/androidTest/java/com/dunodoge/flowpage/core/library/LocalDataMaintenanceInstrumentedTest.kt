@@ -107,14 +107,17 @@ class LocalDataMaintenanceInstrumentedTest {
         // Snapshot bodies (*.txt) are never cache: a valid body and even an orphan .txt must survive.
         File(root, "snapshots").mkdirs()
         val orphan = File(root, "snapshots/orphan.txt").apply { writeText("orphan") }
+        // Leftover intermediate snapshot temp file: safe to reclaim, unlike a committed <id>.txt body.
+        val snapshotTemp = File(root, "snapshots/interrupted.tmp-123").apply { writeText("temp") }
 
         val result = maintenance.clearCache().getOrNull()!!
 
         assertTrue(result.removedImages >= 2)
-        assertTrue(result.removedTempFiles >= 1)
+        assertTrue(result.removedTempFiles >= 2)
         assertFalse(image1.exists())
         assertFalse(image2.exists())
         assertFalse(exportTemp.exists())
+        assertFalse("snapshot temp file must be reclaimed", snapshotTemp.exists())
         assertTrue(snapshotFile(rawId).exists())
         assertTrue("snapshot body must never be treated as cache", orphan.exists())
         assertNotNull(database.bookmarkDao().findById(rawId))

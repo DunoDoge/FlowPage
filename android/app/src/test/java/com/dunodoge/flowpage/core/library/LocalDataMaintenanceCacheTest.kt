@@ -59,7 +59,7 @@ class LocalDataMaintenanceCacheTest {
 
         assertEquals(2, result.removedImages)
         assertEquals(1, result.removedTempFiles)
-        assertEquals(3, result.removedTotal)
+
         assertFalse(image1.exists())
         assertFalse(image2.exists())
         assertFalse(export.exists())
