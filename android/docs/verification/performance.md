@@ -149,8 +149,8 @@ Android SDK 自带 `adb` / `emulator` / `perfetto` 下可运行。另保留底�
 
 | ID | 阈值与守恒条件 | 数据集 | 测量 | 证据落点 | 状态 |
 |---|---|---|---|---|---|
-| I17 | 1000 项预览 ≤ 2s；新增+已存在+无效+失败 = 1000 | intake-batch-1000 | 设备计时 + 计数求和 | §10.1 逐次表 / `build/perf_logcat_12_2.txt` | **未达标**（debug 模拟器 3058/3584/3306ms > 2s；守恒=1000，见 §10.1） |
-| L30 | 1000 条筛选/排序/搜索首屏 ≤ 1s；滚动冻结 ≤ 500ms | library-management-1000 | 设备计时 + framestats | §10.2/§10.3 表 / `build/perf_logcat_12_2.txt` | 首屏/分页**达标**（96/68/99、157/89/94、101/110/110ms；分页无重漏）；滚动冻结**未验收**（§10.4） |
+| I17 | 1000 项预览 ≤ 2s；新增+已存在+无效+失败 = 1000 | intake-batch-1000 | 设备计时 + 计数求和 | §10.1 逐次表 / `build/perf_logcat_final_main.txt` | **达标**（批量查重优化后 68/61/122ms ≤ 2s；守恒=1000，见 §10.1） |
+| L30 | 1000 条筛选/排序/搜索首屏 ≤ 1s；滚动冻结 ≤ 500ms | library-management-1000 | 设备计时 + framestats | §10.2/§10.3/§10.4 表 | 首屏/分页**达标**（121/119/73、84/80/60、134/75/81ms；分页无重漏）；滚动冻结**未达标**（debug+软件 GPU p99 4700ms，需硬件复测，§10.4） |
 | R26 | 1000 文字块及混合媒体首屏 ≤ 1s；冻结 ≤ 500ms | reader-blocks-1000 | 设备计时 + 网络计数 | §5 R26 行 / `*.perfetto-trace` | 未验收 |
 | T29 | 1000 条导入预览 ≤ 3s；HTML/JSON 导出 ≤ 5s；关系与回退计数守恒 | transfer-bookmarks-1000 | 设备计时 + 往返 diff | §5 T29 行 / `transfer_perf_note.txt` | 未验收 |
 
@@ -193,25 +193,25 @@ Android SDK 自带 `adb` / `emulator` / `perfetto` 下可运行。另保留底�
 
 | run# | 实测(ms) | 阈值(ms) | NEW | EXISTING | INVALID | FAILED | 合计 | 结果 |
 |---|---|---|---|---|---|---|---|---|
-| warmup（不计入达标） | 3995 | — | 750 | 150 | 100 | 0 | 1000 | 预热（JIT/DB），仅供透明 |
-| 1 | 3058 | ≤2000 | 750 | 150 | 100 | 0 | 1000 | **未达标** |
-| 2 | 3584 | ≤2000 | 750 | 150 | 100 | 0 | 1000 | **未达标** |
-| 3 | 3306 | ≤2000 | 750 | 150 | 100 | 0 | 1000 | **未达标** |
-| 批量预取诊断（非生产路径） | ≈0 | — | 750 | 150 | 100 | — | 1000 | 仅供优化参考 |
+| warmup（不计入达标） | 22 | — | 750 | 150 | 100 | 0 | 1000 | 预热，仅供透明 |
+| 1 | 68 | ≤2000 | 750 | 150 | 100 | 0 | 1000 | ✅ 达标 |
+| 2 | 61 | ≤2000 | 750 | 150 | 100 | 0 | 1000 | ✅ 达标 |
+| 3 | 122 | ≤2000 | 750 | 150 | 100 | 0 | 1000 | ✅ 达标 |
 
-结论：计数守恒每轮均=1000（NEW 750 = 700 新 + 50 批内待合并；EXISTING 150 = 库内已存在；INVALID 100）；
-但逐项预览分类 **3.06–3.58s 均 > 2000ms → I17 未达标（未验收）**。根因：生产 `IntakePreviewUseCase`
-对每个 OK 项执行一次 `locateBookmark`（每项含 URL 归一化 + SQLite 查询 + 文件夹路径），1000 项≈900 次独立查询；
-本测量用更省的 `findExistingBookmark`（单查、无 folderPath）仍已是**下界**。批量预取 URL 集合后内存判重≈0ms，
-说明改为“一次批量查重 + 内存比对”即可达标——列为优化建议（本次不改生产代码，属范围外）。
+结论：**I17 达标（优化后每轮 61–122ms ≤ 2s）**。语义/守恒完全不变：每轮 NEW 750（=700 新 + 50 批内待合并，
+预览阶段尚未入库故仍计 NEW，与优化前逐项注入判定一致）、EXISTING 150（库内已存在）、INVALID 100，合计=1000。
+优化：`IntakePreviewUseCase` 由“逐项 `locateBookmark`（≈900 次独立查询，每次含 OkHttp 归一化）”改为一次
+`LibraryRepository.locateBookmarks(urls)`（`WHERE url IN (...)` 分批查询 + 一次文件夹预取；入参为已归一化
+`NormalizedUrl`，不再重解析）。从优化前 3058/3584/3306ms 降至 68/61/122ms。JVM `IntakePreviewUseCaseTest`（5 用例）
+回归通过，位置/批内去重/只读语义不变。
 
 ### 10.2 L30 管理 1000 条首屏（阈值 ≤1s/次）
 
 | 场景 | run1(ms) | run2(ms) | run3(ms) | 阈值(ms) | 结果 |
 |---|---|---|---|---|---|
-| activeList（全量 1000 行） | 96 | 68 | 99 | ≤1000 | ✅ 达标 |
-| titleSort（标题排序 1000） | 157 | 89 | 94 | ≤1000 | ✅ 达标 |
-| search "Bookmark 05"（100 命中） | 101 | 110 | 110 | ≤1000 | ✅ 达标 |
+| activeList（全量 1000 行） | 121 | 119 | 73 | ≤1000 | ✅ 达标 |
+| titleSort（标题排序 1000） | 84 | 80 | 60 | ≤1000 | ✅ 达标 |
+| search "Bookmark 05"（100 命中） | 134 | 75 | 81 | ≤1000 | ✅ 达标 |
 
 ### 10.3 L30 连续分页 / 保存去重 / SQL 计划
 
@@ -224,18 +224,31 @@ Android SDK 自带 `adb` / `emulator` / `perfetto` 下可运行。另保留底�
   - trashList：`SCAN bookmarks USING INDEX index_bookmarks_modifiedAt` + `USE TEMP B-TREE FOR RIGHT PART OF ORDER BY`
   - keysetLatest：`SEARCH bookmarks USING INDEX index_bookmarks_deletedAt_purgeAfter (deletedAt=?)` + `USE TEMP B-TREE FOR ORDER BY`
 
-### 10.4 滚动冻结 ≤500ms（L30 子项）——**未验收**
+### 10.4 滚动冻结 ≤500ms（L30 子项）——**未达标（debug + 软件 GPU 口径）**
 
-`dumpsys gfxinfo com.dunodoge.flowpage framestats` 需运行中的 app 铺满 1000 行；本 emulator 无“把 1000 行灌入运行中
-app”的自动化路径（instrumented 用内存库、运行 app 为独立持久库），实测空库滚动 `Total frames rendered: 0`（无滚动内容）。
-故 **1000 行滚动冻结 = 未验收**，不以上述空库读数充当通过。采集命令与原始读数：`build/verify/perf/gfxinfo.txt`、
-`build/verify/perf/gfxinfo_framestats.txt`。达标判定待 release-like/真机 + 可注入 1000 行的滚动用例补齐。
+真实运行 app + 注入 1000 行 + UiAutomator 滑动 + `dumpsys gfxinfo`（设备测试 `LibraryScrollPerfInstrumentedTest`：
+经 `FlowPageApplication.container` 向真实持久库写入 `PerformanceDataset` 1000 行，启动 `MainActivity`，UiAutomator
+上滑 8 次，先 `dumpsys gfxinfo <pkg> reset` 再滑动、最后 `dumpsys gfxinfo <pkg>` 汇总）：
+
+| 指标 | 读数 |
+|---|---|
+| Total frames rendered | 97（确为 1000 行列表，非空库） |
+| Janky frames | 91（93.81%） |
+| 50th / 90th / 95th / 99th percentile | 93 / 150 / 250 / **4700 ms** |
+| GPU 90/95/99th percentile | 4950 / 4950 / 4950 ms（swiftshader 软件 GPU） |
+| verdict（p99 ≤ 500ms） | **FAIL** |
+
+结论：**L30 滚动冻结在 debug + swiftshader 软件渲染模拟器上未达标**（p90=150ms 尚可、p99=4700ms，GPU 分位 4950ms
+表明是软件 GPU 停顿而非 UI 逻辑；已用真实 1000 行列表采集，非空库、非估算）。该读数为软件渲染口径，非硬件验收
+信号（同底座 R1），达标判定需硬件 GPU / release 真机复测。原始 logcat：`build/perf_scroll_final.txt`。
 
 ### 10.5 connected 结果
 
-`connectedDebugAndroidTest`（class=IntakeLibraryPerfInstrumentedTest）→ Pixel_Tablet(AVD)-16 上 **5 用例：4 通过 / 1 失败**
-（失败 = `intakePreview1000Under2sAndConserves`，I17 预览真实超 2s，见 §10.1；其余 管理首屏/连续分页/保存去重/SQL 计划 全通过）。
-原始 logcat：`build/perf_logcat_12_2.txt`；结果 XML：`app/build/outputs/androidTest-results/connected/debug/TEST-Pixel_Tablet(AVD) - 16-_app-.xml`。
+- 主类 `connectedDebugAndroidTest`（class=`IntakeLibraryPerfInstrumentedTest`）→ Pixel_Tablet(AVD)-16
+  **5 用例：5 通过 / 0 失败**（I17 预览、管理首屏、连续分页、保存去重、SQL 计划）。
+- 滚动类 `connectedDebugAndroidTest`（class=`LibraryScrollPerfInstrumentedTest`）→ **1 用例：1 通过**
+  （真实渲染 97 帧、采集有效；阈值 verdict=FAIL 已记入 §10.4）。
+- 原始 logcat：`build/perf_logcat_final_main.txt`、`build/perf_scroll_final.txt`。
 
 ### 10.6 Debug 门禁真实结果
 
@@ -244,7 +257,7 @@ app”的自动化路径（instrumented 用内存库、运行 app 为独立持�
 
 ### 10.7 I17/L30 证据落点
 
-- 设备测试：`app/src/androidTest/java/com/dunodoge/flowpage/perf/IntakeLibraryPerfInstrumentedTest.kt`
-- 逐次 logcat：`build/perf_logcat_12_2.txt`（PERF_I17 warmup/run1-3/batched、PERF_L30 各场景 run1-3、PERF_PLAN）
-- 滚动采集：`build/verify/perf/gfxinfo.txt`、`gfxinfo_framestats.txt`（空库，见 §10.4）
-- connected 结果 XML：`app/build/outputs/androidTest-results/connected/debug/TEST-Pixel_Tablet(AVD) - 16-_app-.xml`
+- 设备测试：`app/src/androidTest/java/com/dunodoge/flowpage/perf/IntakeLibraryPerfInstrumentedTest.kt`（I17/L30
+  首屏/分页/保存/计划）、`LibraryScrollPerfInstrumentedTest.kt`（滚动冻结）
+- 逐次 logcat：`build/perf_logcat_final_main.txt`（PERF_I17 / PERF_L30 / PERF_PLAN）、`build/perf_scroll_final.txt`（PERF_SCROLL）
+- connected 结果 XML：`app/build/outputs/androidTest-results/connected/debug/`
