@@ -63,10 +63,19 @@
 - `:app:assembleRelease` / `:app:bundleRelease` → **BUILD SUCCESSFUL**。
 - `verifyReleaseCompliance` → **PASSED**（`verifyDependencyLicenses` 185 / `verifyReleaseSigning` apksigner 0 且非 Debug / `verifyNoSensitiveDiagnostics` / `verifyReleaseNoDebugArtifacts` / `verifyReleaseFeatureGating` release=[INTAKE,LIBRARY,READER,TRANSFER]）。
 
-## 7. 截图清单（adb pull 持久目录，`build/` 不入库）
+## 7. 截图证据表（adb pull 持久目录 `android/build/verify/release-smoke/fp-smoke/`，`build/` 不入库）
 
-`android/build/verify/release-smoke/fp-smoke/`：
-`01_home.png`、`01_home.xml`、`02_intake.png`、`02_intake.xml`、`03_after_confirm.png`、`03_after_confirm.xml`、`05_settings.png`、`05_settings.xml`、`09_sync.png`、`09_sync.xml`（人眼核验）。
+| 文件 | 字节 | PNG 有效 | 用途 |
+|---|---|---|---|
+| `01_home.png` | 103,768 | ✅ `89 50 4E 47` | 冷启动→主页 |
+| `02_intake.png` | 94,086 | ✅ | 收笺预览（确认前零写入） |
+| `03_after_confirm.png` | 108,132 | ✅（重截修复，原 0 字节已替换） | 收笺确认→落库完成页 |
+| `05_settings.png` | 174,733 | ✅（重截修复，原 0 字节已替换） | 设置页（迁移/同步/诊断宿主） |
+| `09_sync.png` | 147,166 | ✅ | 前台同步页（未连接/未配置） |
+
+> 对应 uiautomator dump 文本（`*.xml`）为该页“已到达”的文本证据。**修正记录**：`03_after_confirm.png` 与
+> `05_settings.png` 早前捕获为 **0 字节**（screencap 失败、曾误记 PASS）；本轮已可靠重截（先确认页面在屏 → `screencap -p`
+> → 校验字节 > 0 且 PNG 头 `89 50 4E 47 0D 0A 1A 0A`）替换为有效 **108,132 / 174,733** 字节 png。全部 5 张 png 均非 0 且为 PNG。
 
 ## 8. 已知限制 / 未验证项（如实）
 
@@ -74,4 +83,6 @@
 - 阅读详情/正文、整理操作、导出预览的**端到端 UI 交互在本轮未到达**（点击命中收笺完成浮层），记 FAIL；由既有设备套件覆盖，**待真机**交互复核。
 - **真实 chooser 分享目标、真实 SAF 文件选择器、真实 WebDAV 远端行为 = 待真机（N）**。
 - 诊断页、清理（数据控制）页本轮未采集，分别以静态门禁 `verifyNoSensitiveDiagnostics` 与既有 `LocalDataWiperInstrumentedTest` 覆盖，标“门禁/套件级、非页面冒烟”。
-- 签名用本地 `keystore.properties`（gitignored，`CN=FlowPage Local Release`）；正式发布须 Owner 正式密钥替换。
+- 签名用本地 `keystore.properties`（gitignored，`CN=FlowPage Local Release`）；正式发布须 Owner 正式密钥替换。- **待真机 §13.2 遗留（签名产物完整端到端冒烟）**：阅读(详情/正文) / 整理(已读·星标·移动·删除) / 迁移导出预览 / 诊断页 /
+  清理(数据控制)页 / **真实 chooser 分享目标** / **真实 SAF 选择器** / **真实 WebDAV 同步** —— 本轮 emulator UI 自动化**未到达**，
+  明确列为 **待真机 §13.2 遗留**，**不以既有 Debug 设备套件冒充签名产物冒烟**（既有套件仅证明 Debug 行为，不等价于签名产物端到端）。
