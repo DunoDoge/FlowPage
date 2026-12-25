@@ -121,6 +121,17 @@ class SyncConnectionStore(
         }
     }
 
+    /**
+     * Deletes every persisted connection and clears the cached active id (full local-data wipe
+     * SYNC_CONNECTIONS scope, task 11.4). Credentials are cleared separately by the CREDENTIALS scope.
+     * After this the engine gate resolves no active connection, so it stays UNCONFIGURED (zero network).
+     */
+    suspend fun disableAll() {
+        val dao = database.syncConnectionDao()
+        dao.all().forEach { dao.deleteById(it.id) }
+        cachedActiveId = null
+    }
+
     private fun classify(error: AppError): VerificationStatus = when (error.code) {
         AppErrorCode.AUTHENTICATION_FAILED -> VerificationStatus.INVALID_CREDENTIALS
         AppErrorCode.PERMISSION_DENIED -> VerificationStatus.PERMISSION_DENIED

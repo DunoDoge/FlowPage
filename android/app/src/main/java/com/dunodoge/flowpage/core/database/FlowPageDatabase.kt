@@ -58,6 +58,9 @@ abstract class FlowPageDatabase : RoomDatabase() {
 
     internal abstract fun wipeJournalDao(): WipeJournalDao
 
+    /** Table-wide deletes/counts for the full local-data wipe (task 11.4); no schema change. */
+    internal abstract fun wipeDao(): WipeDao
+
     internal abstract fun operationReceiptDao(): OperationReceiptDao
 
     internal abstract fun outboxDao(): OutboxDao

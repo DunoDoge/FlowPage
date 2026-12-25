@@ -147,6 +147,20 @@ class RoomSnapshotStore internal constructor(
         return AppResult.Success(Unit)
     }
 
+    /**
+     * Deletes ALL committed snapshot metadata rows and body files under [snapshotsDir] (full-wipe
+     * SNAPSHOTS scope, task 11.4). Unlike cache cleanup this intentionally removes committed bodies.
+     */
+    suspend fun clearAll(): AppResult<Unit> = try {
+        dao.clearAll()
+        snapshotsDir().listFiles()?.forEach { it.deleteRecursively() }
+        AppResult.Success(Unit)
+    } catch (cause: SecurityException) {
+        fail(AppErrorCode.LOCAL_WRITE_FAILED)
+    } catch (cause: IOException) {
+        fail(AppErrorCode.LOCAL_WRITE_FAILED)
+    }
+
     /** Deletes snapshot files that have no committed metadata row (and stale temp files); returns count. */
     suspend fun removeOrphanFiles(): Int {
         val dir = snapshotsDir()

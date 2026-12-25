@@ -22,6 +22,10 @@ internal interface ArticleSnapshotMetaDao {
     @Query("DELETE FROM article_snapshot_meta WHERE bookmarkId = :bookmarkId")
     suspend fun deleteById(bookmarkId: String)
 
+    /** Deletes every committed snapshot metadata row (full-wipe SNAPSHOTS scope, task 11.4). */
+    @Query("DELETE FROM article_snapshot_meta")
+    suspend fun clearAll()
+
     /** All committed snapshot metadata rows; used by orphan reconcile to learn the referenced files. */
     @Query("SELECT * FROM article_snapshot_meta")
     suspend fun all(): List<ArticleSnapshotMetaEntity>

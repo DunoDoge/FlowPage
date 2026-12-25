@@ -8,6 +8,7 @@ import com.dunodoge.flowpage.core.contracts.AppError
 import com.dunodoge.flowpage.core.contracts.AppResult
 import com.dunodoge.flowpage.core.contracts.BatchWriteRepository
 import com.dunodoge.flowpage.core.contracts.CaptureUseCase
+import com.dunodoge.flowpage.core.contracts.DataWipeOutcome
 import com.dunodoge.flowpage.core.contracts.DetailWriteRepository
 import com.dunodoge.flowpage.core.contracts.DiagnosticsRepository
 import com.dunodoge.flowpage.core.contracts.DraftStore
@@ -15,12 +16,14 @@ import com.dunodoge.flowpage.core.contracts.ExternalContentNavigator
 import com.dunodoge.flowpage.core.contracts.ImageRepository
 import com.dunodoge.flowpage.core.contracts.IntakeUseCases
 import com.dunodoge.flowpage.core.contracts.LibraryRepository
+import com.dunodoge.flowpage.core.contracts.LocalDataWiper
 import com.dunodoge.flowpage.core.contracts.OperationKind
 import com.dunodoge.flowpage.core.contracts.OrganizerRepository
 import com.dunodoge.flowpage.core.contracts.ReaderRepository
 import com.dunodoge.flowpage.core.contracts.SettingsRepository
 import com.dunodoge.flowpage.core.contracts.SyncEngine
 import com.dunodoge.flowpage.core.contracts.SyncRunResult
+import com.dunodoge.flowpage.core.contracts.SyncUiState
 import com.dunodoge.flowpage.core.contracts.TransferUseCases
 import com.dunodoge.flowpage.core.transfer.AndroidSafImportGateway
 import com.dunodoge.flowpage.core.transfer.DefaultTransferUseCases
@@ -40,6 +43,7 @@ import com.dunodoge.flowpage.core.intake.IntakePreviewUseCase
 import com.dunodoge.flowpage.core.intake.PageMetadataFetcher
 import com.dunodoge.flowpage.core.intake.PrepareIntakeUseCase
 import com.dunodoge.flowpage.core.library.CaptureBookmarkStore
+import com.dunodoge.flowpage.core.library.DefaultLocalDataWiper
 import com.dunodoge.flowpage.core.library.LocalDataModule
 import com.dunodoge.flowpage.core.library.RoomCaptureBookmarkStore
 import com.dunodoge.flowpage.core.media.AndroidExternalLauncher
@@ -73,6 +77,7 @@ import com.dunodoge.flowpage.feature.sync.SyncTriggers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -89,6 +94,14 @@ class AppContainer(application: Application) {
 
     private val application: Application = application
     private val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /**
+     * False until startup has resolved any unfinished full wipe (task 11.4). While false the engine gate
+     * reports no active connection, so a first foreground auto-sync can never re-hydrate remote data
+     * before an interrupted wipe has finished disconnecting and clearing the device.
+     */
+    @Volatile
+    private var wipeSettled: Boolean = false
 
     /** Application context for framework-level assembly (database paths, DataStore, files, etc.). */
     val applicationContext: Context = application.applicationContext
@@ -298,7 +311,7 @@ class AppContainer(application: Application) {
     /** Foreground sync coordinator with a real reconciliation round for the active connection. */
     val syncEngine: SyncEngine by lazy {
         DefaultSyncEngine(
-            configuredConnection = { syncConnectionStore.cachedActiveId },
+            configuredConnection = { if (wipeSettled) syncConnectionStore.cachedActiveId else null },
             online = { true },
             round = { connectionId ->
                 val startedAt = System.currentTimeMillis()
@@ -338,6 +351,37 @@ class AppContainer(application: Application) {
         ).run(connectionId)
     }
 
+    /**
+     * Polls the engine until it is no longer SYNCING (bounded). Returns true at a safe boundary, false
+     * on timeout so the wipe performs no destructive deletion mid-sync (task 11.4 design D21).
+     */
+    private suspend fun awaitSyncSafeBoundary(timeoutMillis: Long = 5_000L): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMillis
+        while (syncEngine.state.value == SyncUiState.SYNCING) {
+            if (System.currentTimeMillis() >= deadline) return false
+            delay(50L)
+        }
+        return true
+    }
+
+    /**
+     * Full local-data wipe (task 11.4). Writes a WipeJournal row, disconnects/disables sync first, waits
+     * for a safe boundary, then clears every scope; remote data is never touched. An interrupted wipe is
+     * resumed at startup, keeping sync disconnected.
+     */
+    val localDataWiper: LocalDataWiper by lazy {
+        DefaultLocalDataWiper.create(
+            database = localData.database,
+            snapshotStore = localData.roomSnapshotStore,
+            diagnosticsRepository = diagnosticsRepository,
+            settingsRepository = settingsRepository,
+            credentialStore = credentialStore,
+            syncConnectionStore = syncConnectionStore,
+            cacheDir = applicationContext.cacheDir,
+            awaitSafeBoundary = { awaitSyncSafeBoundary() },
+        )
+    }
+
     /** UI shell dependencies wired to the real repositories and the foreground sync coordinator. */
     val featureDependencies: FeatureDependencies by lazy {
         FeatureDependencies.production(
@@ -369,7 +413,18 @@ class AppContainer(application: Application) {
     }
 
     init {
-        appScope.launch { syncConnectionStore.warmUp() }
+        // Startup order matters: resolve any unfinished full wipe (which disconnects sync and clears the
+        // device) BEFORE the wipeSettled gate opens, so a first foreground auto-sync can never pull the
+        // old remote library back into a device that was meant to be cleared.
+        appScope.launch {
+            runCatching { syncConnectionStore.warmUp() }
+            val resumeOutcome = runCatching { localDataWiper.resumeIncomplete() }.getOrNull()
+            wipeSettled = when (resumeOutcome) {
+                is AppResult.Success -> resumeOutcome.value !is DataWipeOutcome.Incomplete
+                is AppResult.Failure -> false
+                null -> false
+            }
+        }
         // Fire-and-forget derived sort-key backfill (task 5.2): keys fill in after first paint so the
         // determininistic A–Z/#/domain order is correct for pre-existing (v2) rows without blocking boot.
         appScope.launch { runCatching { localData.backfillDerivedSortKeys() } }
