@@ -48,7 +48,7 @@ object FaultInjection {
 
     /**
      * Decorates a valid [ExportDataSource] with a failure mode:
-     * - [FaultMode.TRANSPORT_FAILURE]: [scanBookmarks] throws after the folder/tag reads (mid-stream);
+     * - [FaultMode.TRANSPORT_FAILURE]: [scanBookmarks] throws BEFORE delegating (no partial stream);
      * - [FaultMode.TIMEOUT]: [scanBookmarks] delays [delayMs] before delegating (breaches the budget);
      * - [FaultMode.NONE]: pure delegate.
      */

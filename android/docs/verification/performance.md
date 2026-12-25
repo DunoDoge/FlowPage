@@ -77,12 +77,14 @@
 落点：[FaultInjection.kt](../../app/src/sharedTest/java/com/dunodoge/flowpage/perf/FaultInjection.kt)。
 
 - 三类注入，均不破坏正常数据集（只在调用时包装或截断，不改 fixture 本身）：
-  - `TRANSPORT_FAILURE`：`faultySource(delegate, TRANSPORT_FAILURE)` 在 `scanBookmarks` 中途抛错；
+  - `TRANSPORT_FAILURE`：`faultySource(delegate, TRANSPORT_FAILURE)` 在 `scanBookmarks` **委派前即抛错（无部分流）**；
     `failingSafTarget()` 让 SAF 目标写入返回 `AppResult.Failure`（`NETWORK_INTERRUPTED`）。
   - `TIMEOUT`：`faultySource(delegate, TIMEOUT, delayMs)` 先 `delay` 再委派，用于超时预算验证。
   - `PARSE_TRUNCATION`：`truncate(text, keepRatio)` 确定性截断已渲染的 HTML/JSON，模拟解析截断。
 - 错误一律经封闭 `AppErrorCode` 集（`NETWORK_INTERRUPTED` / `TIMEOUT`）表达，不新增错误码。
-- 复用点：I17 收笺确认单项失败（继续其余项）、L30 读取失败非空库、R26 图片加载失败占位、T29 目标写入/解析失败。
+- 复用点（**仅列本 helper 实际提供的注入面**）：T29 目标写入失败（`failingSafTarget`）、导出流传输失败/超时
+  （`faultySource`）、HTML/JSON 解析截断（`truncate`）。I17 收笺单项失败、R26 图片加载失败等属 12.2/12.3 各自的
+  测试编排，**本 helper 不提供、此处不声称**。
 
 ---
 
@@ -147,7 +149,7 @@ Android SDK 自带 `adb` / `emulator` / `perfetto` 下可运行。另保留底�
 
 | ID | 阈值与守恒条件 | 数据集 | 测量 | 证据落点 | 状态 |
 |---|---|---|---|---|---|
-| I17 | 1000 项预览 ≤ 2s；新增+已存在+无效+失败 = 1000 | intake-batch-1000 | 设备计时 + 计数求和 | §5 I17 行 / `intake.csv` | 未验收 |
+| I17 | 1000 项预览 ≤ 2s；新增+已存在+无效+失败 = 1000 | intake-batch-1000 | 设备计时 + 计数求和 | §5 I17 行 / 12.2 收笺预览设备套件日志（INTAKE-PERF） | 未验收 |
 | L30 | 1000 条筛选/排序/搜索首屏 ≤ 1s；滚动冻结 ≤ 500ms | library-management-1000 | 设备计时 + framestats | §5 L30 行 / `framestats.txt` | 未验收 |
 | R26 | 1000 文字块及混合媒体首屏 ≤ 1s；冻结 ≤ 500ms | reader-blocks-1000 | 设备计时 + 网络计数 | §5 R26 行 / `*.perfetto-trace` | 未验收 |
 | T29 | 1000 条导入预览 ≤ 3s；HTML/JSON 导出 ≤ 5s；关系与回退计数守恒 | transfer-bookmarks-1000 | 设备计时 + 往返 diff | §5 T29 行 / `transfer_perf_note.txt` | 未验收 |
