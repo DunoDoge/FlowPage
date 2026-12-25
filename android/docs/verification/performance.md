@@ -124,9 +124,9 @@ Android SDK 自带 `adb` / `emulator` / `perfetto` 下可运行。另保留底�
 | R26 正文 1000 块首屏 | 1 | ≤ 1s | parse 250ms / body 4ms | ✅ 达标（数据层代理） | §11.1 |
 | R26 正文滚动冻结 | 1 | ≤ 500ms | p99 3450ms | ❌ 未达标（软件 GPU） | §11.4 |
 | R26 仅可见图片产生请求 | 1 | 计数 | 首屏 1/40（窗外 39 未请求；关图 0） | ✅ 达标（仓储级代理） | §11.3 |
-| T29 1000 条导入预览 | 1 | ≤ 3s | 未运行 | 未验收 | — |
-| T29 HTML 导出 | 1 | ≤ 5s | 未运行 | 未验收 | — |
-| T29 JSON 导出 | 1 | ≤ 5s | 未运行 | 未验收 | — |
+| T29 1000 条导入预览 | 1 | ≤ 3s | html 507 / json 331ms（parse+build） | ✅ 达标 | §12.1 |
+| T29 HTML 导出 | 1 | ≤ 5s | 32ms | ✅ 达标 | §12.2 |
+| T29 JSON 导出 | 1 | ≤ 5s | 971ms | ✅ 达标 | §12.2 |
 
 ---
 
@@ -154,7 +154,7 @@ Android SDK 自带 `adb` / `emulator` / `perfetto` 下可运行。另保留底�
 | L30 | 1000 条筛选/排序/搜索首屏 ≤ 1s；滚动冻结 ≤ 500ms | library-management-1000 | 设备计时 + framestats | §10.2/§10.3/§10.4 表 | 首屏/分页**达标**（133/102/160、108/91/115、110/167/82ms；分页无重漏）；滚动冻结**未达标**（debug+软件 GPU p99 4950ms，需硬件复测，§10.4） |
 | R06 | 本地正文 1000 块首屏（数据层代理）≤ 1s | reader-blocks-1000 | 设备计时（parse+body） | §11.1 | **达标**（parse 204–301ms、body 3–12ms；数据层代理非像素首帧） |
 | R26 | 全块可达 + 仅可见图片请求 + 滚动冻结 ≤500ms | reader-blocks-1000 | 设备计时 + 请求计数 + framestats | §11.2–§11.4 | 全块可达**达标**；可见图片请求**达标（仓储级代理；真实视口请求计数未采集，留待真机）**；滚动冻结**未达标**（debug+软件 GPU p99 3450ms，需硬件复测） |
-| T29 | 1000 条导入预览 ≤ 3s；HTML/JSON 导出 ≤ 5s；关系与回退计数守恒 | transfer-bookmarks-1000 | 设备计时 + 往返 diff | §12.1–§12.5 | **达标**（导入 html145–232/json76–100ms ≤3s；导出 html39–49/json442–563ms ≤5s；往返 diff=0；故障注入零写入/明确失败） |
+| T29 | 1000 条导入预览 ≤ 3s；HTML/JSON 导出 ≤ 5s；关系与回退计数守恒 | transfer-bookmarks-1000 | 设备计时 + 往返 diff | §12.1–§12.5 | **达标**（导入 html312–507/json313–383ms（parse+build）≤3s；导出 html32–52/json600–971ms ≤5s；往返 diff=0+源保真；故障注入零写入/明确失败） |
 
 > 详细全文见 [design.md §2.2/§2.3/§2.4/§2.5](../../../openspec/changes/android-collection-reader/design.md)
 > 与 [tasks.md §12.1–§12.4](../../../openspec/changes/android-collection-reader/tasks.md)。
@@ -180,7 +180,7 @@ Android SDK 自带 `adb` / `emulator` / `perfetto` 下可运行。另保留底�
 - **本次交付（§12.1）范围**：四组版本化数据集 + 故障注入 helper + 外部测量脚本 + 本验收骨架。
 - **进度**：§12.2 已实跑（§10）——I17 **达标**、L30 首屏/分页达标、L30 滚动冻结**未达标**（软件 GPU，需硬件复测）；
   §12.3 已实跑（§11）——R06 首屏（数据层代理）**达标**、R26 全块可达与可见图片请求子项达标（图片为仓储级代理）、
-  R26 滚动冻结**未达标**（软件 GPU，需硬件复测）；§12.4（T29）待后续实跑后回填。**未运行=未验收；禁用平均值/估算**。
+  R26 滚动冻结**未达标**（软件 GPU，需硬件复测）；§12.4 已实跑（§12）——T29 **达标**（导入/导出/往返/故障注入）。**未运行=未验收；禁用平均值/估算**。
 - **平台中立**：本文与全部实现仅涉及 Android 技术栈。
 ---
 
@@ -351,32 +351,37 @@ never off-viewport”。
 > 设备测试 `com.dunodoge.flowpage.perf.TransferPerfInstrumentedTest`（真实 `HtmlBookmarkParser` / `JsonBookmarkParser` /
 > `ImportPreviewBuilder` / `HtmlExportWriter` / `JsonExportWriter`），逐次 `System.nanoTime`，不取平均。
 
-### 12.1 T29 导入预览（HTML/JSON 解析 + 预览，阈值 ≤3s/次）
+### 12.1 T29 导入预览（解析 + 预览构建，计时含 `ImportPreviewBuilder.build`，阈值 ≤3s/次）
+
+计时区间为 **`parse` + `ImportPreviewBuilder.build` 之和**（真实预览含分类构建，非仅解析）。
 
 | run# | HTML(ms) | JSON(ms) | 阈值(ms) | 结果 |
 |---|---|---|---|---|
-| 1 | 232 | 100 | ≤3000 | ✅ 达标 |
-| 2 | 229 | 87 | ≤3000 | ✅ 达标 |
-| 3 | 145 | 76 | ≤3000 | ✅ 达标 |
+| 1 | 507 | 331 | ≤3000 | ✅ 达标 |
+| 2 | 411 | 383 | ≤3000 | ✅ 达标 |
+| 3 | 312 | 313 | ≤3000 | ✅ 达标 |
 
 计数一致：HTML bookmarks=1000 / folders=25；JSON bookmarks=1000 / folders=25 / tags=30；`ImportPreview`
-total=1000 / new=1000 / folderCount=25（JSON tagCount=30）→ **导入预览达标**。
+total=1000 / new=1000 / folderCount=25（JSON tagCount=30）→ **导入预览（解析+构建）达标**。
 
 ### 12.2 T29 导出（HTML/JSON，阈值 ≤5s/次）
 
 | run# | HTML(ms) | JSON(ms) | 阈值(ms) | 结果 |
 |---|---|---|---|---|
-| 1 | 49 | 448 | ≤5000 | ✅ 达标 |
-| 2 | 39 | 563 | ≤5000 | ✅ 达标 |
-| 3 | 47 | 442 | ≤5000 | ✅ 达标 |
+| 1 | 32 | 971 | ≤5000 | ✅ 达标 |
+| 2 | 52 | 600 | ≤5000 | ✅ 达标 |
+| 3 | 35 | 679 | ≤5000 | ✅ 达标 |
 
 HTML 输出 89380 字节 → **导出达标**。
 
-### 12.3 T29 全关系往返一致（往返 diff=0）
+### 12.3 T29 全关系往返一致（稳定性 diff=0 + 源保真直接对照）
 
-dataset → JSON → 解析 → 再导出 → 再解析：bookmarks **1000→1000**、folders **25→25**、tags **30**；URL 集合相等、
-文件夹父子层级相等、每书签标签关联相等、无重复 URL、无静默截断 → **diff=0**。HTML 同样 URL 集合与层级往返一致 →
-**往返一致达标**。
+- **稳定性**：dataset → JSON → 解析(p1) → 再导出 → 再解析(p2)：bookmarks **1000→1000**、folders **25→25**、
+  tags **30**；p1↔p2 的 URL 集合 / 文件夹父子层级 / 每书签标签关联全等、无重复 URL → **稳定 diff=0**。
+- **对源保真（直接对照，不止 p1↔p2 稳定）**：p1 的文件夹层级直接等于 `TransferDataset.folderSpecs()`
+  （id→parentId）；p1 每书签标签关联直接等于 `bookmarkSpecs().url ↔ linkSpecs()→tagSpecs().name` 集合；
+  p2 显式断言 bookmarks=1000 / folders=25 / tags=30；HTML 同样 URL 集合与层级往返一致。叠加 §12.1 JVM
+  `TransferDatasetTest`（生成器保真）联合保证 → **往返一致达标**。
 
 ### 12.4 T29 内存/文件故障注入（不静默截断）
 
@@ -393,4 +398,4 @@ HTML 截断的部分解析属解析器已知宽松特性，导入提交按解析
 
 - Debug 门禁 `:app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleAndroidTest` → **BUILD SUCCESSFUL**；单测 779/0/0/0；lint **0 errors, 18 warnings**。
 - connected：`TransferPerfInstrumentedTest` **4/4 通过**（导入预览 / 导出 / 往返 / 故障注入）。
-- 原始 logcat：`build/perf_transfer.txt`（PERF_T29）。
+- 原始 logcat：`build/perf_transfer_t13.txt`（PERF_T29）。
