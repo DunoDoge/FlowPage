@@ -40,7 +40,7 @@ syncResult=Failure(AppError(code=PERMISSION_DENIED, operation=SYNC, retryable=fa
 | 5 | B-03 批准字段（真实请求体） | **N（真实双端）** | 无成功远端请求体样本；契约/JVM 级 `RemotePayloadWhitelistTest` 单列 |
 | 6 | 位置隔离（阅读位置本机） | **N（真实双端）** | 同上；契约/JVM 级 `ReadingPosition*` 单列 |
 
-> 关键：真机网络/认证 **PASS**；但**服务端对子集合 MKCOL/写返回 403**，双端真实同步场景**不可完成 → 如实 N**（既非 emulator OFFLINE，也不以 JVM 冒充）。
+> 关键（**本表为 §11 修复前历史状态**）：当时真机 verify PASS、round 因 403 fatal → 双端 N。**§11 已定位并修复真实缺陷（list() 对集合目录 GET→403）**，修复后单端生产 syncEngine **PUT `bookmarks/<id>.json` 201**、双端 **A→B 拉取打通**（succeeded≥1/failed=0）。下表**全量语义（双向/删除恢复/冲突LWW/快照opt-in/B-03/位置隔离）为修复后未重跑，仍记 N**，待设备稳定重跑补测（不以上表冒充全量达标，也不以单端/A→B 冒充全量）。
 
 ## 5. 本轮发现的生产接线缺口（如实）
 1. **`AppContainer.localData.create` 未注入 `authorizedConnections`**（默认 `{ emptyList() }`）→ `saveBookmark` 的 outbox 入队为空（`outboxBefore=0`）→ 生产写路径默认**不会**把本地编辑排入 outbox 推送。**本分支已修复**（`AppContainer.localData` 注入 `authorizedConnections`=verified-connection provider，见 §8/§10；单测 `AuthorizedConnectionsTest`），修复后 `saveBookmark` 自动入 outbox、端到端可推送。
@@ -142,3 +142,4 @@ syncResult=Failure(AppError(code=PERMISSION_DENIED, operation=SYNC, retryable=fa
 **跨端 A→B**：设备 A 生产 round 上传的 `bookmarks/<id>.json`，由设备 B（HUAWEI ART-AL00x / API29，同一坚果云账号）跑 `RealSyncPullDeviceTest` 成功拉入本地库（`succeeded>=1, failed=0, localBookmarksAfter>0`，`OK (1 test)`）。反向 B→A 走同一 list/download/upload 代码路径，本轮未单独重跑（时间有界）。
 
 **凭据清理**：设备 A/B 均 run-as 注入、本节结束删除 `files/jianguoyun_dev.txt` 与 tmp（不打印）。
+**范围界定（如实）**：本轮修复打通的是**单端生产写入（PUT 201）+ 双端 A→B 拉取**（最小跨端可见）。双端**全量语义**（双向编辑、删除/恢复、冲突 LWW、快照 opt-in、B-03 真实请求体、阅读位置隔离）**修复后未逐项重跑 → 仍 N**，不得以本轮最小打通冒充全量达标；同一 list/download/upload 代码路径已由 A→B 覆盖，完整语义待设备稳定重跑补测。
