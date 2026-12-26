@@ -55,7 +55,7 @@ syncResult=Failure(AppError(code=PERMISSION_DENIED, operation=SYNC, retryable=fa
 
 ## 8. 已知限制 / 未验证项（如实）
 - **坚果云对该账号/路径的 WebDAV 写入/MKCOL 返回 403 PERMISSION_DENIED**（真机 verify/读 PASS）；需服务端账号写权限或路径适配（如专用子目录/正式 WebDAV 账号）后补测 → 双端真实同步（双向/删除恢复/冲突/快照 opt-in/B-03/位置）= **N**。
-- 生产缺口 (1) `authorizedConnections` 未接线 → outbox 不入队（未修复，已记录）；缺口 (2) collectionProvisioner 缺失（本分支已修复）。
+- 生产缺口 (1) `authorizedConnections` 未接线 → outbox 不入队（**已修复**：`AppContainer.localData` 注入 verified-connection provider，见 §10；单测 `AuthorizedConnectionsTest`）；缺口 (2) collectionProvisioner 缺失（本分支已修复）。
 - 双端 app-sync 端到端仍缺跨设备 harness；请求计数：verify≥1，round errors=PERMISSION_DENIED，succeeded=0 pending=1（不臆造）。
 ## 9. 根因诊断（设备自身网络 raw 对照，决定性）
 
@@ -72,7 +72,8 @@ syncResult=Failure(AppError(code=PERMISSION_DENIED, operation=SYNC, retryable=fa
 
 （附：强制 HTTP/1.1 时 MKCOL 400 `sandbox name is too long`——目录名过长触发坚果云命名长度限制，与本诊断无关；默认 HTTP/2 路径正常。）
 
-**判读（决定性）**：**两台设备用自身网络 raw 写出 201，与主机 curl 一致；而 app round 返回 403 PERMISSION_DENIED** ⇒ **非设备网络出口问题，而是 app 同步请求逻辑问题**（app 的 MKCOL/PUT/PROPFIND 实际 URL/header 与 raw 不同）。
+**判读（决定性）**：**两台设备用自身网络 raw 写出 201，与主机 curl 一致；而 app round 返回 403 PERMISSION_DENIED** ⇒ **非设备网络出口问题；初判为 app 同步请求逻辑与 raw 不同**。
+> 该“app 请求逻辑”归因已由 §10 的本机 JVM 生产 client 全流程复现修正：同一套生产 client 组件在本机全 2xx，请求构造逻辑经验证正确；403 更可能是**设备运行时/网络栈或 app 在设备上的连接配置差异**，需设备侧定位，不再臆测 app 代码逻辑。
 
 **app round 实测**：`RealSyncEngineDeviceTest`（生产 SyncEngine）设备 A：verify SUCCESS → round `Failure(PERMISSION_DENIED 403)`（见 §3）。
 
@@ -82,4 +83,28 @@ syncResult=Failure(AppError(code=PERMISSION_DENIED, operation=SYNC, retryable=fa
 
 > 另：§5 缺口(1) `authorizedConnections` 未接线（outbox 不入队）仍存（未修复），修 app 请求逻辑后亦需补齐方可端到端推送。
 
-**当前状态**：设备网络/账号**可写（raw 201 已证，非服务端/账号问题）**；**app 同步请求逻辑待修** → 双端双向/删除恢复/冲突/快照 opt-in/B-03/位置 = **N**（不捏造）。
+**当前状态**：设备网络/账号**可写（raw 201 已证，非服务端/账号问题）**；本机生产 client 全流程复现全 2xx（见 §10）⇒ app 请求构造逻辑正确，403 属**设备特有（运行时/网络栈/设备侧连接配置）**；双端双向/删除恢复/冲突/快照 opt-in/B-03/位置 = **N**（不捏造，待设备侧定位后补测）。
+
+## 10. 本机 JVM 生产 client 全流程复现（决定性，修正 §9 归因）
+
+新增 `RealWebDavClientReproTest`（`app/src/test`，**纯 JVM**；仅 `-Drealsync=true` 运行，否则 JUnit Assume-skip，常规构建/门禁不受影响）：用**生产** `OkHttpWebDavClient` + `OkHttpTransport.create(HttpTransportConfig, baseUrl)` + 自写内存 fake `CredentialStore`（不依赖 Android Keystore），对真实 `https://dav.jianguoyun.com/dav/` 走完整流程。凭据运行时读本地文件、仅存内存并进 Authorization 头，**不打印/不入库/不硬编码**；每步打印 method+完整URL+status+body(≤200，脱敏)。
+
+实测（本机 JVM，2026-12-26，生产 client，account 长度 20；`RealWebDavClientReproTest` 运行 `tests=1 skipped=0 failures=0`，下表为其逐行打印摘要）：
+
+| 步骤 | 方法 + URL | status | 结果 |
+|---|---|---|---|
+| 1 verify | PROPFIND `https://dav.jianguoyun.com/dav/` | **207** | SUCCESS |
+| 2 ensureCollection | MKCOL `https://dav.jianguoyun.com/dav/bookmarks/` | **201** | SUCCESS |
+| 3 create | PUT `.../dav/bookmarks/probe-<ts>.json`（If-None-Match: *） | **201** | SUCCESS（响应无 ETag → etag=null） |
+| 4 get | GET `.../dav/bookmarks/probe-<ts>.json` | **200** | SUCCESS（body=写入内容，补获 ETag） |
+| 5 update | PUT `.../dav/bookmarks/probe-<ts>.json`（If-Match=ETag） | **204** | SUCCESS |
+| 6 delete | DELETE `.../dav/bookmarks/probe-<ts>.json`（If-Match=ETag） | **204** | SUCCESS |
+
+**复现结论（决定性）**：本机用**与 app round 完全相同的生产 client 组件**，全流程 207/201/201/200/204/204 成功，**无法复现 403**。据此：
+- **app 的请求构造逻辑（方法、`baseUrl.resolve` 子路径拼接、`If-None-Match`/`If-Match` 条件头、`OriginAuthPolicy` 同源 Authorization、Basic Auth）经本机生产 client 验证正确**，无需修正的 app 请求逻辑 bug（§9 原“app 请求逻辑问题”归因据此修正）。
+- 设备 app round 403 属 **设备特有**：结合 §9 设备 raw 201（设备网络出口可写），差异只能位于“设备上 app round 的运行时/配置”——例如 app 在设备保存的连接 endpoint（尾斜杠/路径）或账号/凭据与探针不同、设备进程网络栈行为；需设备恢复后在设备侧带日志逐请求对比定位，**不再臆测 app 代码逻辑**。
+- 附带发现（非 403 根因，备查）：坚果云 `PUT` create 成功时**不回 ETag**（响应无 ETag 头）→ 生产 `create()` 的 `RemoteWriteAck.etag=null`；`update` 依赖 `If-Match`，必须先 `get` 补获 ETag（本机第 4 步即如此）。同步层若用 create 返回的 null etag 直接 update 会走 CONDITION_CONFLICT——已知限制。
+
+真机双端（双向编辑/删除恢复/冲突 LWW/快照 opt-in/B-03 字段/位置隔离）仍为 **N**（设备离线，待设备侧定位后补测）。
+
+> 凭据清理：本机测试凭据仅运行时读入内存、进程结束释放，无文件残留；设备侧凭据上轮已 run-as 清理 leftover=0。

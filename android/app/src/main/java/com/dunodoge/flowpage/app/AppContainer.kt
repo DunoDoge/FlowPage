@@ -73,6 +73,7 @@ import com.dunodoge.flowpage.core.sync.SyncStatusStore
 import com.dunodoge.flowpage.core.sync.WebDavClientFactory
 import com.dunodoge.flowpage.core.sync.WebDavSyncRoundExecutor
 import com.dunodoge.flowpage.core.sync.SyncCollectionProvisioner
+import com.dunodoge.flowpage.core.sync.authorizedConnectionsFor
 import com.dunodoge.flowpage.core.contracts.TransportResult
 import com.dunodoge.flowpage.feature.shell.FeatureDependencies
 import com.dunodoge.flowpage.feature.shell.ReleaseFeatureGates
@@ -135,7 +136,14 @@ class AppContainer(application: Application) {
 
     /** Real local data stack: Room database + library repository + snapshot store + reader + maintenance. */
     val localData: LocalDataModule by lazy {
-        LocalDataModule.create(applicationContext, readerCapabilities = readerCapabilitySource)
+        LocalDataModule.create(
+            applicationContext,
+            readerCapabilities = readerCapabilitySource,
+            // Outbox gate: a production saveBookmark on a verified connection must enqueue a sync
+            // intent. Previously this defaulted to emptyList(), so local writes never entered the
+            // outbox (no sync). Only the verified active connection authorizes enqueue.
+            authorizedConnections = { authorizedConnectionsFor(syncConnectionStore.cachedActiveId) },
+        )
     }
 
     /** Real Room-backed library repository (single owner of the on-device database). */

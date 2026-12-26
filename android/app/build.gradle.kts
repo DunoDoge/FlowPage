@@ -189,6 +189,15 @@ dependencies {
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
 }
 
+// Forward the opt-in real-network diagnostic gate (-Drealsync=true) to the forked unit-test JVM so the
+// JVM real-sync reproduction test can be run on demand. Absent = that test Assume-skips, so normal
+// builds/gates are unaffected. Only these three keys are forwarded (no blanket property propagation).
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    listOf("realsync", "realsync.creds", "realsync.out").forEach { key ->
+        System.getProperty(key)?.let { systemProperty(key, it) }
+    }
+}
+
 // Lock every resolvable configuration so resolved dependency versions are reproducible.
 dependencyLocking {
     lockAllConfigurations()
