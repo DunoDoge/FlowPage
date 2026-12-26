@@ -80,7 +80,12 @@ class OkHttpWebDavClient(
                         is DavParseResult.Malformed -> failure(parsed.code)
                         is DavParseResult.Parsed -> TransportResult.Success(
                             parsed.responses
-                                .filter { it.statusCode in 200..299 && it.href != null }
+                                // Only concrete file resources are listable: PROPFIND Depth:1 also returns
+                                // the collection's own directory entry (href ending "/"), and JianguoYun
+                                // rejects GET on a directory with 403 OperationNotAllowed. Sync resources
+                                // are always "<collection>/<id>.json", so require the .json suffix to
+                                // exclude the self/sub-collection entries that must never be fetched.
+                                .filter { it.statusCode in 200..299 && it.href?.endsWith(".json") == true }
                                 .map { davResponse ->
                                     RemoteResourceStat(
                                         relativePath = davResponse.href!!,
@@ -158,11 +163,19 @@ class OkHttpWebDavClient(
         }
         val request = HttpRequest(method, url.toString(), requestHeaders, body, contentType)
         return when (val outcome = transport.execute(request)) {
-            is HttpOutcome.Failure -> TransportResult.Failure(AppError.of(outcome.code, OperationKind.SYNC))
-            is HttpOutcome.Response -> TransportResult.Success(
-                outcome.response,
-                ResponseHeaders.exposed(outcome.response.headers),
-            )
+            is HttpOutcome.Failure -> {
+                diagnosticSink?.invoke(formatDiagnostic(method, url.toString(), "FAIL(${outcome.code})", null))
+                TransportResult.Failure(AppError.of(outcome.code, OperationKind.SYNC))
+            }
+            is HttpOutcome.Response -> {
+                diagnosticSink?.invoke(
+                    formatDiagnostic(method, url.toString(), outcome.response.status.toString(), outcome.response.body),
+                )
+                TransportResult.Success(
+                    outcome.response,
+                    ResponseHeaders.exposed(outcome.response.headers),
+                )
+            }
         }
     }
 
@@ -225,6 +238,25 @@ class OkHttpWebDavClient(
     }
 
     companion object {
+        /**
+         * Opt-in per-request diagnostic sink (default null = disabled). Dev/instrumented runs may install
+         * a sink to capture each WebDAV request's method / full URL / status / body-preview; production
+         * leaves it null. It never receives headers (Authorization stays off-log) and bodies are truncated
+         * + whitespace-collapsed. A single global toggle lets an instrumented run enable it without
+         * threading a logger through the whole sync stack.
+         */
+        @Volatile
+        var diagnosticSink: ((String) -> Unit)? = null
+
+        /** Formats one diagnostic line; package-visible for unit tests. Never includes headers. */
+        internal fun formatDiagnostic(method: String, url: String, status: String, body: ByteArray?): String {
+            val preview = body?.takeIf { it.isNotEmpty() }?.let {
+                val text = String(it, Charsets.UTF_8).replace(Regex("\\s+"), " ").trim()
+                "\"" + text.take(200) + (if (text.length > 200) "…" else "") + "\""
+            } ?: "\"\""
+            return "$method $url -> $status body=$preview"
+        }
+
         private const val AUTHORIZATION = "Authorization"
         private const val IF_MATCH = "If-Match"
         private const val IF_NONE_MATCH = "If-None-Match"

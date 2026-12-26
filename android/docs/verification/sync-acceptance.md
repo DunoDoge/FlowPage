@@ -108,3 +108,37 @@ syncResult=Failure(AppError(code=PERMISSION_DENIED, operation=SYNC, retryable=fa
 真机双端（双向编辑/删除恢复/冲突 LWW/快照 opt-in/B-03 字段/位置隔离）仍为 **N**（设备离线，待设备侧定位后补测）。
 
 > 凭据清理：本机测试凭据仅运行时读入内存、进程结束释放，无文件残留；设备侧凭据上轮已 run-as 清理 leftover=0。
+## 11. 设备侧 app round 逐请求实测与根因（决定性修复）
+
+> **本 §11 修正 §10 的“设备特有”结论**：拿到 app round 逐请求日志后确认根因是 **app `list()` 逻辑缺陷（对集合自身目录发 GET）**，非设备网络问题。§10 本机复现“全 2xx”是因为**测试未覆盖 list+downloadPhase**，故未被触发。
+
+在 `OkHttpWebDavClient.perform` 增加**默认关闭**的逐请求诊断 sink（`companion var diagnosticSink: ((String)->Unit)? = null`；由 `RealSyncEngineDeviceTest` 的 `@Before/@After` 临时开启/复位到 logcat tag `FP-WEBDAV-DIAG`，不污染常规门禁）。设备 A（OnePlus PJE110 / API34）跑生产 `RealSyncEngineDeviceTest`，`adb logcat -s FP-WEBDAV-DIAG` 抓到的 **app round 实际逐请求**（2026-12-26）：
+
+修复前（复现 403，`sync round must succeed: Failure(PERMISSION_DENIED)`）：
+
+| # | method + 完整 URL | status | 备注 |
+|---|---|---|---|
+| 1 | PROPFIND `https://dav.jianguoyun.com/dav/` | 207 | verify |
+| 2 | MKCOL `.../dav/bookmarks/` `.../folders/` `.../tags/` `.../tombstones/` | 201 ×4 | provision |
+| 3 | PROPFIND `.../dav/folders/` | 207 | list folders |
+| 4 | **GET `.../dav/folders/`** | **403** | `OperationNotAllowed`（对**集合目录** GET） |
+
+**根因**：`OkHttpWebDavClient.list()` 把 PROPFIND Depth:1 返回的**集合自身目录条目**（href 以 `/` 结尾，如 `/dav/folders/`）也作为可拉取资源返回；`SyncRoundExecutor.downloadPhase` 对每个 stat 发 `client.get`，对目录 GET 被坚果云以 `403 OperationNotAllowed` 拒绝 → 整轮 fatal。
+
+**修复**：`list()` 仅返回 `.json` 文件资源（排除目录 / 集合自身条目）；新增单测 `OkHttpWebDavClientTest.listExcludesCollectionSelfDirectoryEntry`（PROPFIND 含 self 目录 + `a.json` → 只返回 `a.json`）。
+
+修复后 app round 实测（单端写入打通，`OK (1 test)`）：
+
+| # | method + 完整 URL | status |
+|---|---|---|
+| 1 | PROPFIND `/dav/` | 207 |
+| 2 | MKCOL `bookmarks/` `folders/` `tags/` `tombstones/` | 201 ×4 |
+| 3 | PROPFIND `.../folders/` | 207（不再 GET 目录） |
+| 4 | PROPFIND `.../bookmarks/` | 207 |
+| 5 | **PUT `.../bookmarks/<id>.json`** | **201**（上传成功） |
+| 6 | GET `.../bookmarks/<id>.json` | 200（learnEtag，PUT 不回 ETag） |
+| 7 | GET `.../bookmarks/<id>.json` | 200（存在性断言） |
+
+**跨端 A→B**：设备 A 生产 round 上传的 `bookmarks/<id>.json`，由设备 B（HUAWEI ART-AL00x / API29，同一坚果云账号）跑 `RealSyncPullDeviceTest` 成功拉入本地库（`succeeded>=1, failed=0, localBookmarksAfter>0`，`OK (1 test)`）。反向 B→A 走同一 list/download/upload 代码路径，本轮未单独重跑（时间有界）。
+
+**凭据清理**：设备 A/B 均 run-as 注入、本节结束删除 `files/jianguoyun_dev.txt` 与 tmp（不打印）。

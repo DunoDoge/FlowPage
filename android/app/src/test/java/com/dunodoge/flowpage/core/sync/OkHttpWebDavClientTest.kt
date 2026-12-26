@@ -166,9 +166,32 @@ class OkHttpWebDavClientTest {
         assertEquals("1", recorded.getHeader("Depth"))
     }
 
+    @Test
+    fun listExcludesCollectionSelfDirectoryEntry() = runTest {
+        // PROPFIND Depth:1 returns the collection's own directory entry (href ending "/") plus files.
+        // GET on a directory is rejected by JianguoYun (403 OperationNotAllowed), so list() must drop it.
+        server.enqueue(MockResponse().setResponseCode(207).setBody(SELF_PLUS_FILE_MULTISTATUS))
+
+        val result = client.list(RemoteEntitySet.BOOKMARKS)
+
+        assertTrue(result is TransportResult.Success)
+        val stats = (result as TransportResult.Success<List<com.dunodoge.flowpage.core.contracts.RemoteResourceStat>>).value
+        assertEquals(1, stats.size)
+        assertEquals("/dav/flowpage/bookmarks/a.json", stats[0].relativePath)
+    }
+
     private companion object {
         const val EMPTY_MULTISTATUS =
             "<?xml version=\"1.0\"?><D:multistatus xmlns:D=\"DAV:\"/>"
+
+        const val SELF_PLUS_FILE_MULTISTATUS =
+            "<?xml version=\"1.0\"?><D:multistatus xmlns:D=\"DAV:\">" +
+                "<D:response><D:href>/dav/flowpage/bookmarks/</D:href>" +
+                "<D:propstat><D:prop><D:getlastmodified>Sat, 01 Jan 2000 00:00:00 GMT</D:getlastmodified></D:prop>" +
+                "<D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response>" +
+                "<D:response><D:href>/dav/flowpage/bookmarks/a.json</D:href>" +
+                "<D:propstat><D:prop><D:getetag>\"ef\"</D:getetag></D:prop>" +
+                "<D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>"
 
         const val MIXED_MULTISTATUS =
             "<?xml version=\"1.0\"?><D:multistatus xmlns:D=\"DAV:\">" +

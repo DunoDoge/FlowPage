@@ -14,9 +14,11 @@ import com.dunodoge.flowpage.core.contracts.TransportResult
 import com.dunodoge.flowpage.core.model.OperationId
 
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -34,6 +36,19 @@ import java.io.File
  */
 @RunWith(AndroidJUnit4::class)
 class RealSyncEngineDeviceTest {
+
+    // §13.2 device-side localization: capture each production WebDAV request (method / full URL /
+    // status / body-preview) into logcat under tag FP-WEBDAV-DIAG. Default-off in production; reset in
+    // @After even when an assertion fails so the global sink never leaks between tests.
+    @Before
+    fun enableRequestDiagnostics() {
+        OkHttpWebDavClient.diagnosticSink = { msg -> android.util.Log.i("FP-WEBDAV-DIAG", msg) }
+    }
+
+    @After
+    fun disableRequestDiagnostics() {
+        OkHttpWebDavClient.diagnosticSink = null
+    }
 
     @Test
     fun realSyncEngineCreateViaProductionPath() = runBlocking {
