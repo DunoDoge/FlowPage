@@ -5,7 +5,9 @@
 > 平台范围：仅 Android 独立应用（Kotlin / Jetpack Compose / Room + KSP / OkHttp / Gradle / JUnit4）。
 > 口径声明：**逐次记录、逐次判定；未运行 = 未验收；禁用平均值、估算或“最快一次”替代实测**。
 > 进度：§12.2/§12.3/§12.4 已在 Pixel Tablet API36 debug 模拟器实跑（§10/§11/§12）；达标判定以各节明细为准
-> （I17、R06、T29 达标；L30/R26 首屏与图片子项达标；L30/R26 滚动冻结在软件 GPU 下未达标，需硬件复测）。
+> （I17、R06、T29 达标；L30/R26 首屏与图片子项达标）。**滚动冻结真机硬件 GPU 复测（HUAWEI ART-AL00x / Android10 /
+> API29 / 真实 GPU / 2026-12-26，§10.4.1/§11.4.1）**：L30 达标（p99 69–97ms ≤ 500ms）；R26 仍不达标（p99 1000–1050ms > 500ms，
+> 较软件 GPU 3450ms 大幅改善，component-level 单次 26 帧小样本）。
 
 ---
 
@@ -151,9 +153,9 @@ Android SDK 自带 `adb` / `emulator` / `perfetto` 下可运行。另保留底�
 | ID | 阈值与守恒条件 | 数据集 | 测量 | 证据落点 | 状态 |
 |---|---|---|---|---|---|
 | I17 | 1000 项预览 ≤ 2s；新增+已存在+无效+失败 = 1000 | intake-batch-1000 | 设备计时 + 计数求和 | §10.1 逐次表 / `build/perf_logcat_final_main.txt` | **达标**（批量查重优化后 60/72/51ms ≤ 2s；守恒=1000，见 §10.1） |
-| L30 | 1000 条筛选/排序/搜索首屏 ≤ 1s；滚动冻结 ≤ 500ms | library-management-1000 | 设备计时 + framestats | §10.2/§10.3/§10.4 表 | 首屏/分页**达标**（133/102/160、108/91/115、110/167/82ms；分页无重漏）；滚动冻结**未达标**（debug+软件 GPU p99 4950ms，需硬件复测，§10.4） |
+| L30 | 1000 条筛选/排序/搜索首屏 ≤ 1s；滚动冻结 ≤ 500ms | library-management-1000 | 设备计时 + framestats | §10.2/§10.3/§10.4 表 | 首屏/分页**达标**（133/102/160、108/91/115、110/167/82ms；分页无重漏）；滚动冻结**真机硬件 GPU 复测达标**（HUAWEI ART-AL00x/API29 p99 69–97ms ≤ 500ms；软件 GPU 4950ms 为历史口径，§10.4.1） |
 | R06 | 本地正文 1000 块首屏（数据层代理）≤ 1s | reader-blocks-1000 | 设备计时（parse+body） | §11.1 | **达标**（parse 204–301ms、body 3–12ms；数据层代理非像素首帧） |
-| R26 | 全块可达 + 仅可见图片请求 + 滚动冻结 ≤500ms | reader-blocks-1000 | 设备计时 + 请求计数 + framestats | §11.2–§11.4 | 全块可达**达标**；可见图片请求**达标（仓储级代理；真实视口请求计数未采集，留待真机）**；滚动冻结**未达标**（debug+软件 GPU p99 3450ms，需硬件复测） |
+| R26 | 全块可达 + 仅可见图片请求 + 滚动冻结 ≤500ms | reader-blocks-1000 | 设备计时 + 请求计数 + framestats | §11.2–§11.4 | 全块可达**达标**；可见图片请求**达标（仓储级代理；真实视口请求计数未采集，留待真机）**；滚动冻结**真机硬件 GPU 仍不达标**（HUAWEI ART-AL00x/API29 p99 1000–1050ms > 500ms；软件 GPU 3450ms 为历史口径，§11.4.1） |
 | T29 | 1000 条导入预览 ≤ 3s；HTML/JSON 导出 ≤ 5s；关系与回退计数守恒 | transfer-bookmarks-1000 | 设备计时 + 往返 diff | §12.1–§12.5 | **达标**（导入 html312–507/json313–383ms（parse+build）≤3s；导出 html32–52/json600–971ms ≤5s；往返 diff=0+源保真；故障注入零写入/明确失败） |
 
 > 详细全文见 [design.md §2.2/§2.3/§2.4/§2.5](../../../openspec/changes/android-collection-reader/design.md)
@@ -178,9 +180,10 @@ Android SDK 自带 `adb` / `emulator` / `perfetto` 下可运行。另保留底�
 ## 9. 已运行 / 未运行与限制
 
 - **本次交付（§12.1）范围**：四组版本化数据集 + 故障注入 helper + 外部测量脚本 + 本验收骨架。
-- **进度**：§12.2 已实跑（§10）——I17 **达标**、L30 首屏/分页达标、L30 滚动冻结**未达标**（软件 GPU，需硬件复测）；
+- **进度**：§12.2 已实跑（§10）——I17 **达标**、L30 首屏/分页达标、L30 滚动冻结**真机硬件 GPU 复测达标**（p99 69–97ms，§10.4.1）；
   §12.3 已实跑（§11）——R06 首屏（数据层代理）**达标**、R26 全块可达与可见图片请求子项达标（图片为仓储级代理）、
-  R26 滚动冻结**未达标**（软件 GPU，需硬件复测）；§12.4 已实跑（§12）——T29 **达标**（导入/导出/往返/故障注入）。**未运行=未验收；禁用平均值/估算**。
+  R26 滚动冻结**真机硬件 GPU 仍不达标**（p99 1000–1050ms > 500ms，较软件 GPU 3450ms 大幅改善；component-level 26 帧小样本，§11.4.1）；
+  §12.4 已实跑（§12）——T29 **达标**（导入/导出/往返/故障注入）。**未运行=未验收；禁用平均值/估算**。
 - **平台中立**：本文与全部实现仅涉及 Android 技术栈。
 ---
 
@@ -253,6 +256,25 @@ Android SDK 自带 `adb` / `emulator` / `perfetto` 下可运行。另保留底�
 > 口径补充：本节为**单次采集（run=1）**，未取平均、未做多次复测（多次复测成本高，留待硬件真机补）。
 > 该测试会 **`clearAllTables()` 清空并重灌 app 真实持久库**，仅限**干净 debug 构建 + 专用测试模拟器/设备**运行；
 > 代码已加防护（非 debuggable 构建直接断言失败），严禁用于日常使用中的设备。
+
+### 10.4.1 真机硬件 GPU 复测（L30 滚动冻结，替换软件 GPU 读数）
+
+> 设备：**HUAWEI ART-AL00x**（真机，真实硬件 GPU）/ Android **10** / **API 29** / debug 构建（`app-debug.apk`，
+> 与设备套件一致，仅用于 gfxinfo 采集；release 端到端冒烟见 [release-smoke.md](release-smoke.md)）/ 采集时间 2026-12-26。
+> 载体：`LibraryScrollPerfInstrumentedTest`（经 `FlowPageApplication.container` 向真实持久库写入 `PerformanceDataset`
+> 1000 行 → 启动真实 `MainActivity` → UiAutomator 上滑 8 次 → `dumpsys gfxinfo <pkg>`），独立运行 3 次（各次 run=1），
+> 不取平均。命令：`adb shell am instrument -w -r -e class com.dunodoge.flowpage.perf.LibraryScrollPerfInstrumentedTest
+> com.dunodoge.flowpage.test/androidx.test.runner.AndroidJUnitRunner`（已 `pm install` app-debug + androidTest）。
+
+| run# | Total frames | Janky frames | 50th | 90th | 95th | 99th | verdict（p99 ≤ 500ms） |
+|---|---|---|---|---|---|---|---|
+| 1 | 188 | 67（35.64%） | 13ms | 28ms | 34ms | **89ms** | ✅ PASS |
+| 2 | 193 | 64（33.16%） | 11ms | 36ms | 44ms | **69ms** | ✅ PASS |
+| 3 | 199 | 56（28.14%） | 11ms | 26ms | 34ms | **97ms** | ✅ PASS |
+
+结论：**L30 滚动冻结在真机硬件 GPU 上达标**（p90 26–36ms、p99 69–97ms，均 ≤ 500ms；真实 1000 行列表、已知行 `B-0000`
+可见、真实渲染 188–199 帧）。与软件 GPU 历史读数（p99 4950ms）相比为数量级改善，证实该历史未达标是 swiftshader 软件渲染停顿而非 UI 逻辑。
+原始 logcat：`build/perf_scroll_hw.txt`、`build/b1_multi.txt`（PERF_SCROLL）。
 
 ### 10.5 connected 结果
 
@@ -335,6 +357,24 @@ never off-viewport”。
 
 > 口径：本节为**组件级**（`createComposeRule` 托管真实 `ReaderBlock` 的 LazyColumn，非完整 app ReaderScreen）且
 > **单次 run=1**，未取平均、未多次复测。
+
+### 11.4.1 真机硬件 GPU 复测（R26 滚动冻结，替换软件 GPU 读数）
+
+> 环境同上节（HUAWEI ART-AL00x / Android10 / API29 / 真实 GPU / 2026-12-26）。载体 `ReaderScrollPerfInstrumentedTest`
+> （**component-level** `createComposeRule` 托管真实 `ReaderBlock` LazyColumn，**单次 run=1**，8 次 `swipeUp`）。
+> 命令：`-e class com.dunodoge.flowpage.perf.ReaderScrollPerfInstrumentedTest`，独立运行 4 次（各次 run=1）。
+
+| run# | Total frames | Janky frames | 50th | 90th | 95th | 99th | verdict（p99 ≤ 500ms） |
+|---|---|---|---|---|---|---|---|
+| 1 | 26 | 16（61.54%） | 150ms | 550ms | 800ms | **1000ms** | ❌ FAIL |
+| 2 | 26 | 16（61.54%） | 150ms | 600ms | 850ms | **1000ms** | ❌ FAIL |
+| 3 | 26 | 17（65.38%） | 150ms | 600ms | 850ms | **1050ms** | ❌ FAIL |
+| 4 | 26 | 16（61.54%） | 150ms | 600ms | 850ms | **1000ms** | ❌ FAIL |
+
+结论：**R26 滚动冻结在真机硬件 GPU 上仍不达标**（p90 550–600ms、p99 1000–1050ms > 500ms），但较软件 GPU 历史读数
+（p95 2450ms / p99 3450ms）大幅改善（约 2.4–3.5×）。口径局限：component-level（非完整 app ReaderScreen）、**每次仅 26 帧**
+（8 次 `swipeUp` 每次约 3 帧）的小样本，p50=150ms 表明首次组合新块的组合/布局开销是主要成本，非 GPU 停顿。是否需进一步优化
+（预组合/块缓存/更平滑的滚动落地）为后续性能项；本文件如实记录 FAIL，不声称达标。原始 logcat：`build/perf_r26_hw.txt`、`build/b1_multi.txt`（PERF_R26）。
 
 ### 11.5 门禁 / connected 真实结果
 
