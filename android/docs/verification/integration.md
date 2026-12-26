@@ -56,11 +56,11 @@
 | 结果 XML | `app/build/outputs/androidTest-results/connected/debug/*.xml`：tests=21 failures=0 errors=0 skipped=0 |
 
 - **环境分级**：首次尝试 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`（AVD 持久数据残留**签名不同的** release 包，与 debug androidTest 签名冲突）——**环境/工具问题、非产品缺陷**；`adb uninstall` 清理旧包后重跑 **21/21 通过**。
-- **未跑全套**：本轮执行**定向核心套件（性能+系统+数据层查询，21 用例）**；完整约 60 套件（含全部 Compose UI 套件）因时间/emulator 波动本轮未全量执行，记为**后续/待真机**（非屏蔽；无测试被删除或禁用）。已知历史 D1 类 UI 测试若存在属交互自动化限制，不在此核心确定性套件内。
+- **未跑全套**：本轮执行**定向核心套件（性能+系统+数据层查询，21 用例）**；完整 55 个 androidTest 套件（含全部 Compose UI 套件）因时间/emulator 波动本轮未全量执行，记为**后续/待真机**（非屏蔽、非凑绿）。核心套件无测试被删除或禁用；注：分支历史提交 8e803bf 已按 §12.5 评审移除外一处同义反复断言（恒真测试），非凑绿掩盖。已知历史 D1 类 UI 测试若存在属交互自动化限制，不在此核心确定性套件内。
 
 ## 5. 零阻断缺陷清单
 
-- **产品 BLOCKER：0**。Debug/Release 单测（785×2）全绿、lint 0 error、compliance 六门禁全 PASS、核心设备套件 21/21 绿。
+- **产品 BLOCKER：0**。Debug/Release 单测（785×2）全绿、lint 0 error、5 个子门禁全 PASS（verifyReleaseCompliance 聚合）、核心设备套件 21/21 绿。
 - **环境/工具问题（非阻断，已记录）**：connected 首次 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`（签名残留）→ 清理后通过；emulator 需 `-gpu swiftshader_indirect` 才有 UI 交互。
 - **未覆盖（非缺陷，待后续/真机）**：完整 UI 套件全量、真实 chooser/SAF/WebDAV 等需真机（见 §8）。
 
@@ -76,13 +76,13 @@
 |---|---|
 | I/L/R/T 性能（I17/L30/R26/T29） | `docs/verification/performance.md`（§10–§12） |
 | 系统兼容（I07…T27） | `docs/verification/system-compatibility.md` |
-| Release 门控（I18/L31/R27/T30） | `docs/release.md §14` + `SystemFeatureGating` 门禁（本报告 §3） |
+| Release 门控（I18/L31/R27/T30） | `docs/release.md §14` + `verifyReleaseFeatureGating`/`ReleaseFeatureGates` 门禁（本报告 §3） |
 | 签名产物冒烟 / 哈希（T30/§12.7） | `docs/verification/release-smoke.md` + `docs/release.md §6` |
 | 最终集成门禁（本报告） | `docs/verification/integration.md` |
 
 ## 8. 已知限制 / 未验证（如实）
 
-- 设备套件为**定向核心套件 21 用例**（非全部约 60 套）；完整 UI 全量套件本轮未跑，**不是删除/屏蔽测试**，属时间/emulator 波动取舍。
+- 设备套件为**定向核心套件 21 用例**（全仓 androidTest 共 55 个 *Test 套件）；完整 UI 全量套件本轮未跑，**不是删除/屏蔽测试**，属时间/emulator 波动取舍。
 - 真实 chooser 分享目标、真实 SAF 选择器、真实 WebDAV 远端同步、签名产物完整端到端 UI 冒烟 —— **待真机 §13.2 遗留**（见 release-smoke.md §8）。
 - emulator 为 `-gpu swiftshader_indirect` 软件渲染；性能类阈值的硬件口径见 performance.md（滚动冻结等软件 GPU 未达标项已如实标注）。
 - 签名使用本地 `keystore.properties`（gitignored，`CN=FlowPage Local Release`）；正式发布须 Owner 正式密钥替换（门禁保持：缺参即失败）。
