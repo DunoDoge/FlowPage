@@ -22,3 +22,5 @@ keystore.properties
 # OS metadata
 .DS_Store
 Thumbs.db
+# Real-service repro artifacts (JVM -Drealsync test output)
+realsync-repro-output.txt

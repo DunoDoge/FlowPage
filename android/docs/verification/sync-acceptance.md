@@ -43,14 +43,14 @@ syncResult=Failure(AppError(code=PERMISSION_DENIED, operation=SYNC, retryable=fa
 > 关键：真机网络/认证 **PASS**；但**服务端对子集合 MKCOL/写返回 403**，双端真实同步场景**不可完成 → 如实 N**（既非 emulator OFFLINE，也不以 JVM 冒充）。
 
 ## 5. 本轮发现的生产接线缺口（如实）
-1. **`AppContainer.localData.create` 未注入 `authorizedConnections`**（默认 `{ emptyList() }`）→ `saveBookmark` 的 outbox 入队为空（`outboxBefore=0`）→ 生产写路径默认**不会**把本地编辑排入 outbox 推送。**本轮未修复（超范围）**，已记录为产品缺口；为隔离验证写路径，测试内直接植入 1 条 outbox。
+1. **`AppContainer.localData.create` 未注入 `authorizedConnections`**（默认 `{ emptyList() }`）→ `saveBookmark` 的 outbox 入队为空（`outboxBefore=0`）→ 生产写路径默认**不会**把本地编辑排入 outbox 推送。**本分支已修复**（`AppContainer.localData` 注入 `authorizedConnections`=verified-connection provider，见 §8/§10；单测 `AuthorizedConnectionsTest`），修复后 `saveBookmark` 自动入 outbox、端到端可推送。
 2. **`AppContainer.runSyncRound` 未传 `collectionProvisioner`**（默认 null → G1 ensureCollection 被跳过）→ 子集合不创建，PUT 到不存在父集合必失败。**本分支已修复**（`collectionProvisioner = SyncCollectionProvisioner { client.ensureCollection(it) is TransportResult.Success }`），修复后 MKCOL 真实发起（但服务端 403）。
 
 ## 6. 凭据清理确认（不显示内容）
 两台 `run-as rm -f files/jianguoyun_dev.txt` + `adb shell rm -f /data/local/tmp/jg*.txt`；复核 `ls files|grep -c jianguoyun` = **0 / 0**。未 echo/cat/tee；未入 repo/文档/日志/commit/对话；本地源文件用户自有、未入库。
 
 ## 7. 门禁（真跑）
-- 本轮**新增 device test + 生产修复（runSyncRound collectionProvisioner）** → Debug 门禁 `:app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleAndroidTest` → **BUILD SUCCESSFUL；785/0/0/0；lint 0 errors/18 warnings**。
+- 本轮**新增 device test + 生产修复（runSyncRound collectionProvisioner）** → Debug 门禁 `:app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleAndroidTest` → **BUILD SUCCESSFUL；788/0/0/1（skip=RealWebDavClientReproTest 按 -Drealsync 门控）；lint 0 errors/18 warnings**。
 - 红线：平台中立 CLEAN；`git ls-files` 无凭据/构建产物；未改封闭集；未删测试/未关 lint。
 
 ## 8. 已知限制 / 未验证项（如实）
@@ -81,7 +81,7 @@ syncResult=Failure(AppError(code=PERMISSION_DENIED, operation=SYNC, retryable=fa
 
 **下步（需网络稳定）**：在 `OkHttpWebDavClient.perform` 临时打印每请求 `method+完整URL+status`，重跑 `RealSyncEngineDeviceTest`，与上表逐条对比，重点核查：`config.baseUrl` 归一化、`baseUrl.resolve("$collection/")` / `resolveResource(relativePath)` 子路径拼接、`OriginAuthPolicy.mayAttachAuthorization` 是否误剥离 Authorization、app `ensureCollection`/`list` 目标集合名。定位后修正 app 逻辑再重试生产 syncEngine 写入，打通后再做双端。
 
-> 另：§5 缺口(1) `authorizedConnections` 未接线（outbox 不入队）仍存（未修复），修 app 请求逻辑后亦需补齐方可端到端推送。
+> 另：§5 缺口(1) `authorizedConnections` 未接线**已在本分支修复**（`AppContainer.localData` 注入，见 §5/§8/§10），`saveBookmark` 自动入 outbox。
 
 **当前状态**：设备网络/账号**可写（raw 201 已证，非服务端/账号问题）**；本机生产 client 全流程复现全 2xx（见 §10）⇒ app 请求构造逻辑正确，403 属**设备特有（运行时/网络栈/设备侧连接配置）**；双端双向/删除恢复/冲突/快照 opt-in/B-03/位置 = **N**（不捏造，待设备侧定位后补测）。
 

@@ -30,15 +30,15 @@ import java.io.File
  * It drives the PRODUCTION [OkHttpWebDavClient] and the PRODUCTION [OkHttpTransport.create] against a
  * real JianguoYun WebDAV endpoint and walks verify(PROPFIND, Depth 0) → ensureCollection(MKCOL
  * bookmarks) → create(PUT If-None-Match) → get(GET) → update(PUT If-Match) → delete(DELETE If-Match),
- * printing each request's method / full URL / status / body(≤200B, redacted) plus how the app maps it.
+ * printing each request's method / full URL / status / body(≤200B, truncated) plus how the app maps it.
  *
  * Intent: if every step succeeds on this machine (the same network the reviewer curl'd → 201), the
  * production client logic is correct and the device 403 is device-specific (OkHttp/TLS/MTU/proxy);
  * if a step returns 403 here too, the app request logic is at fault and can be diffed against curl.
  *
  * Gating and safety: only runs when `-Drealsync=true` (otherwise JUnit Assume-skips, so the normal
- * 785-case Debug gate is unaffected). Credentials are read at runtime from a local file (default
- * `C:\Users\pinow\jianguoyun_dev.txt`, two lines: account, app-password) and never hardcoded, committed,
+ * 785-case Debug gate is unaffected). Credentials are read at runtime from a local file (path via
+ * `-Drealsync.creds` or env `REALSYNC_CREDS`; two lines: account, app-password) and never hardcoded, committed,
  * printed, or attached to any assertion message — the secret only ever enters an in-memory
  * [InMemoryCredentialStore] and the request Authorization header.
  */
@@ -47,7 +47,7 @@ class RealWebDavClientReproTest {
     @Test
     fun reproduceRealWebDavFlow() = runBlocking {
         Assume.assumeTrue("enabled with -Drealsync=true", System.getProperty("realsync") == "true")
-        val credsPath = System.getProperty("realsync.creds") ?: "C:\\Users\\pinow\\jianguoyun_dev.txt"
+        val credsPath = System.getProperty("realsync.creds") ?: System.getenv("REALSYNC_CREDS") ?: ""
         val credsFile = File(credsPath)
         Assume.assumeTrue("credentials file not found: $credsPath", credsFile.isFile)
         val lines = credsFile.readLines().map { it.trim() }.filter { it.isNotEmpty() }
