@@ -93,3 +93,21 @@
 - **真实系统分享目标发送**：#7 emulator 解析到 6 个目标但未真实发送；真实 chooser 目标端到端 → N（待真机）。
 - **跨窗口拖放 / 真实 SAF 选择器**：#8 emulator 无 SAF resolver（open/create=0），跨窗口拖放到不支持窗口无自动化/无入口 → N（待真机）。
 - **真实音频播放**：#9 以 `MediaSessionController` 模拟验证 stop/释放/单实例；真实 WebView 音频退后台静音 → N（待真机）。
+---
+
+## 7. 真机系统交互专项（HUAWEI ART-AL00x / Android10 / API29，2026-12-26，C1）
+
+> 设备：**HUAWEI ART-AL00x**（真机）/ Android **10** / **API 29**；签名 release 产物 `77370a27…`（见 [release-smoke.md §9](release-smoke.md)）。
+> 驱动：真实 `adb` intent + UIAutomator；证据 `android/build/verify/release-smoke/fp-smoke/`（png 非 0 字节 + PNG 头 `89 50 4E 47`）。
+
+| # | 子项 | 实测 | 结果 | 证据 |
+|---|---|---|---|---|
+| 1 | 真实 chooser（ACTION_SEND text/plain 分享） | 应用内分享预览→「分享」→**真实系统 chooser 弹出**（`android/com.android.internal.app.ChooserActivity`），列出真实目标：**Omni Notes、流笺 (FlowPage)、文件管理（保存至云空间）、备忘录**（4 个目标可选） | **PASS**（真实 chooser 出现+目标可选；未实际发到联系人，按任务口径） | `29_share_fixed_chooser.png`（81,247B） |
+| 1b | 分享缺陷（修复前） | 修复前点分享报「分享启动失败」（`applicationContext` 缺 `FLAG_ACTIVITY_NEW_TASK`），已修 | **FAIL → 修复 → PASS** | `28b_realchooser.png`(37,625B) → `29_share_fixed_chooser.png` |
+| 2 | 真实 SAF（ACTION_CREATE_DOCUMENT 导出） | 系统 `com.android.documentsui.picker.PickActivity`「下载内容」文件选择器**真实弹出**、预填文件名、保存按钮 | **PASS**（选择器出现） | `20_saf.png`（47,332B） |
+| 2b | SAF 取消**零写入** | 取消后应用提示「已取消保存，未写入任何内容」；`/sdcard/Download/` 取消前后目录**完全一致**（无新 html） | **PASS**（取消零写入） | `21_after_saf_cancel.png`(103,094B) + 目录前后对比 |
+| 3 | 视频真实播放 / 音频退后台 | 本次验收库**无视频书签/卡片**（仅 example.com），未创建视频条目，未自动化真实播放与退后台静音 | **N（未覆盖 / 需视频条目+人工）** | — |
+| 4 | 真人读屏（TalkBack 走查） | 自动化语义 dump 已覆盖 contentDescription/role（见 §1#4）；**真人 TalkBack 走查无法自动**，未执行 | **N（人工待办）** | — |
+
+> 结论：**真实 chooser（出现+真实目标可选）PASS**（并顺带闭环一个真机分享 BLOCKER 缺陷，见 [release-smoke.md §9.4](release-smoke.md)）、
+> **真实 SAF 选择器出现 PASS**、**SAF 取消零写入 PASS**；**视频播放/音频退后台 N**（验收库无视频条目）、**真人 TalkBack N**（人工）。不伪装为 C。

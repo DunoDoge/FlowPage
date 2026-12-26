@@ -86,3 +86,90 @@
 - 签名用本地 `keystore.properties`（gitignored，`CN=FlowPage Local Release`）；正式发布须 Owner 正式密钥替换。- **待真机 §13.2 遗留（签名产物完整端到端冒烟）**：阅读(详情/正文) / 整理(已读·星标·移动·删除) / 迁移导出预览 / 诊断页 /
   清理(数据控制)页 / **真实 chooser 分享目标** / **真实 SAF 选择器** / **真实 WebDAV 同步** —— 本轮 emulator UI 自动化**未到达**，
   明确列为 **待真机 §13.2 遗留**，**不以既有 Debug 设备套件冒充签名产物冒烟**（既有套件仅证明 Debug 行为，不等价于签名产物端到端）。
+---
+
+## 9. 真机签名产物端到端 UI 冒烟（HUAWEI ART-AL00x / Android10 / API29，2026-12-26，B2）
+
+> 本节为 **真机** 对**签名 release 产物**的完整端到端 UI 冒烟（§12.7 待真机遗留的落地），落地 §2–§3 中 emulator 未到达项。
+> 设备：**HUAWEI ART-AL00x**（真实硬件 GPU）/ Android **10** / **API 29**；驱动：真实 `adb` intent + UIAutomator；
+> 收笺走 SEND intent 预填（未用软键盘，规避中文输入法拦截）。截图全部 `adb pull` 到
+> `android/build/verify/release-smoke/fp-smoke/` 并逐一校验**非 0 字节 + PNG 头 `89 50 4E 47`**（见 §9.5）；`build/` 不入库。
+
+### 9.1 产物与哈希（本次真机冒烟口径，唯一）
+
+| 产物 | 路径 | 大小 | sha256 |
+|---|---|---|---|
+| 签名 release APK | `app/build/outputs/apk/release/app-release.apk` | **14,641,000 B** | `77370a27fdbd4534fb4172bb0ae320d48de7eb5eecc19d8929576f4adc9cf96c` |
+
+> 该产物为**分享缺陷修复后**重建（见 §9.4），签名 `CN=FlowPage Local Release`（`verifyReleaseSigning` 经 apksigner 验证非 Debug，
+> 证书 SHA-256 digest `9bb8dabb…f145b`）。与 §1 的 `931bd165…` 为**不同构建**，不可混用。
+
+### 9.2 安装 / 启动
+
+- `adb uninstall com.dunodoge.flowpage.test` + `com.dunodoge.flowpage`（debug）→ `pm install -r app-release.apk`；
+  华为 EMUI 多级安装确认页（「继续安装」/「安全提示 · 应用备案状态未知」）自动化点击后 `inst.log=Success`。
+- release 无 `DEBUGGABLE` flag（`dumpsys package com.dunodoge.flowpage` 确认）。
+- 冷启动 `am start -W -n com.dunodoge.flowpage/.app.MainActivity` → `Status ok / LaunchState COLD / TotalTime 771ms`。
+
+### 9.3 逐步骤冒烟（真机 PASS/FAIL）
+
+| # | 步骤 | 结果 | 截图 / dump 文本证据 |
+|---|---|---|---|
+| 1 | 冷启动→主页 | **PASS** | `01_home.png`（78,252B）：`流笺 / 0 条 / 收笺 / 搜索 / 排序：最新 / 还没有收藏 / 笺流·标签·同步·设置` |
+| 2 | 收笺预览（确认前零写入） | **PASS** | `02_intake.png`（76,604B）：`识别 1 个链接·有效 1·无效 0 / 预填 https://example.com/smoke-release-1 / 确认收下` |
+| 3 | 收笺完整确认→落库 | **PASS** | `03_after_confirm.png`（90,764B）：`收下完成 / 新增 1·已存在 0·无效 0·失败 0（共 1）/ 已保存条目` → 计数=1 |
+| 3b | 同 URL 再收→去重 | **PASS** | `04_list.png`（84,696B）：`其中 1 个已在库中 / 已在库中·根目录`（去重命中，非重复写入） |
+| 4 | 列表落库可见 | **PASS** | `05_list.png`（68,218B）：`1 条 / example.com / https://example.com/smoke-release-1` |
+| 5 | 打开书签→详情 | **PASS** | `06_reader.png`（72,564B）：详情 sheet（阅读正文/分享/标题/文件夹/标签/标记已读/星标/归档/移入回收站） |
+| 6 | 进入**阅读层**（正文） | **PASS** | `07_reader.png`（52,037B）：沉浸阅读层（返回/example.com/分享）；因 `example.com/smoke-release-1` 抓取失败显示「还没有本地正文 / 打开原文」——**阅读层入口可达**，正文抓取失败如实 |
+| 7a | 整理·**标记已读** | **PASS** | `09_markread.png`（74,151B）：`已更新` + 按钮变「标记未读」；抽屉「未读」计数 1→0 |
+| 7b | 整理·**新建文件夹 + 移动** | **PASS** | `10b_drawer.png`(64,759B) / `13b_folder_created.png`(66,213B) / `16_moved.png`(73,180B)：新建 `SmokeFolder` → 详情 `文件夹：SmokeFolder / ✓ SmokeFolder` + `已保存` |
+| 7c | 整理·**删除（移入回收站）** | **PASS** | `32_trash_confirm.png`(84,978B)：`已移入回收站` + 列表 0 条；`33_recycle.png`(66,933B)：抽屉「回收站=1」 |
+| 8 | 迁移·**导出预览** | **PASS** | `19_export.png`（92,861B）：`导出书签 / 格式 HTML/JSON / 书签 1·文件夹 1·标签 0 / 文件名 flowpage-bookmarks-20261226.html / 生成文件` |
+| 9 | 迁移·**真实 SAF**（创建文件） | **PASS** | `20_saf.png`（47,332B）：系统 `com.android.documentsui.picker.PickActivity`「下载内容」选择器、预填文件名、保存按钮 |
+| 9b | SAF **取消零写入** | **PASS** | `21_after_saf_cancel.png`（103,094B）：「已取消保存，未写入任何内容」；`/sdcard/Download/` 取消前后目录**完全一致**（无新 html） |
+| 10 | 清理·**数据控制页** | **PASS** | `23_datactl.png`（118,314B）：`数据控制 / 清理缓存（可重建）/ 清空全部本机数据 / 查看将清空的内容` |
+| 10b | 清理缓存执行 | **PASS** | `25_clearcache_done.png`（155,847B）：`已清理图片缓存 0 项、临时文件 0 项；收藏…均保留` |
+| 10c | 清空预览（不执行） | **PASS** | `26b_wipe_preview.png`（179,342B）：`同步连接 0 / 同步凭据 0 / 收藏与关系数据 1 / 正文快照 0 / 图片缓存 0` |
+| 11 | 诊断页 | **N（无用户可达入口）** | 真机设置页 / 资料库抽屉 / 数据控制页均无「诊断」入口；诊断能力以静态门禁 `verifyNoSensitiveDiagnostics` 覆盖（非页面冒烟），如实标 N |
+
+> 结论：签名 release 产物在真机上**冷启动 / 收笺落库 / 阅读层入口 / 整理三动作（已读·移动·删除）/ 迁移导出预览 / 真实 SAF /
+> 数据控制（清理缓存·清空预览）全部 PASS**；诊断页无用户可达页面入口，以静态门禁覆盖并标 N。
+
+### 9.4 缺陷修复：真机分享启动失败（BLOCKER）
+
+- **现象（修复前）**：真机点分享预览「分享」→ `share.error`「无法拉起系统分享：分享启动失败。」（`28b_realchooser.png`）。
+- **根因**：`AndroidShareLauncher` 持 `applicationContext`（`AppContainer.kt` 的 `AndroidShareLauncher(applicationContext)`），
+  调 `context.startActivity(chooser)` **缺 `FLAG_ACTIVITY_NEW_TASK`**，Android 抛「outside of an Activity context requires the
+  FLAG_ACTIVITY_NEW_TASK flag」，被 `catch(Exception)` 归为启动失败。**非设备问题**：`shell am start -a SEND -t text/plain`
+  可拉起系统 chooser（`HwResolverActivity`），证明分享目标存在。
+- **修复**：`feature/transfer/ShareSheet.kt` 的 `AndroidShareLauncher.share` 给 chooser 加 `Intent.FLAG_ACTIVITY_NEW_TASK`（改动生产代码）。
+- **修复后验证（PASS）**：`29_share_fixed_chooser.png`（81,247B）——应用内提示「已打开系统分享面板（由系统应用完成，未确认结果）」，
+  下方真实系统「分享方式」面板列出真实目标：**Omni Notes、流笺 (FlowPage)、文件管理（保存至云空间）、备忘录**（focus=`android/com.android.internal.app.ChooserActivity`）。
+- Release 门禁已随修复重建（`assembleRelease` 新产物 `77370a27…`）并全门禁 PASS（§9.6）。
+
+### 9.5 截图证据表（`android/build/verify/release-smoke/fp-smoke/`，全部 adb pull + PNG 校验）
+
+本次真机冒烟 png 全部有效（非 0 字节、头 `89 50 4E 47`），字节数：`01_home`=78,252 / `02_intake`=76,604 / `03_after_confirm`=90,764 /
+`04_list`=84,696 / `05_list`=68,218 / `06_reader`=72,564 / `07_reader`=52,037 / `08_detail_back`=72,378 / `09_markread`=74,151 /
+`10b_drawer`=64,759 / `11_newfolder`=71,308 / `12_newfolder_filled`=102,949 / `13b_folder_created`=66,213 / `14_list2`=67,823 /
+`15_detail_folders`=74,107 / `16_moved`=73,180 / `17_after_detail`=68,392 / `18_settings`=132,173 / `19_export`=92,861 / `20_saf`=47,332 /
+`21_after_saf_cancel`=103,094 / `22_settings_bottom`=113,667 / `23_datactl`=118,314 / `24_clearcache`=128,213 / `25_clearcache_done`=155,847 /
+`26b_wipe_preview`=179,342 / `27_detail_ready`=75,589 / `28_chooser`=36,364（应用内预览）/ `28b_realchooser`=37,625（修复前失败）/
+`29_share_fixed_chooser`=81,247（修复后真实 chooser）/ `30b_after_share`=75,601 / `31_detail_bottom`=75,225 / `32_trash_confirm`=84,978 / `33_recycle`=66,933。
+
+### 9.6 Release 门禁真实数字（修复后复跑）
+
+- `:app:assembleRelease` + `:app:testReleaseUnitTest` → **BUILD SUCCESSFUL**；release 单测 **792 tests / 0 failures / 0 errors / 1 skipped**（127 xml）。
+- `:app:lintRelease` → **0 errors, 18 warnings**。
+- `:app:verifyReleaseCompliance` → **PASSED**：`verifyDependencyLicenses`（185 依赖）/ `verifyNoSensitiveDiagnostics` / `verifyReleaseFeatureGating`
+  release=[INTAKE,LIBRARY,READER,TRANSFER] / `verifyReleaseNoDebugArtifacts` / `verifyReleaseSigning`（apksigner 非 Debug、证书 `CN=FlowPage Local Release`）。
+  > 注：`verifyReleaseSigning` 内部 spawn `apksigner.bat` 读 `JAVA_HOME`；git-bash 下用 Unix 风格 `JAVA_HOME` 运行会报 apksigner invalid directory，
+  > 改用 Windows 风格 `JAVA_HOME=C:/Program Files/Android/Android Studio/jbr`（PowerShell 下 `gradlew.bat`）即 PASS——**环境问题，非产品缺陷**。
+
+### 9.7 未验证 / 环境限制（如实）
+
+- **诊断页**：无用户可达 UI 入口（静态门禁覆盖，标 N）。
+- **真实 WebDAV 同步端到端**：本任务不涉及（无需坚果云凭据），另见 [sync-acceptance.md](sync-acceptance.md)。
+- **视频播放 / 音频退后台**：本次验收库未创建视频书签或卡片（仅 example.com），未自动化，标 N（见 [system-compatibility.md](system-compatibility.md)）。
+- 安装在华为 EMUI 多级确认页下自动化点击完成，非静默安装。
