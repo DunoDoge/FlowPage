@@ -72,6 +72,8 @@ import com.dunodoge.flowpage.core.sync.SyncStatusFactory
 import com.dunodoge.flowpage.core.sync.SyncStatusStore
 import com.dunodoge.flowpage.core.sync.WebDavClientFactory
 import com.dunodoge.flowpage.core.sync.WebDavSyncRoundExecutor
+import com.dunodoge.flowpage.core.sync.SyncCollectionProvisioner
+import com.dunodoge.flowpage.core.contracts.TransportResult
 import com.dunodoge.flowpage.feature.shell.FeatureDependencies
 import com.dunodoge.flowpage.feature.shell.ReleaseFeatureGates
 import com.dunodoge.flowpage.feature.sync.SyncTriggers
@@ -349,6 +351,12 @@ class AppContainer(application: Application) {
             snapshotSyncEnabled = { false },
             clock = { System.currentTimeMillis() },
             writerId = WriterId("app-writer"),
+            // G1: provision the sync collections (MKCOL bookmarks/folders/tombstones) before any
+            // read/write. 坚果云 rejects root-level writes, so sub-path PUT requires the collections to
+            // exist; without this every fresh-remote round would fail REMOTE_PROTOCOL_ERROR.
+            collectionProvisioner = SyncCollectionProvisioner { collection ->
+                client.ensureCollection(collection) is TransportResult.Success
+            },
         ).run(connectionId)
     }
 
