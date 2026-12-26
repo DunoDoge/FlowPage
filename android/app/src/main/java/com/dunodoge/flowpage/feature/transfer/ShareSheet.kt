@@ -45,7 +45,13 @@ import com.dunodoge.flowpage.feature.shell.FeatureDependencies
 /** Android system-sharesheet launcher: reports only started/error, never a fabricated "success". */
 class AndroidShareLauncher(private val context: Context) : ShareLauncher {
     override fun share(payload: SharePayload): ShareOutcome = try {
-        context.startActivity(Intent.createChooser(ShareOut.buildSendIntent(payload), null))
+        // This launcher holds the application context (AppContainer), so startActivity needs
+        // FLAG_ACTIVITY_NEW_TASK; without it Android throws "outside of an Activity context requires
+        // the FLAG_ACTIVITY_NEW_TASK flag" and the system chooser never launches on real devices.
+        context.startActivity(
+            Intent.createChooser(ShareOut.buildSendIntent(payload), null)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
         ShareOutcome(started = true)
     } catch (missing: ActivityNotFoundException) {
         ShareOutcome(started = false, error = AppError(AppErrorCode.EXTERNAL_APP_MISSING))
