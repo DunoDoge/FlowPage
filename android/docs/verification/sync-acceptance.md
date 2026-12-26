@@ -57,3 +57,29 @@ syncResult=Failure(AppError(code=PERMISSION_DENIED, operation=SYNC, retryable=fa
 - **坚果云对该账号/路径的 WebDAV 写入/MKCOL 返回 403 PERMISSION_DENIED**（真机 verify/读 PASS）；需服务端账号写权限或路径适配（如专用子目录/正式 WebDAV 账号）后补测 → 双端真实同步（双向/删除恢复/冲突/快照 opt-in/B-03/位置）= **N**。
 - 生产缺口 (1) `authorizedConnections` 未接线 → outbox 不入队（未修复，已记录）；缺口 (2) collectionProvisioner 缺失（本分支已修复）。
 - 双端 app-sync 端到端仍缺跨设备 harness；请求计数：verify≥1，round errors=PERMISSION_DENIED，succeeded=0 pending=1（不臆造）。
+## 9. 根因诊断（设备自身网络 raw 对照，决定性）
+
+> 本 §9 **取代 §8 的“服务端账号 403”归因**：设备 raw 证明账号/服务端可写，403 源于 **app 请求逻辑**。
+
+新增 `RealHttpProbeDeviceTest`（设备自身网络 OkHttp，**非 app round**）：对 `https://dav.jianguoyun.com/dav/…` 做最小 PROPFIND/MKCOL/PUT（Basic Auth 仅来自 filesDir 凭据、不打印；body 截断≤200）：
+
+| 步骤（设备 raw） | A OnePlus/API34 | B HUAWEI/API29 | 本机 curl 参照 |
+|---|---|---|---|
+| PROPFIND `dav/flowpage-selftest/` | **207** | **207** | 207 |
+| MKCOL `dav/flowpage-probe-<ts>/` | **201** | **201** | 201 |
+| PUT `dav/flowpage-probe-<ts>/t.json` | **201** | **201** | 201 |
+| PUT 根 `dav/flowpage-rootprobe-<ts>.json` | **404** | **404** | 404 |
+
+（附：强制 HTTP/1.1 时 MKCOL 400 `sandbox name is too long`——目录名过长触发坚果云命名长度限制，与本诊断无关；默认 HTTP/2 路径正常。）
+
+**判读（决定性）**：**两台设备用自身网络 raw 写出 201，与主机 curl 一致；而 app round 返回 403 PERMISSION_DENIED** ⇒ **非设备网络出口问题，而是 app 同步请求逻辑问题**（app 的 MKCOL/PUT/PROPFIND 实际 URL/header 与 raw 不同）。
+
+**app round 实测**：`RealSyncEngineDeviceTest`（生产 SyncEngine）设备 A：verify SUCCESS → round `Failure(PERMISSION_DENIED 403)`（见 §3）。
+
+**局限（如实）**：本轮尝试对 app 每请求打印 `method+url+status`（临时日志，**已回退不提交**）以精确对比 raw；但因 **设备 A 无线掉线（192.168.8.172 不可达，10060）+ 设备 B androidTest 无线安装卡死超时**，未在本次捕获 app 侧逐请求 URL/status。
+
+**下步（需网络稳定）**：在 `OkHttpWebDavClient.perform` 临时打印每请求 `method+完整URL+status`，重跑 `RealSyncEngineDeviceTest`，与上表逐条对比，重点核查：`config.baseUrl` 归一化、`baseUrl.resolve("$collection/")` / `resolveResource(relativePath)` 子路径拼接、`OriginAuthPolicy.mayAttachAuthorization` 是否误剥离 Authorization、app `ensureCollection`/`list` 目标集合名。定位后修正 app 逻辑再重试生产 syncEngine 写入，打通后再做双端。
+
+> 另：§5 缺口(1) `authorizedConnections` 未接线（outbox 不入队）仍存（未修复），修 app 请求逻辑后亦需补齐方可端到端推送。
+
+**当前状态**：设备网络/账号**可写（raw 201 已证，非服务端/账号问题）**；**app 同步请求逻辑待修** → 双端双向/删除恢复/冲突/快照 opt-in/B-03/位置 = **N**（不捏造）。
