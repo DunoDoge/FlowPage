@@ -130,7 +130,7 @@
 
 ## §3 状态汇总
 
-- **M = 103**（已实现+JVM/仪器测试+证据）；**C = 1**（I10 窗口拖放，仅矩阵内确认/窗口矩阵）；**N = 2**（L30、R26 滚动冻结，软件 GPU 未达标，待真机）。
+- **M = 103**（已实现+JVM/仪器测试+证据）；**C = 1**（I10 窗口拖放，仅矩阵内确认/窗口矩阵）；**N = 2（行级）**（L30、R26 滚动冻结，软件 GPU 未达标，待真机）。注：此 N2 仅为**行级未达标能力**；另有多项 real-device-only 子行为（真实分享目标/SAF/WebDAV/读屏/视频真实播放/签名产物完整端到端/真实双端同步/位置隔离）属对应 M 项的**真机限制**，单列 §5，**不**计入行级 N2、也不升为 M/C。
 - 其余 real-device-only 子行为（真实分享目标/SAF/WebDAV/读屏/视频真实播放/签名产物完整端到端/真实双端同步）作为 M 项的**真机限制**单列 §5，不影响其契约/设备级 M 判定。
 
 ## §4 B-00 ~ B-08 阻塞项关闭确认
@@ -142,9 +142,9 @@
 | B-02 设备/网络矩阵（§1.3） | `performance.md`/`system-compatibility.md`（模拟器基准；真机部分见 §5 待真机） | 已关闭（决策；真机待真机） |
 | B-03 字段回写范围（§1.4） | `RemotePayloadWhitelistTest`（批准字段白名单）+ `docs/contracts.md` | 已关闭 |
 | B-04 URL/排序/nameKey fixtures（§1.5） | `IntakeDataset`/`TransferDataset` + 单测（IntakeDatasetTest/TransferDatasetTest 等） | 已关闭 |
-| B-05 snapshot schema/媒体（§1.6） | `SnapshotDocument` v4 + `reader.md` + READER-UNIT fixtures | 已关闭 |
+| B-05 snapshot schema/媒体（§1.6） | `SnapshotDocument`（`CURRENT_SCHEMA_VERSION=1`，SnapshotDocument.kt:33）+ `reader.md` + `ReaderDataset`/`ReaderDatasetTest` fixtures | 已关闭 |
 | B-06 HTML/JSON 变体/上限（§1.7） | `HtmlBookmarkParser`/`JsonBookmarkParser` + `transfer.md` | 已关闭 |
-| B-07 长任务/恢复（§1.8） | `FileDraftStore`/`WipeJournal` + 清理/迁移用例 | 已关闭 |
+| B-07 长任务/恢复（§1.8） | `FileDraftStore`/`WipeJournalEntity`/`WipeJournalEntry` + 清理/迁移用例 | 已关闭 |
 | B-08 依赖许可（§1.9） | `docs/business-dependencies.md`：**B-08 Owner 批准（2026-12-21，三库准入）** + `verifyDependencyLicenses` PASSED（185） | 已关闭 |
 
 > 结论：**B-00~B-08 全部关闭**（决策/证据如上；真机相关子项见 §5）。
