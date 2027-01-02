@@ -669,7 +669,7 @@ export struct InboxSheet {
             // Responsive two-column row (>=1000vp): title and tags share one
             // line; cascade order and per-field motion are unchanged.
             Row({ space: 8 }) {
-              TextInput({ text: this.titleText, placeholder: '标题（可留空，稍后自动补全）' })
+              TextInput({ text: this.titleText, placeholder: '标题（可选）' })
                 .fontSize(15)
                 .fontColor($r('app.color.ink'))
                 .placeholderColor($r('app.color.ink_tertiary'))
@@ -709,7 +709,7 @@ export struct InboxSheet {
             .width('100%')
             .margin({ top: 12 })
           } else {
-            TextInput({ text: this.titleText, placeholder: '标题（可留空，稍后自动补全）' })
+            TextInput({ text: this.titleText, placeholder: '标题（可选）' })
               .fontSize(15)
               .fontColor($r('app.color.ink'))
               .placeholderColor($r('app.color.ink_tertiary'))

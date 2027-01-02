@@ -264,7 +264,7 @@ export struct SyncPage {
               .fontSize(14)
               .fontColor($r('app.color.ink'))
               .width('100%')
-            Text('本地数据库是唯一事实源。默认只同步链接与标签；正文快照可在下方按需开启。')
+            Text('默认只同步链接与标签；正文快照可在下方按需开启。')
               .fontSize(12)
               .fontColor($r('app.color.ink_secondary'))
               .lineHeight(19)
@@ -375,7 +375,7 @@ export struct SyncPage {
                 Text('同步正文快照')
                   .fontSize(14)
                   .fontColor($r('app.color.ink'))
-                Text('开启后正文快照随同步增量上传，换设备可直接取回，会占用远端存储；阅读位置始终只在本机。')
+                Text('正文快照会上传远端、占远端存储，换设备可取回；阅读位置只在本机。')
                   .fontSize(11)
                   .fontColor($r('app.color.ink_tertiary'))
                   .lineHeight(17)
@@ -391,7 +391,7 @@ export struct SyncPage {
             .width('100%')
             .constraintSize({ minHeight: 44 })
 
-            Text('凭据保存在应用沙箱内；正式使用请用 HTTPS。')
+            Text('账号密码只留在本机；正式使用请走 HTTPS。')
               .fontSize(10)
               .fontColor($r('app.color.ink_tertiary'))
               .width('100%')
@@ -433,7 +433,7 @@ export struct SyncPage {
       }
       .width('100%')
 
-      Text('两端同时修改同一笺时，远端版本胜出，被覆盖的本地版本留在这里，可随时恢复。')
+      Text('两端都改过同一笺时采用远端版本；被覆盖的本地版本留在这里可恢复。')
         .fontSize(11)
         .fontColor($r('app.color.ink_tertiary'))
         .lineHeight(18)

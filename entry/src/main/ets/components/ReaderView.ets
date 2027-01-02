@@ -15,7 +15,7 @@ import { ReaderSettings } from '../common/ReaderSettings';
 import { readerBlockProgress, readerProgressRatio } from '../common/ReaderProgress';
 import { formatFullDate } from '../common/DateUtil';
 import { domainOf } from '../common/UrlUtil';
-import { detectPlatform, folderNameOf, needsVisibleExtract, platformOfKindTag, PlatformKind } from '../common/PlatformLink';
+import { folderNameOf, needsVisibleExtract, platformOfKindTag, PlatformKind } from '../common/PlatformLink';
 import { ArticleBlock, ArticleBlockType, ArticleDocument, ReaderTocEntry } from '../model/Article';
 import { Bookmark } from '../model/Bookmark';
 import { ReadState, SnapshotStatus } from '../common/Constants';
@@ -1868,20 +1868,6 @@ export struct ReaderView {
     return needsVisibleExtract(this.bookmark.url);
   }
 
-  private webExtractPlatformName(): string {
-    const kind = detectPlatform(this.bookmark.url);
-    if (kind === PlatformKind.WEIBO) {
-      return '微博';
-    }
-    if (kind === PlatformKind.BILIBILI) {
-      return 'B站动态';
-    }
-    if (kind === PlatformKind.DOUYIN) {
-      return '抖音';
-    }
-    return '知乎';
-  }
-
   @Builder
   EmptyBody() {
     Column({ space: 12 }) {
@@ -1889,9 +1875,6 @@ export struct ReaderView {
         Text('没能翻出这一页的正文。')
           .fontSize(15)
           .fontColor($r('app.color.ink_secondary'))
-        Text('可以试试在浏览器里看。')
-          .fontSize(13)
-          .fontColor($r('app.color.ink_tertiary'))
         Row({ space: 12 }) {
           this.TransientAction(this.loading ? '正在抓取…' : '重试', () => {
             if (!this.loading) {
@@ -1909,15 +1892,6 @@ export struct ReaderView {
             .fontSize(13)
             .fontColor($r('app.color.ink_tertiary'))
         } else {
-          // Platform copy differs by host (design.md D2/D10): the inline
-          // detail pane runs the one-tap visible-session extraction, while the
-          // immersive shell still routes retryCurrent to the in-app browser
-          // (D15 manual fallback), so its copy and guide must stay honest.
-          if (this.supportsWebExtract() && this.immersive) {
-            Text(`${this.webExtractPlatformName()}需要在浏览器里打开后提取正文。`)
-              .fontSize(13)
-              .fontColor($r('app.color.ink_tertiary'))
-          }
           this.TransientAction(this.loading ? '正在抓取…' : (this.supportsWebExtract()
             ? (this.immersive ? '去浏览器提取' : '提取正文')
             : '重试抓取'), () => {

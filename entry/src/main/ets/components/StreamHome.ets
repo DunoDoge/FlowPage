@@ -1308,7 +1308,7 @@ export struct StreamHome {
       .padding({ left: 20, right: 20, top: 14 })
 
       Row({ space: 8 }) {
-        TextInput({ placeholder: '搜索标题、域名或摘录', text: this.keyword })
+        TextInput({ placeholder: '搜索标题、域名或正文', text: this.keyword })
           .fontSize(14)
           .fontColor($r('app.color.ink'))
           .placeholderColor($r('app.color.ink_tertiary'))
@@ -1740,11 +1740,13 @@ export struct StreamHome {
       Text(this.emptyTitle())
         .fontSize(17)
         .fontColor($r('app.color.ink'))
-      Text(this.emptyHint())
-        .fontSize(13)
-        .fontColor($r('app.color.ink_secondary'))
-        .textAlign(TextAlign.Center)
-        .lineHeight(21)
+      if (this.emptyHint().length > 0) {
+        Text(this.emptyHint())
+          .fontSize(13)
+          .fontColor($r('app.color.ink_secondary'))
+          .textAlign(TextAlign.Center)
+          .lineHeight(21)
+      }
       if (this.appState.homeFilter !== StreamFilter.TRASH) {
         Row({ space: 12 }) {
           Text('收第一笺')
@@ -1789,11 +1791,11 @@ export struct StreamHome {
 
   private emptyHint(): string {
     if (this.keyword.length > 0) {
-      return '换个词，或去标签里翻翻。';
+      return '换个词试试。';
     }
     if (this.appState.homeFilter === StreamFilter.TRASH) {
       return '删掉的笺会在这里留 30 天。';
     }
-    return '收下第一条链接，纸就有了内容。';
+    return '';
   }
 }

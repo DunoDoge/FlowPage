@@ -174,7 +174,7 @@ export struct TagsPage {
           Text('还没有标签')
             .fontSize(17)
             .fontColor($r('app.color.ink'))
-          Text('收笺时写一个；标签只来自你的手。')
+          Text('收笺时填写标签即可。')
             .fontSize(13)
             .fontColor($r('app.color.ink_secondary'))
         }

@@ -381,7 +381,7 @@ export struct SettingsPage {
                 Text('阅读时加载图片')
                   .fontSize(15)
                   .fontColor($r('app.color.ink'))
-                Text('从原文下载正文图片并只存本机，可离线查看；关闭后阅读页不显示正文图片。')
+                Text('正文图片只存本机，可离线查看。')
                   .fontSize(11)
                   .fontColor($r('app.color.ink_tertiary'))
               }
@@ -400,7 +400,7 @@ export struct SettingsPage {
                 Text('首次分享时自动创建平台文件夹')
                   .fontSize(15)
                   .fontColor($r('app.color.ink'))
-                Text('收到 B站、知乎、公众号、小红书、抖音的链接时，自动建对应文件夹并归入。')
+                Text('B站/知乎/公众号/小红书/抖音的链接会放进对应文件夹。')
                   .fontSize(11)
                   .fontColor($r('app.color.ink_tertiary'))
               }

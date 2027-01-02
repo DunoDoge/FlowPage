@@ -126,7 +126,7 @@ struct SharePage {
           .width('100%')
       }
 
-      TextInput({ text: this.titleText, placeholder: '标题（可留空）' })
+      TextInput({ text: this.titleText, placeholder: '标题（可选）' })
         .fontSize(15)
         .fontColor($r('app.color.ink'))
         .placeholderColor($r('app.color.ink_tertiary'))
