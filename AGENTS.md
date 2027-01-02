@@ -437,8 +437,9 @@ Index (breakpoint 700/1000vp) ─▶ StreamHome / DetailContent / TagsPage / Syn
 - 颜色一律 `$r('app.color.*')`（`resources/base|dark/element/color.json` 成对维护）。当前没有 i18n 层，
   页面文案是内联中文，只有应用名/Ability 标签在 `string.json`。
 - 界面文案禁未实现功能预告占位与定位/抒情式 slogan（侧边栏 footer、关于 tagline、页面副题已删），
-  数据行为/隐私告知与空状态引导保留；设置页版本号运行时读包配置 `versionName`，不要硬编码。
-  规格见 `openspec/specs/ui-copy/`。
+  说明文字不复述按钮/字段名（无外部标签的输入框占位只写字段名与「可选」，不写「稍后自动补全」），
+  对外不用「唯一事实源」「应用沙箱」等实现术语；数据行为/隐私告知与空状态引导保留；
+  设置页版本号运行时读包配置 `versionName`，不要硬编码。规格见 `openspec/specs/ui-copy/`。
 - 日志 `hilog`，domain `0x0000`，TAG `'flowpage'`。
 - 注释只写代码表达不出的约束，英文，与该文件现有风格一致。
 - 提交遵循现有 Conventional Commits（`fix(sync): ...`、`docs: ...`）；**未经明确要求不要 commit/push**。
